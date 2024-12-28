@@ -438,6 +438,12 @@ function createIngestAdapter(opts = {}) {
         })),
         proposals: [],
         verification: { quote_verified: false, verifier: 'none' },
+        // MM-149: the transport's quality gate drops clear mid-sentence cuts
+        // inside normalizeItems and reports WHY on the verdict (additive).
+        // The batch carries the reasons so the ingestion loop can record
+        // them in the run summary; the batch schema allows extra top-level
+        // properties (additionalProperties is false only on nested objects).
+        gate_reasons: [],
       };
 
       const { verdict } = await modelLayer.call('extraction', {
@@ -455,6 +461,9 @@ function createIngestAdapter(opts = {}) {
       } else if (verdict && Array.isArray(verdict.proposals)) {
         batch.proposals = verdict.proposals.map((p) => mapProposal(p)).filter(Boolean);
         if (batch.proposals.length === 0) reason = 'no-proposals-returned';
+        // MM-149: surface the gate's drop reasons (same honesty discipline
+        // as the personal section's malformed:* reasons).
+        if (Array.isArray(verdict.reasons)) batch.gate_reasons = verdict.reasons;
       } else {
         reason = 'no-verdict';
       }

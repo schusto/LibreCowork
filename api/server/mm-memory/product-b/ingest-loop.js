@@ -1061,6 +1061,18 @@ function createIngestionLoop({
               promptHash: extractionPromptHash,
             });
             results.push(...res);
+            // MM-149: the transport's quality gate drops clear mid-sentence
+            // cuts inside normalizeItems; verdict.reasons carries them.
+            // Record with the same pattern as every other gate reason.
+            for (const { batch } of res) {
+              for (const reason of batch.gate_reasons || []) {
+                summary.reasons.push({
+                  userId: uid,
+                  conv: batch.source && batch.source.conversation_id,
+                  reason,
+                });
+              }
+            }
             // Persist + finalize THIS conversation now (the resumability fix).
             for (const { batch, reason } of res) {
               const batchCid = batch.source && batch.source.conversation_id;
@@ -1232,6 +1244,20 @@ function createIngestionLoop({
             let allOk = true;
             // Extraction section -> the proposalToRow path (same consumer).
             // MM-120: the extraction section produces 'world'.
+            // MM-149: the transport's quality gate drops clear mid-sentence
+            // cuts inside normalizeItems; the section carries the reason,
+            // recorded here with the same pattern as the personal gates.
+            for (const reason of (verdict.sections.extraction &&
+              verdict.sections.extraction.reasons) ||
+              []) {
+              summary.reasons.push({
+                userId: uid,
+                conv: cid,
+                pass: 'combined',
+                section: 'extraction',
+                reason,
+              });
+            }
             for (const rawP of (verdict.sections.extraction &&
               verdict.sections.extraction.proposals) ||
               []) {
