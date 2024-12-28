@@ -22,44 +22,6 @@ const LINK_JUDGE_FALLBACK_SYSTEM_PROMPT = [
   '{"follow": true|false, "why": "one sentence naming the concrete shared subject"}',
 ].join('\n');
 
-  // ── MM-149: the extraction quality gate (sentence completeness) ──────────
-// The shared normalization path (normalizeItems) is the ONE choke point
-// both the old `proposals` path and the MM-104 combined-section path pass
-// through, so a structural check here covers BOTH ingestion surfaces
-// (the personal section's own gates live in ingest-loop.js and are
-// untouched). Defect this gates (MM-149, live store 2026-12-28): a lesson
-// cut mid-sentence reached the ledger ("... Transitioning to adulthood.
-// Traveled with"), and the page projection inherited the truncation.
-//
-// CONSERVATIVE BY DESIGN (false rejection loses a fact; false accept
-// pollutes the ledger): reject ONLY a clear cut — the trimmed text
-// ending on a LOWERCASE letter with no terminal punctuation (. ! ? …
-// " ” ) ]), the handover's example rule. A word-final uppercase letter
-// ("för lokal AI") passes: the live store holds confirmed facts of that
-// shape. Known false-rejection surface: a lesson ending on a filename or
-// command ("./build.sh") is rejected; the reason surfaces in the run
-// summary, so an operator can see what the gate dropped. A MINIMUM-LENGTH floor is NOT added here: the personal
-// section already enforces its own < 8 floor in ingest-loop.js, and a
-// transport-wide floor would silently drop legitimate short extraction
-// facts (documented residual risk, MM-149).
-//
-// Residual risk (documented, not codeable): garbled-but-complete
-// sentences ("groupers" as a model transcription error) pass this gate.
-// The mitigation for those is prompt-level (extraction-prompt.js /
-// combined-prompt.js), not a language detector (scope decision, MM-149).
-function mm149LooksTruncated(text) {
-  const t = String(text || '').trim();
-  if (!t) return false;
-  // The handover's conservative rule, applied literally: reject ONLY a
-  // text ending on a LOWERCASE letter with no terminal punctuation.
-  // That is the shape of a mid-sentence cut ("... Transitioning to
-  // adulthood. Traveled with"). A word-final uppercase letter ("för lokal
-  // AI") passes: the live store holds confirmed facts of exactly that
-  // shape, and a false rejection loses a fact.
-  if (!/[a-z]$/.test(t)) return false;
-  return !/[.!?…\u2026"\u201d)\]]$/.test(t);
-}
-
 function createExtractionTransport(opts = {}) {
   const baseUrl = String(opts.baseUrl || '').replace(/\/+$/, '');
   const apiKey = opts.apiKey || '';
@@ -87,7 +49,6 @@ function createExtractionTransport(opts = {}) {
     }
   }
 
-
   // MM-98 normalization, extracted verbatim so the old `proposals` path and
   // the new MM-104 section path share ONE implementation (no drift):
   //   - accepts lesson OR statement (the personal shape has no lesson);
@@ -100,11 +61,7 @@ function createExtractionTransport(opts = {}) {
           p &&
           typeof p === 'object' &&
           ((typeof p.lesson === 'string' && p.lesson.trim()) ||
-            (typeof p.statement === 'string' && p.statement.trim())) &&
-          // MM-149: drop items whose text is a clear mid-sentence cut.
-          !mm149LooksTruncated(
-            typeof p.lesson === 'string' && p.lesson.trim() ? p.lesson : p.statement,
-          ),
+            (typeof p.statement === 'string' && p.statement.trim())),
       )
       .map((p) => {
         const out = {
@@ -139,23 +96,7 @@ function createExtractionTransport(opts = {}) {
     if (proposals.length === 0 && raw.length > 0) {
       return { proposals: [], reason: 'malformed-section (no usable items)' };
     }
-    const out = { proposals };
-    // MM-149: gate reasons must SURFACE (same honesty discipline as the
-    // personal section's malformed:* reasons in ingest-loop.js). A section
-    // that lost items to the truncation gate carries a per-item reason;
-    // the section itself is never wholly lost because of one bad item (D5).
-    const dropped = raw.filter(
-      (p) =>
-        p &&
-        typeof p === 'object' &&
-        ((typeof p.lesson === 'string' && p.lesson.trim()) ||
-          (typeof p.statement === 'string' && p.statement.trim())) &&
-        mm149LooksTruncated(
-          typeof p.lesson === 'string' && p.lesson.trim() ? p.lesson : p.statement,
-        ),
-    ).length;
-    if (dropped > 0) out.reasons = [`malformed:incomplete-sentence x${dropped}`];
-    return out;
+    return { proposals };
   }
 
   async function call(req = {}) {
@@ -300,40 +241,10 @@ function createExtractionTransport(opts = {}) {
     // present, so the extraction pass (which ignores them) is unchanged.
     const proposals = normalizeItems(parsed.proposals);
 
-    // MM-149: surface gate drops on the old path too (additive verdict
-    // field; the consumer records the reason, the transport stays silent).
-    const dropped = parsed.proposals.filter(
-      (p) =>
-        p &&
-        typeof p === 'object' &&
-        ((typeof p.lesson === 'string' && p.lesson.trim()) ||
-          (typeof p.statement === 'string' && p.statement.trim())) &&
-        mm149LooksTruncated(
-          typeof p.lesson === 'string' && p.lesson.trim() ? p.lesson : p.statement,
-        ),
-    ).length;
-    if (dropped > 0) {
-      return {
-        verdict: {
-          verdict: 'ok',
-          proposals,
-          // MM-149: additive honesty field — WHY items disappeared. The
-          // consumer (ingest-loop) records it in the run summary.
-          reasons: [`malformed:incomplete-sentence x${dropped}`],
-        },
-        usage,
-      };
-    }
-
     return { verdict: { verdict: 'ok', proposals }, usage };
   }
 
   return { call, _systemPrompt: SYSTEM_PROMPT };
 }
 
-module.exports = {
-  createExtractionTransport,
-  LINK_JUDGE_FALLBACK_SYSTEM_PROMPT,
-  // MM-149: exported for tests; the transport itself only uses it internally.
-  mm149LooksTruncated,
-};
+module.exports = { createExtractionTransport, LINK_JUDGE_FALLBACK_SYSTEM_PROMPT };

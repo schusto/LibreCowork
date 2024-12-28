@@ -218,6 +218,45 @@ function rowStronger(r, best) {
   return String(r.lesson || '').length > String(best.lesson || '').length; // (d) longest
 }
 
+// ── MM-150 Part A: projection size cap ──────────────────────────────────────
+// Measured defect (live store, 2026-12-28): hub pages accumulated agent-
+// improvement lessons without bound — "Verify Runtime State Before
+// Configuration Changes" carried fact_count 58 / 20,814 chars of facts.
+// collapseSimilarFacts (MM-140 Layer 2) collapses NEAR-DUPLICATES only;
+// 58 distinct-but-related lessons all survive, and any prompt inlining the
+// projection is poisoned. The cap is a SEPARATE, ADDITIVE concern: it never
+// changes collapse behavior, it bounds what the projection displays.
+//
+// Deterministic rule: keep the FIRST MM_150_FACT_CAP winners in first-
+// occurrence order (listRows sorts by date,id, so the order is stable and
+// the oldest facts stay visible); when the page is over the cap, the
+// STRONGEST facts (the pickWinner tie-break: confirmed > attested > newest
+// > longest) are moved to the front so the cap never hides the facts that
+// matter most; the remainder is dropped. Dropped facts are NOT deleted from
+// the ledger (the ledger is the source of truth; pages are projections).
+// The page records facts_truncated: N so it is honest about what it hides.
+// Applied in republishPage — the ONE full-projection function every republish
+// path shares (resolve-driven, rebuild step 5, MM-147 publish-on-ingest,
+// mcp-tools delegation). The surgical see_also path (republishPageSeeAlso /
+// republishAllPages) never touches facts and is unchanged.
+
+const MM_150_FACT_CAP = 25; // named constant: the fact_count ceiling per page projection
+
+/**
+ * capFacts(winners) -> { facts, truncated }  (pure)
+ * winners: collapseSimilarFacts output (rows). Returns the displayed rows
+ * (<= MM_150_FACT_CAP, strongest first when truncated) and the number of
+ * rows dropped from the projection (0 when within the cap).
+ */
+function capFacts(winners) {
+  const rows = winners || [];
+  if (rows.length <= MM_150_FACT_CAP) return { facts: rows, truncated: 0 };
+  // rank: stronger rows first; Array.prototype.sort is stable, so equal-rank
+  // rows keep first-occurrence order (deterministic).
+  const ranked = rows.slice().sort((a, b) => (rowStronger(a, b) ? -1 : rowStronger(b, a) ? 1 : 0));
+  return { facts: ranked.slice(0, MM_150_FACT_CAP), truncated: rows.length - MM_150_FACT_CAP };
+}
+
 // ── MM-146: deterministic subject derivation for subjectless rows ──────────
 // Measured root cause (card MM-146): rows without a subject project onto
 // pages without a subject, and the semantic search leg (keyed on page slug)
@@ -343,15 +382,18 @@ async function republishPage(store, userId, slug, embedder) {
       subject = deriveSubject(derivationSource.lesson) || undefined;
     }
   }
-
   // One fact per distinct statement. MM-140 Layer 2: the exact-text floor
   // (recurrence rows are the same fact seen twice) PLUS a similarity pass:
   // near-duplicate lessons (token-overlap ratio >= 0.5) collapse into ONE
   // displayed fact, strongest state wins. The LEDGER keeps all rows; only
   // this projection collapses. Order = first occurrence in the live list.
+  // MM-150 Part A: the winners are then bounded by capFacts (MM_150_FACT_CAP):
+  // strongest-first when over the cap, the rest dropped from the DISPLAY only
+  // (facts_truncated records how many), tombstones always kept below.
   const winners = collapseSimilarFacts(live);
+  const capped = capFacts(winners);
   const facts = [];
-  for (const r of winners) {
+  for (const r of capped.facts) {
     const f = { text: r.lesson };
     if (r.provenance) f.provenance = r.provenance;
     if (r.quote) f.quote = r.quote;
@@ -371,7 +413,6 @@ async function republishPage(store, userId, slug, embedder) {
     if (r.reason) f.quote_provenance = 'rejected: ' + r.reason;
     facts.push(f);
   }
-
   const convs = new Set(live.map((r) => r.conv).filter(Boolean));
   // MM-65 (BE-12): see_also is DERIVED, never copied stale. Rebuild from
   // the ledger (link/cooccur rows, honouring link_reject/link_invalidate)
@@ -454,6 +495,10 @@ async function republishPage(store, userId, slug, embedder) {
     ...(canon !== slug ? { aliasOf: canon } : {}),
     sources: Math.max(convs.size, live.length ? 1 : 0),
     fact_count: facts.length,
+    // MM-150 Part A: honest projection — how many live winners the cap
+    // dropped from the display (absent when within the cap). The ledger
+    // keeps every row; this number is what the page hides.
+    ...(capped.truncated ? { facts_truncated: capped.truncated } : {}),
     // MM-41 (BE-3, contract v1.2.0): top-level `updated` stamped on EVERY
     // republish so the MM-36 staleness filter has a real publish timestamp.
     updated: page_updated,
@@ -610,4 +655,7 @@ module.exports = {
   MM_140_SIMILARITY_THRESHOLD,
   // MM-146: the deterministic subject derivation (pure; tested directly).
   deriveSubject,
+  // MM-150 Part A: the projection size cap (pure; tested directly).
+  capFacts,
+  MM_150_FACT_CAP,
 };

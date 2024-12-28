@@ -63,8 +63,6 @@ const COMBINED_ENVELOPE_SPEC = [
   '- Both keys are always present. When a section holds nothing that qualifies, emit an empty array for it. That is a correct result, not a failure.',
   '- Never move an item between the sections; routing is structural.',
   '- Quotes are copied verbatim from the transcript, never paraphrased.',
-  '- Every lesson and statement is a COMPLETE sentence: never cut an item short, never end mid-thought.',
-  '- Write in the language of the transcript; never transliterate, translate, or invent words. If a word is unclear in the transcript, omit the item rather than guess its wording.',
 ].join('\n');
 
 /**
