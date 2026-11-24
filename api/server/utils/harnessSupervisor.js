@@ -278,6 +278,22 @@ const STALL_PROBE_REQUIRE_TOOL_CALL =
  */
 const STALL_PROBE_REENTRY_ENABLED =
   (process.env.CWK_SUPERVISOR_STALL_PROBE_REENTRY_ENABLED ?? 'false').toLowerCase() === 'true';
+/**
+ * [cowork] 2026-11-24 (docs/design/stall-detection-redesign-memo.md P-A(ii)):
+ * broadened wait-for-user exemption replacing the blunt last-paragraph `?`
+ * test as the gate in front of firing. Default ON; 'false' restores the
+ * pre-memo behaviour for comparison against the P-0 telemetry stream.
+ */
+const WAIT_FOR_USER_GATE_ENABLED =
+  (process.env.CWK_SUPERVISOR_WAIT_FOR_USER_GATE ?? 'true').toLowerCase() !== 'false';
+/**
+ * [cowork] 2026-11-24 (memo P-0): one structured INFO line per Stop-hook visit
+ * carrying the joint signals {tag, finish_reason, question-close, intent-tail}
+ * we have never had together. Pure observation: nothing downstream reads it,
+ * no cap consumes a slot because of it. Set 'false' if log volume suffers.
+ */
+const STALL_TELEMETRY_ENABLED =
+  (process.env.CWK_SUPERVISOR_STALL_TELEMETRY ?? 'true').toLowerCase() !== 'false';
 const STALL_PROBE_MAX_CONTINUATIONS = parseInt(
   process.env.CWK_SUPERVISOR_STALL_PROBE_MAX_CONTINUATIONS ?? '2',
   10,
@@ -743,9 +759,7 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
       'The system searched memory and the work graph based on your message above ' +
         '(not something you asked for) and found the items below. Before writing ' +
         'your response: decide whether any of this is actually relevant. If it ' +
-        'is, use it AND explicitly tell the user what you found and how it ' +
-        'applies — do not silently factor it into your reasoning without ' +
-        'surfacing it. If none of it is relevant, ignore it and answer normally; ' +
+        'is, use it. If none of it is relevant, ignore it and answer normally; ' +
         'do not force a connection that is not there. For a deeper or ' +
         'differently-phrased look than what is shown here, call ' +
         '`search_work_graph` or `search_memory` directly.',
@@ -914,6 +928,146 @@ function endsWithQuestionToUser(text) {
 }
 
 /**
+ * [cowork] Component 7 sibling (2026-11-24, memo §6 rule 1): strip trailing
+ * BOILERPLATE blocks so a decision question sitting ABOVE them still reads as
+ * a wait-for-user ending. Observed live twice (Class B2): a design question
+ * followed by a mandatory `**Verified:** …` reporting block — the old rule
+ * only saw the block's period, fired the probe, and continued over a pending
+ * user decision. Drops, repeatedly from the end: the DONE_TAG line itself,
+ * paragraphs containing fenced code, and reporting-block paragraphs (bold
+ * label within the first 40 chars). Anything not matching those shapes
+ * stays, so normal prose endings behave unchanged.
+ */
+/** Bold-label reporting blocks (**Verified:** …) sit AFTER the real closing
+ *  question in mandatory-report harnesses; each bullet line counts too, hence
+ *  matching paragraphs whose FIRST bold label reads as a report heading. */
+const REPORT_BLOCK_PATTERN = /^\*{1,3}\s*(verified|done|not done|skipped|open questions?)\b/i;
+function stripTrailingBoilerplate(text) {
+  if (typeof text !== 'string') return '';
+  let paragraphs = text.trim().split(/\n\s*\n/);
+  for (;;) {
+    const last = paragraphs[paragraphs.length - 1]?.trim() ?? '';
+    const isTagLine = last === DONE_TAG || last.endsWith(`\n${DONE_TAG}`);
+    const isFenceOnly = last.includes('```');
+    const isReportBlock = REPORT_BLOCK_PATTERN.test(last);
+    if (!(isTagLine || isFenceOnly || isReportBlock)) break;
+    paragraphs = paragraphs.slice(0, -1);
+    if (paragraphs.length === 0) break;
+  }
+  return paragraphs.join('\n\n').trim();
+}
+
+/**
+ * [cowork] (memo §6 rule 2) Imperative decision-closings: the model asks the
+ * user to choose or direct without a literal `?`. Seeded EXCLUSIVELY from
+ * observed Class B field specimens ("Or tell me to drop it and just fix the
+ * spacing.", "It's the one measurement that tells us…", "whether to trigger a
+ * deliberate live-stall test… decisions for you, not steps for me"); extend
+ * only from new evidence, never by imagination. Tested against the last 400
+ * characters only, mirroring the bluntness budget of the original `?` rule.
+ */
+const IMPERATIVE_DECISION_PATTERN =
+  /(or tell me|let me know|tell(?:s (?:me|us))? whether|your call|decisions? (are|is)|shall i|\bshould i\b)/i;
+function endsWithDecisionRequest(text) {
+  if (typeof text !== 'string') return false;
+  const tail = text.trim().slice(-400);
+  return IMPERATIVE_DECISION_PATTERN.test(tail);
+}
+
+/**
+ * [cowork] (memo §6 rule 3) Class-C guard: the model tried to invoke the
+ * `ask_user_question` tool INLINE AS TEXT (observed live 2026-11-20: a turn
+ * ending literally `</ask_user_question>` got probed anyway, and the nudge
+ * bulldozed the pending question). A real tool CALL needs no guard here —
+ * `shouldFireStallProbe` already returns false whenever tool_calls are
+ * present on the final message. This catches the malformed-text twin only.
+ */
+function closesWithInlineAskAttempt(text) {
+  return typeof text === 'string' && /<\/?ask_user_question[\s/>]/i.test(text.slice(-600));
+}
+
+/**
+ * [cowork] (memo P-A(ii), replaces the bare `?` gate when
+ * CWK_SUPERVISOR_WAIT_FOR_USER_GATE is on — default) Broadened wait-for-user
+ * test: any of {question above stripped boilerplate, imperative decision
+ * closing, inline ask-attempt} exempts the turn from probing. Precision-first
+ * by charter (memo §5: recovery must be high-precision; a missed stall is
+ * acceptable since manual regenerate exists). Each sub-rule maps to one
+ * observed FP class; none invented.
+ */
+function awaitsUserDecision(text) {
+  if (!WAIT_FOR_USER_GATE_ENABLED) {
+    return endsWithQuestionToUser(text);
+  }
+  if (closesWithInlineAskAttempt(text)) return true;
+  const stripped = stripTrailingBoilerplate(text);
+  if (endsWithQuestionToUser(stripped)) return true;
+  return endsWithDecisionRequest(stripped);
+}
+
+/**
+ * [cowork] (memo §2 gap: nobody ever recorded finish_reason host-side) Best
+ * effort read of the provider terminal signal off a LangChain AIMessage.
+ * Different SDK versions park it in either metadata bag; absence IS
+ * informative and telemetry records null for it.
+ */
+function getFinishReason(message) {
+  const fr =
+    message?.response_metadata?.finish_reason ??
+    message?.additional_kwargs?.finish_reason ??
+    null;
+  return typeof fr === 'string' ? fr : null;
+}
+
+/**
+ * [cowork] (memo P-0) Declared-next-intent tail: the final text announces an
+ * action about to happen while this round issues no tool call — the TRUE
+ * stall signature P-B would key on. Blunt sentence-openers seeded from the
+ * field set's TP pre-tails ("Now reading…", "Applying both fixes:",
+ * "Checking the UGREEN now."). Telemetry-only today; whether it separates
+ * classes well enough to replace tag-absence is exactly what one week of
+ * these lines answers. Recorded only, never gating anything.
+ */
+const DECLARED_INTENT_PATTERN =
+  /^\s*(now\b|next[ ,]+i|first[ ,]+i|i'?ll\b|i will\b|let me\b|continue(?:ing)?\b|applying\b|running\b|checking\b|writing\b|adding\b|fixing\b)/i;
+function hasDeclaredIntentTail(text) {
+  if (typeof text !== 'string') return false;
+  const paragraphs = text.trim().split(/\n\s*\n/);
+  const lastParagraph = paragraphs[paragraphs.length - 1]?.trim() ?? '';
+  return DECLARED_INTENT_PATTERN.test(lastParagraph);
+}
+
+/**
+ * [cowork] (memo P-0) The observation tuple for ONE Stop-hook visit. Pure
+ * function over the run messages so it is unit-testable without Mongo or a
+ * live stream; the hook logs the result and decides nothing from it. Fields
+ * deliberately mirror memo §8's acceptance metrics so the dark-data window is
+ * queryable straight out of container logs:
+ *   tag            — DONE_TAG anywhere in the final text (compliance trend)
+ *   finish         — provider terminal signal, null when unrecorded (§3 open)
+ *   qOld           — legacy last-paragraph `?` verdict (A/B baseline)
+ *   waitUser       — new broadened exemption verdict (what actually gates)
+ *   intent         — declared-next-intent tail without a tool call (P-B seed)
+ *   tools          — accumulated tool messages across rounds (progress cap)
+ * @param {Array<object>} runMessages
+ */
+function buildStallTelemetry(runMessages) {
+  const msgs = Array.isArray(runMessages) ? runMessages : [];
+  const last = msgs[msgs.length - 1];
+  const isAi = getMessageType(last) === 'ai';
+  const text = isAi ? extractMessageText(last) : '';
+  const toolCalls = last?.tool_calls;
+  return {
+    tag: containsDoneTag(text),
+    finish: isAi ? getFinishReason(last) : null,
+    qOld: endsWithQuestionToUser(text),
+    waitUser: awaitsUserDecision(text),
+    intent: isAi && !(Array.isArray(toolCalls) && toolCalls.length > 0) && hasDeclaredIntentTail(text),
+    tools: msgs.filter((m) => getMessageType(m) === 'tool').length,
+  };
+}
+
+/**
  * Continuation candidate check, applied to the messages a single
  * `run.processStream()` call just produced (`run.getRunMessages()` —
  * scoped to that one call, not the whole conversation; see the module
@@ -975,7 +1129,9 @@ function shouldFireStallProbe(runMessages) {
   if (Array.isArray(toolCalls) && toolCalls.length > 0) return false;
   const text = extractMessageText(last);
   if (containsDoneTag(text)) return false;
-  return !endsWithQuestionToUser(text);
+  // [cowork] 2026-11-24 (memo P-A(ii)): was bare endsWithQuestionToUser();
+  // the broadened rule set carries the whole wait-for-user exemption now.
+  return !awaitsUserDecision(text);
 }
 
 /**
@@ -1164,14 +1320,32 @@ async function resetAutoContinueCounter(conversationId) {
  */
 function getStallProbeTagInstruction() {
   if (!SUPERVISOR_ENABLED || !STALL_PROBE_ENABLED) return null;
+  /** [cowork] 2026-11-24 rewrite (memo P-A(i); measured compliance 71%,
+   *  docs/design/stall-detection-redesign-memo.md §2). Diagnosis of WHY the
+   *  old wording lost: it anchored on SELF-ASSESSMENT ("fully completed ...
+   *  nothing further to do") — a careful model appending honest caveats or
+   *  unexecuted-optional-steps stops believing it qualifies, omits the tag,
+   *  and the harness reads absence as stall (Class A false positives, incl.
+   *  the falsified-handover case conv …b71154). Rewrite anchors on
+   *  BEHAVIOUR (hand-back vs question vs continue), makes the three-way
+   *  choice explicit and structural, and states positively that caveats do
+   *  NOT cancel the tag. Same contract as before for detection (tag ⇒ done;
+   *  question ⇒ no tag, exemption lives in awaitsUserDecision) — only the
+   *  persuasion changed. Component 7 claim-reconciliation semantics unchanged. */
   const completion =
     '# Harness note — completion signal\n\n' +
-    'When you have fully completed the current request and there is ' +
-    `nothing further to do, end your response with the exact tag ${DONE_TAG} ` +
-    'on its own line. If more work remains, do not include the tag — just ' +
-    'continue working. If instead you are asking a question or need the ' +
-    'user\'s decision before continuing, end normally (with the question) ' +
-    'and omit the tag.';
+    'The harness may auto-continue a reply that looks cut off mid-task. ' +
+    'End every reply in exactly ONE of these three ways so it continues ' +
+    'only when continuation is wanted:\n' +
+    '- Finished: your work on this request is done and nothing awaits the ' +
+    `user except reading your answer — append the exact tag ${DONE_TAG} ` +
+    'on its own final line.\n' +
+    "- Asking: you need the user's answer or decision before going on — " +
+    'end with the question and no tag.\n' +
+    '- Continuing: real work still remains — no tag, just keep working.\n' +
+    'The tag marks handing back, not perfection: caveats, noted ' +
+    'limitations, or unexecuted optional steps inside the reply do NOT ' +
+    'cancel it. If the reply can stand as-is, tag it.';
   // [cowork] Component 5: todo-list voice. Exact callable names ride the
   // instruction because tool descriptions lose weight mid-conversation and
   // agents were observed searching the registry for the tasklist tool at
@@ -1628,6 +1802,22 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
    *  number worth showing — without a second Mongo read per round. */
   let continuationNumber = 0;
   return async function stallRecoveryStopHook(input) {
+    /** [cowork] P-0 dark data (memo §5): exactly one structured line per Stop
+     *  visit on EVERY turn, tagged present or not, fired or not — the base
+     *  rates the memo demanded. Deliberately before every early return so the
+     *  denominator includes clean DONE-tagged closes; deliberate INFO level so
+     *  docker-log greps find it without DEBUG flips; never throws by
+     *  construction (pure field reads wrapped once more defensively below). */
+    if (STALL_TELEMETRY_ENABLED) {
+      try {
+        const t = buildStallTelemetry(input?.messages);
+        logger.info(
+          `[harnessSupervisor] conv=${convLabel} stall-telemetry tag=${t.tag} finish=${t.finish ?? 'null'} qOld=${t.qOld} waitUser=${t.waitUser} intent=${t.intent} tools=${t.tools}`,
+        );
+      } catch (e) {
+        logger.debug(`[harnessSupervisor] conv=${convLabel} stall-telemetry failed: ${e.message}`);
+      }
+    }
     /**
      * @librechat/agents >= 4 owns the continuation loop and THROWS if a Stop
      * hook injects after its own `maxStopContinuations` budget (default 8) is
@@ -1689,10 +1879,12 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
        *  telling apart on its own after the 2026-08-26 question-nudge bug. */
       const lastMsg = (input?.messages ?? []).at(-1);
       const lastText = getMessageType(lastMsg) === 'ai' ? extractMessageText(lastMsg) : '';
+      // [cowork] 2026-11-24 (P-A(ii)): same broadened rule shouldFireStallProbe
+      // used — a log reason contradicting the real gate would defeat the point.
       const reason = containsDoneTag(lastText)
         ? 'DONE_TAG present'
-        : endsWithQuestionToUser(lastText)
-          ? 'ends in a question — awaiting user input'
+        : awaitsUserDecision(lastText)
+          ? 'awaiting user input — wait-for-user exemption'
           : 'no stall condition (mid tool-call or no prior tool call)';
       logger.debug(
         `[harnessSupervisor] conv=${convLabel} stall-recovery Stop hook: no continuation needed (${reason})`,
@@ -1765,6 +1957,9 @@ module.exports = {
   createStallRecoveryStopHook,
   trackAndDetectStuckPattern,
   shouldFireStallProbe,
+  // [cowork] exported for unit tests (memo P-A(ii)/P-0 rule sets)
+  awaitsUserDecision,
+  buildStallTelemetry,
   isDoneMessage,
   tryReserveStallProbeSlot,
   resetAutoContinueCounter,
