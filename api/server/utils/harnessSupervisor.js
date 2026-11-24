@@ -639,10 +639,41 @@ async function searchCollection({ vector, collection, limit, scoreThreshold, fil
   return res.data?.result || [];
 }
 
+// Freshness contract (Erik 2026-11-24): an injected card must carry enough of the
+// page's decision front-matter for the agent to judge CURRENT vs OLD. Facts about
+// people/situations decay; method lessons mostly do not — so every hit shows its
+// updated date and lifecycle marks, and only FACT scopes (person/context) get an
+// explicit verify-the-world-now nudge once their stated truth is aged. Built purely
+// from payload fields the indexer already writes; absent fields render as nothing.
+const FACT_STALE_DAYS = 60;
+function workGraphFreshnessBits(p) {
+  const bits = [];
+  const marks = [];
+  if (p.scope && p.scope !== 'collaboration') marks.push(p.scope);
+  if (p.lifecycle) marks.push(p.lifecycle);          // assumption / superseded visible
+  if (p.attested === true) marks.push('attested');   // Erik's own words outrank inference
+  if (marks.length) bits.push(marks.join(', '));
+  if (p.invalid_at) bits.push(`ended ${p.invalid_at}`); // the state stopped being true
+  else if (p.valid_from) bits.push(`since ${p.valid_from}`);
+  if (Number.isInteger(p.sources)) bits.push(`sources:${p.sources}`);
+  if (p.updated) bits.push(`updated ${p.updated}`);
+  const ageOf = (d) => {
+    const t = Date.parse(String(d || ''));
+    return Number.isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);
+  };
+  const factScope = p.scope === 'person' || p.scope === 'context';
+  const age = ageOf(factScope && p.invalid_at ? p.invalid_at : p.updated);
+  if (factScope && !p.invalid_at && age !== null && age >= FACT_STALE_DAYS) {
+    bits.push(`AGED ~${Math.round(age / 30)}mo — verify current state before relying on this`);
+  }
+  return bits.length ? ' | ' + bits.join(' | ') : '';
+}
+
 function formatWorkGraphHit(hit) {
   const { name, entity_type, summary } = hit.payload || {};
   const body = summary ? summary.trim().slice(0, 400) : '(no summary)';
-  return `- [work graph: ${name || '(unnamed)'}, ${entity_type || '?'}] ${body}`;
+  const fresh = workGraphFreshnessBits(hit.payload || {});
+  return `- [work graph: ${name || '(unnamed)'}, ${entity_type || '?'}${fresh}] ${body}`;
 }
 
 function formatChatHit(hit) {
