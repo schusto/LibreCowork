@@ -14,6 +14,8 @@ const {
   decideToolVoice,
   assistantHasToolCall,
   getToolErrorVoice,
+  getToolVoiceFireCount,
+  updateToolVoiceFireState,
 } = require('~/server/utils/harnessSupervisor');
 const { getBufferString, HumanMessage } = require('@librechat/agents/langchain/messages');
 const {
@@ -3268,7 +3270,14 @@ class AgentClient extends BaseClient {
     // Predicate runs on the reduced payload (the array actually sent to the
     // backend), so thinking stripping/truncation cannot desync the view.
     // See harnessSupervisor.js.
-    const toolVoiceDecision = decideToolVoice(reducedPayload);
+    // [cowork] Exp-B escalation: feed the persisted drift-fire count so the
+    // second consecutive unconverted nudge escalates wording (interpretation is
+    // gated by CWK_TOOL_VOICE_ESCALATE inside decideToolVoice). One extra Mongo
+    // read on a doc every component here already touches this turn.
+    const tvFiresSinceTool = await getToolVoiceFireCount(this.conversationId);
+    const toolVoiceDecision = decideToolVoice(reducedPayload, {
+      firesSinceToolCall: tvFiresSinceTool,
+    });
     // [cowork] Tool-error voice (component 6): when the run ENDED with a
     // trailing streak of error-classified tool results, nudge diagnosis —
     // ephemeral per-request injection, expires as soon as the streak breaks
@@ -3309,10 +3318,33 @@ class AgentClient extends BaseClient {
           ? 'claim'
           : 'tool';
       const tvLastAssistant = [...reducedPayload].reverse().find((m) => m?.role === 'assistant');
+      const tvLastCalled = assistantHasToolCall(tvLastAssistant);
+      // [cowork] #3b observability gap closed 2026-12-03 (field replay, docs/design/
+      // escalation-ladder-field-replay-2026-12.md): after arming CWK_TOOL_VOICE_ESCALATE this
+      // line could confirm a fire but NOT whether the escalated wording actually rode it —
+      // unarmable-in-principle. Appended as LAST field: existing positional parses unaffected.
+      // 'null' when tool_error_voice won precedence (no ladder decision existed that turn).
+      const tvEscalated = toolVoiceDecision ? String(toolVoiceDecision.escalate === true) : 'null';
       logger.info(
         `[harnessSupervisor] tv_telemetry conv=${(this.conversationId || '').slice(-8)} ` +
-          `voice=${tvVoiceName} fired=true last_assistant_called=${assistantHasToolCall(tvLastAssistant)}`,
+          `voice=${tvVoiceName} fired=true last_assistant_called=${tvLastCalled} escalated=${tvEscalated}`,
       );
+      /** [cowork] Exp-B ladder state: a delivered nudge while STILL drifted counts
+       *  toward escalation; recovered turns (any tool call) reset it below. */
+      await updateToolVoiceFireState(this.conversationId, {
+        fired: true,
+        lastAssistantCalled: tvLastCalled,
+      });
+    } else {
+      /** Silent recovery (returned to tools without needing a reminder) must also
+       *  clear the ladder, or stale counts escalate a much-later unrelated drift. */
+      const tvLastAssistant = [...reducedPayload].reverse().find((m) => m?.role === 'assistant');
+      if (assistantHasToolCall(tvLastAssistant)) {
+        await updateToolVoiceFireState(this.conversationId, {
+          fired: false,
+          lastAssistantCalled: true,
+        });
+      }
     }
     this.proactiveContextMessage =
       [proactiveContext, attachmentPathNote, effectiveToolVoice].filter(Boolean).join('\n\n') || null;

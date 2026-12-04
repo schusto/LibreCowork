@@ -93,7 +93,8 @@ describe('harnessSupervisor stall policy (memo P-A(ii)/P-0)', () => {
       const m = ai('Applying both fixes:', { response_metadata: { finish_reason: 'stop' } });
       const t = hs.buildStallTelemetry([toolMsg(), toolMsg(), m]);
       expect(t).toEqual({
-        tag: false, finish: 'stop', qOld: false, waitUser: false, intent: true, tools: 2,
+        // receipts field added 2026-12-02; fakes here carry no call shapes -> ''
+        tag: false, finish: 'stop', qOld: false, waitUser: false, intent: true, tools: 2, toolNames: '',
       });
     });
     it('null-finish stays explicit when the SDK recorded nothing', () => {
