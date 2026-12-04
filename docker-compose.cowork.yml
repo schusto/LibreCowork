@@ -10,7 +10,9 @@
 # port 3001, and both stacks connect to it via host.docker.internal:3001.
 #
 # nginx (cowork-proxy): single nginx container that terminates TLS for both services:
-#   - https://<LAN-IP>       → LibreCowork app  (port 443 → container 3080)
+#   - https://cowork.schumann.se                → LibreCowork app  (443 → 3080, default_server)
+#   - https://{wg,mlx,hermes,kaneo}.cowork.schumann.se → SNI vhosts (lan-vhosts.conf)
+#   - https://<LAN-IP>                        → LibreCowork fallback (no SNI match)
 #   - https://<LAN-IP>:8083  → sandpack-bundler  (port 8083 → container 80)
 #   - http://<LAN-IP>        → redirects to HTTPS
 # LibreChat moves to port 3443 to free up 443 for LibreCowork (primary app).
@@ -51,9 +53,7 @@ services:
       - "80:80"
       - "443:443"
       - "8443:8443"   # HTTPS bundler proxy (sandpack)
-      - "8444:8444"   # HTTPS Hermes dashboard (sidecar)
       - "127.0.0.1:8933:8933"   # playwright-mcp proxy (Host-header rewrite)
-      - "8447:8447"             # HTTPS LM Studio proxy (local dev — Office add-ins)
     depends_on:
       - sandpack-bundler
       - librecowork
@@ -67,16 +67,8 @@ services:
         source: ./nginx/bundler-tls.conf
         target: /etc/nginx/conf.d/bundler-tls.conf
       - type: bind
-        source: /Users/erik/proj/cowork/hermes/nginx/hermes-dashboard.conf
-        target: /etc/nginx/conf.d/hermes-dashboard.conf
-        read_only: true
-      - type: bind
         source: ./nginx/playwright-proxy.conf
         target: /etc/nginx/conf.d/playwright-proxy.conf
-        read_only: true
-      - type: bind
-        source: ./nginx/lmstudio-tls.conf
-        target: /etc/nginx/conf.d/lmstudio-tls.conf
         read_only: true
       - type: bind
         source: /etc/letsencrypt
@@ -135,9 +127,27 @@ services:
       - type: bind
         source: /Users/erik/proj/cowork/certs
         target: /app/certs
+      # [cowork] COW-47 (Erik-approved 2026-12-03): bunyan daily logs (/app/logs) survived NO
+      # container recreation — every image cycle destroyed stall-telemetry, artifact-audit and
+      # tv_telemetry history (twice on 2026-12-02 alone: 17:37 + 23:32, killing the original
+      # weekend-heavy DONE-tag window). Persist across recreations so longitudinal measurement
+      # windows (#7 recount, #11.1 corpus-stats fires, #4 mismatch watch) accumulate at all.
+      # Rotation stays app-side: winston-daily-rotate-file keeps 14 days (audit json).
+      # Ownership note: container process is uid/gid 1000 (node); Docker Desktop file-sharing
+      # mapped the sibling bind mounts (uploads etc.) correctly; verify writability on first
+      # boot after restart and chmod/chown this dir if logger falls back silently.
+      - type: bind
+        source: /Users/erik/proj/cowork-data/librecowork-logs
+        target: /app/logs
     environment:
       - HOST=0.0.0.0
       - PORT=3080
+      # [cowork] Wall-clock honesty: node formats log timestamps and person-row dates
+      # in this zone (node ships its own tz database). Without it the container runs UTC
+      # while host banners run CET, which read as phantom log stalls (2026-11-29).
+      # NOTE: bash `date` still prints UTC — the image has no tzdata; baking it into the
+      # Dockerfile would close the remaining banner-line gap. Applied on next restart.
+      - TZ=Europe/Stockholm
       - MONGO_URI=mongodb://mongodb:27017/LibreChat
       # [cowork] Title generation timeout (ms). 10 min: slow local models / cold loads.
       - TITLE_CONVO_TIMEOUT_MS=600000
@@ -180,6 +190,22 @@ services:
       - CWK_SUPERVISOR_TOPIC_SHIFT_EMA_ALPHA=0.5
       - CWK_SUPERVISOR_TOPIC_SHIFT_MAX_STALE_TURNS=6
       - CWK_SUPERVISOR_STATE_TTL_MS=21600000  # 6h
+      # [cowork] TRIAL 2026-12-02 (Erik approved): component 7 claim-vs-call reconciliation
+      # live for field validation — watch logs for 'claim-vs-call mismatch'. Flip back to
+      # false on any false-positive report. See docs/backlog/supervisor.md #4.
+      - CWK_CLAIM_RECONCILE_ENABLED=true
+      # [cowork] TRIAL 2026-12-02 (Erik approved): component 8 artifact audit live for
+      # field validation — watch logs for 'artifact audit'. Known FP shape: closing
+      # messages quoting genuine outputs from EARLIER turns (corpus covers THIS run
+      # only). First tuning knob if FPs appear: CWK_ARTIFACT_AUDIT_MIN_MISSES=3.
+      # Revert to false on any false-positive you judge disruptive. Backlog #11.
+      - CWK_ARTIFACT_AUDIT_ENABLED=true    # LENIENT v2 2026-12-02 (Erik: keep on, tune): machine-format-only extraction + MIN_MISSES 3; FP fixtures pinned in tests. Requires image rebuild (detector code changed too).
+      # [cowork] COW-3b(b) 2026-12-04 (Erik-approved): field replay PASSED on predicate safety
+      # (docs/design/escalation-ladder-field-replay-2026-12.md); consecutive-since-tool counting proved
+      # unreachable for observed drift chains, count semantics now = fires in rolling 45-min window
+      # (decay replaces reset-on-tool-call; tune via CWK_TOOL_VOICE_ESCALATE_WINDOW_MS if needed).
+      # Verifiable post-deploy: tv_telemetry lines carry escalated=<bool|null> as last field.
+      - CWK_TOOL_VOICE_ESCALATE=true
       # EMBED_URL / QDRANT_URL / QDRANT_COLL_WORK_GRAPH / QDRANT_COLL_CHATS reuse
       # the same names+defaults as mcp/memory/consolidate.sh and mcp/memory/lib/config.js —
       # left unset here so both processes fall back to the same defaults.
