@@ -697,6 +697,71 @@ async function searchCollection({ vector, collection, limit, scoreThreshold, fil
   return res.data?.result || [];
 }
 
+/*
+ * ── #1 retrieval-gateway client — DARK by default ───────────────────────────
+ * docs/backlog/supervisor.md #1 (approved STANDALONE, Erik 2026-12-04). When
+ * CWK_RETRIEVAL_GATEWAY_BASE points at the standalone gateway
+ * (cowork/gateway/server.mjs), the C1 work-graph leg routes through it instead of
+ * owning Qdrant REST here. UNSET — the state everywhere including
+ * docker-compose.cowork.yml — nothing in this block executes. Ranking lives
+ * exclusively behind the gateway's shared lib entry (mcp/memory/lib/wg-retrieve.js);
+ * this client adds none. Phase 1 ships inert: the flag is deliberately NOT added
+ * to any compose/env file.
+ */
+const RETRIEVAL_GATEWAY_BASE = (process.env.CWK_RETRIEVAL_GATEWAY_BASE || '').replace(/\/+$/, '');
+// Phase-2 shared secret (gateway GATEWAY_AUTH_TOKEN counterpart). Unset -> no
+// auth header is sent at all and requests are byte-identical to phase 1; only
+// meaningful once the gateway runs with a token configured. Read once at module
+// load like BASE; still fully dark while BASE is unset.
+const RETRIEVAL_GATEWAY_TOKEN = (process.env.CWK_RETRIEVAL_GATEWAY_TOKEN || '').trim();
+
+/**
+ * Pure mapper, exported for unit tests: gateway hit -> the legacy Qdrant-point
+ * shape the C1 renderers already consume (formatWorkGraphHit and
+ * workGraphFreshnessBits read payload.* only). Field names follow the gateway
+ * edge contract documented in mcp/memory/lib/wg-retrieve.js commonFields();
+ * `status` at the edge IS payload.lifecycle (lib naming bridge noted there).
+ */
+function gatewayHitToLegacyHit(h) {
+  return {
+    id: h.slug,
+    payload: {
+      name: h.title || '',
+      entity_type: h.entity_type || '',
+      summary: h.summary || '',
+      scope: h.scope || '',
+      lifecycle: h.status || '',
+      attested: h.attested === true,
+      ...(h.valid_from ? { valid_from: h.valid_from } : {}),
+      ...(h.invalid_at ? { invalid_at: h.invalid_at } : {}),
+      updated: h.updated || '',
+      ...(Number.isInteger(h.sources) ? { sources: h.sources } : {}),
+    },
+  };
+}
+
+async function searchWorkGraphViaGateway({ query, limit, scoreThreshold }) {
+  const res = await axios.post(
+    `${RETRIEVAL_GATEWAY_BASE}/search/v1`,
+    { query, top_k: limit, min_score: scoreThreshold },
+    {
+      timeout: TIMEOUT_MS,
+      // Header omitted entirely when unconfigured (phase-1 request unchanged);
+      // present only when both BASE and TOKEN are set, matching the gateway's
+      // x-gateway-token scheme (see cowork/gateway/server.mjs authorize()).
+      ...(RETRIEVAL_GATEWAY_TOKEN ? { headers: { 'x-gateway-token': RETRIEVAL_GATEWAY_TOKEN } } : {}),
+    },
+  );
+  const hits = Array.isArray(res.data?.hits) ? res.data.hits : [];
+  // Honor the returned supersede-hidden set: the gateway reports
+  // meta.supersedesHidden (true under the shared lib's default); rows still
+  // carrying status:"superseded" are dropped here as a second backstop, so an
+  // older gateway cannot reintroduce the INV-4 leak this routing fixes.
+  return hits
+    .filter((h) => h && typeof h.slug === 'string' && h.status !== 'superseded')
+    .map(gatewayHitToLegacyHit);
+}
+
 // Freshness contract (Erik 2026-11-24): an injected card must carry enough of the
 // page's decision front-matter for the agent to judge CURRENT vs OLD. Facts about
 // people/situations decay; method lessons mostly do not — so every hit shows its
@@ -792,7 +857,22 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
       }
     }
 
-    const searches = [
+    // #1 retrieval-gateway routing (DARK): with CWK_RETRIEVAL_GATEWAY_BASE unset
+    // this ternary takes the ELSE branch and the code below it is exactly what ran
+    // before this patch, byte-for-byte. With it set, ONLY the work-graph leg moves
+    // behind the gateway; the chats leg keeps its own Qdrant REST call because the
+    // gateway serves no chats endpoint in phase 1. The embed above still runs —
+    // the topic-shift centroid needs the vector regardless of who does the search.
+    const searches = RETRIEVAL_GATEWAY_BASE ? [
+      searchWorkGraphViaGateway({
+        query: userMessage,
+        limit: WORK_GRAPH_LIMIT,
+        scoreThreshold: WORK_GRAPH_THRESHOLD,
+      }).catch((e) => {
+        logger.warn(`[harnessSupervisor] work_graph gateway search failed: ${e.message}`);
+        return [];
+      }),
+    ] : [
       searchCollection({
         vector,
         collection: QDRANT_COLL_WORK_GRAPH,
@@ -2516,6 +2596,9 @@ async function buildPriorTurnsCorpus(conversationId, { excludeMessageId } = {}) 
 }
 
 module.exports = {
+  // [cowork] #1 retrieval-gateway phase 1 (dark): pure mapper exported for unit
+  // tests; production wiring only activates behind CWK_RETRIEVAL_GATEWAY_BASE.
+  gatewayHitToLegacyHit,
   // [cowork] COW-3b(b): window math exported for unit tests (pure, DB-free)
   countFiresInWindow,
   TOOL_VOICE_FIRE_WINDOW_MS,
