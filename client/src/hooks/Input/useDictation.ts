@@ -113,6 +113,9 @@ export default function useDictation({
   const textToSpeechOn = useRecoilValue(store.textToSpeech);
   const automaticPlaybackOn = useRecoilValue(store.automaticPlayback);
   const isSpeakingAloud = useRecoilValue(store.globalAudioPlayingFamily(index));
+  /** Only a reply that played to its natural end finishes the turn. Manual
+   *  stops leave this false, so stopping the voice does not re-arm the mic. */
+  const playbackEnded = useRecoilValue(store.audioEndedNaturallyFamily(index));
   const voiceTurnRef = useRef(false);
   const wasSpeakingRef = useRef(false);
   const wasGeneratingRef = useRef(false);
@@ -278,7 +281,7 @@ export default function useDictation({
      conversation mode is on and the turn began with speech. */
   const startRef = useRef<() => void>(() => {});
   useEffect(() => {
-    const stoppedSpeaking = wasSpeakingRef.current && !isSpeakingAloud;
+    const stoppedSpeaking = wasSpeakingRef.current && !isSpeakingAloud && playbackEnded;
     const stoppedGenerating = wasGeneratingRef.current && !isSubmitting;
     wasSpeakingRef.current = isSpeakingAloud;
     wasGeneratingRef.current = isSubmitting;
@@ -309,7 +312,7 @@ export default function useDictation({
       startRef.current();
     }, 2000);
     return () => clearTimeout(timer);
-  }, [isSpeakingAloud, isSubmitting, willSpeak, conversationMode, index, disabled, isLoading, isListening]);
+  }, [isSpeakingAloud, playbackEnded, isSubmitting, willSpeak, conversationMode, index, disabled, isLoading, isListening]);
 
   const start = useCallback(() => {
     if (disabled || isLoading === true || settling) {

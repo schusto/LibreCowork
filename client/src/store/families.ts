@@ -207,6 +207,14 @@ const globalAudioPlayingFamily = atomFamily<boolean, string | number | null>({
   default: false,
 });
 
+/** True only when the global audio element reached its natural end. Manual
+ *  stops (pause/cancel) leave it false, so conversation mode does not treat
+ *  an interrupted reply as a finished turn and re-arm the microphone. */
+const audioEndedNaturallyFamily = atomFamily<boolean, string | number | null>({
+  key: 'audioEndedNaturallyByIndex',
+  default: false,
+});
+
 const audioRunFamily = atomFamily<string | null, string | number | null>({
   key: 'audioRunByIndex',
   default: null,
@@ -308,6 +316,7 @@ export default {
   globalAudioURLFamily,
   audioRunFamily,
   globalAudioPlayingFamily,
+  audioEndedNaturallyFamily,
   globalAudioFetchingFamily,
   showPlusPopoverFamily,
   activePromptByIndex,

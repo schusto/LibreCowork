@@ -48,8 +48,9 @@ export default function StreamAudio({ index = 0 }) {
   const [globalAudioURL, setGlobalAudioURL] = useRecoilState(store.globalAudioURLFamily(index));
 
   const { shouldPlay, activeRunId, latestMessage } = useAutoplayTrigger(index);
-  const { audioRef } = useCustomAudioRef({ setIsPlaying });
+  const { audioRef } = useCustomAudioRef({ setIsPlaying, index });
   const { pauseGlobalAudio } = usePauseGlobalAudio();
+  const [, setEndedNaturally] = useRecoilState(store.audioEndedNaturallyFamily(index));
 
   const { conversationId: paramId } = useParams();
   const queryParam = paramId === 'new' ? paramId : (latestMessage?.conversationId ?? paramId ?? '');
@@ -67,6 +68,9 @@ export default function StreamAudio({ index = 0 }) {
 
     async function fetchAudio() {
       setIsFetching(true);
+      /* A new reply starts un-ended; the atom flips true only if playback
+         reaches its natural end. */
+      setEndedNaturally(false);
       const generation = getTTSCacheGeneration();
       let mediaSource: MediaSourceAppender | undefined;
 

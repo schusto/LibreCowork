@@ -1,12 +1,18 @@
 import { useEffect, useRef } from 'react';
+import { useRecoilState } from 'recoil';
+import store from '~/store';
 
 type TCustomAudioResult = { audioRef: React.MutableRefObject<HTMLAudioElement | null> };
 
 export default function useCustomAudioRef({
   setIsPlaying,
+  index = 0,
 }: {
   setIsPlaying: (isPlaying: boolean) => void;
+  /** Chat pane whose natural-end atom this element drives. */
+  index?: number;
 }): TCustomAudioResult {
+  const [, setEndedNaturally] = useRecoilState(store.audioEndedNaturallyFamily(index));
   const audioRef = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
     let lastTimeUpdate: number | null = null;
@@ -14,6 +20,10 @@ export default function useCustomAudioRef({
 
     const handleEnded = () => {
       setIsPlaying(false);
+      /* Natural end: the reply finished playing by itself. Manual stops go
+         through pauseGlobalAudio, which never sets this, so conversation
+         mode can tell a finished turn from an interrupted one. */
+      setEndedNaturally(true);
       console.log('global audio ended');
       if (audioRef.current) {
         URL.revokeObjectURL(audioRef.current.src);
@@ -59,6 +69,7 @@ export default function useCustomAudioRef({
     }
 
     return () => {
+      setEndedNaturally(false);
       if (audioElement) {
         audioElement.removeEventListener('ended', handleEnded);
         audioElement.removeEventListener('play', handleStart);
@@ -67,7 +78,7 @@ export default function useCustomAudioRef({
         URL.revokeObjectURL(audioElement.src);
       }
     };
-  }, [setIsPlaying]);
+  }, [setIsPlaying, setEndedNaturally]);
 
   return { audioRef };
 }
