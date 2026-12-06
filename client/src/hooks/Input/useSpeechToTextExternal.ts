@@ -205,7 +205,11 @@ const useSpeechToTextExternal = (
       }
 
       const timeSinceLastSound = Date.now() - lastSoundTime;
-      const isOverSilenceThreshold = timeSinceLastSound > 3000;
+      /* 1200 ms: long enough that a breath mid-sentence does not cut the
+         utterance, short enough that the take ends promptly. (Was 3000 ms;
+         three seconds of dead air before transcription even started was the
+         single biggest fixed delay in the voice loop.) */
+      const isOverSilenceThreshold = timeSinceLastSound > 1200;
 
       if (isOverSilenceThreshold) {
         stopRecording();

@@ -310,7 +310,9 @@ export default function useDictation({
          left spentRef true from the previous turn, so submit() dropped the
          transcript and the loop halted after transcription. */
       startRef.current();
-    }, 2000);
+      /* 800 ms: enough for playback to settle and for the user to register
+         it is their turn, without the dead two-second pause. */
+    }, 800);
     return () => clearTimeout(timer);
   }, [isSpeakingAloud, playbackEnded, isSubmitting, willSpeak, conversationMode, index, disabled, isLoading, isListening]);
 
