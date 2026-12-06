@@ -133,6 +133,10 @@ const localStorageAtoms = {
   automaticPlayback: atomWithLocalStorage('automaticPlayback', false),
   playbackRate: atomWithLocalStorage<number | null>('playbackRate', null),
   cacheTTS: atomWithLocalStorage('cacheTTS', true),
+  /** Set while a voice-initiated conversation turn is open: from the first
+   *  dictated take until the reply finishes playing. Autoplay speaks only
+   *  while this is true, so typed turns never get spoken uninvited. */
+  voiceTurnActive: atomWithLocalStorage('voiceTurnActive', false),
 
   // Account settings
   UsernameDisplay: atomWithLocalStorage('UsernameDisplay', true),

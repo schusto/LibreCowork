@@ -38,6 +38,10 @@ export default function StreamAudio({ index = 0 }) {
 
   const voice = useRecoilValue(store.voice);
   const automaticPlayback = useRecoilValue(store.automaticPlayback);
+  /** Autoplay speaks only while a voice-initiated turn is open. Without this
+   *  gate, typed turns get spoken too, because the atom defaults on whenever
+   *  Automatic playback is enabled. */
+  const voiceTurnActive = useRecoilValue(store.voiceTurnActive);
   const setIsPlaying = useSetRecoilState(store.globalAudioPlayingFamily(index));
   const setAudioRunId = useSetRecoilState(store.audioRunFamily(index));
   const [isFetching, setIsFetching] = useRecoilState(store.globalAudioFetchingFamily(index));
@@ -57,7 +61,7 @@ export default function StreamAudio({ index = 0 }) {
   );
 
   useEffect(() => {
-    if (!(token != null && automaticPlayback && shouldPlay && !isFetching)) {
+    if (!(token != null && automaticPlayback && voiceTurnActive && shouldPlay && !isFetching)) {
       return;
     }
 
@@ -190,6 +194,7 @@ export default function StreamAudio({ index = 0 }) {
     fetchAudio();
   }, [
     automaticPlayback,
+    voiceTurnActive,
     setGlobalAudioURL,
     setAudioRunId,
     setIsFetching,

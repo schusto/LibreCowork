@@ -176,6 +176,7 @@ const ChatForm = memo(function ChatForm({
   const TextToSpeech = useRecoilValue(store.textToSpeech);
   const chatDirection = useAtomValue(chatDirectionAtom);
   const automaticPlayback = useRecoilValue(store.automaticPlayback);
+  const voiceTurnActive = useRecoilValue(store.voiceTurnActive);
   const maximizeChatSpace = useRecoilValue(store.maximizeChatSpace);
   const { isTemporary } = useChatSettings();
 
@@ -895,7 +896,7 @@ const ChatForm = memo(function ChatForm({
           <ToolDialogs />
         </Suspense>
       </BadgeRowProvider>
-      {TextToSpeech && automaticPlayback && <AutoPlayAudio index={index} />}
+      {TextToSpeech && automaticPlayback && voiceTurnActive && <AutoPlayAudio index={index} />}
     </ComposerFrame>
   );
 });
