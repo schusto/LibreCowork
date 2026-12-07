@@ -179,7 +179,10 @@ services:
       - CWK_SUPERVISOR_STALL_PROBE_REENTRY_ENABLED=true
       - CWK_SUPERVISOR_MIN_MESSAGE_CHARS=15
       - CWK_SUPERVISOR_WORK_GRAPH_LIMIT=2
-      - CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD=0.3
+      # [cowork] INV-4 flip 2026-12-07: pin REMOVED (was 0.3, C1's own divergence from the
+      # measured 0.5 floor). Code default in harnessSupervisor.js is now 0.5; the gateway
+      # path uses wg-retrieve.js scoreThreshold 0.5 regardless. If you ever need to tune,
+      # set the env var explicitly here again.
       - CWK_SUPERVISOR_CHATS_LIMIT=2
       - CWK_SUPERVISOR_CHATS_THRESHOLD=0.25
       - CWK_SUPERVISOR_TIMEOUT_MS=2000
@@ -206,6 +209,21 @@ services:
       # (decay replaces reset-on-tool-call; tune via CWK_TOOL_VOICE_ESCALATE_WINDOW_MS if needed).
       # Verifiable post-deploy: tv_telemetry lines carry escalated=<bool|null> as last field.
       - CWK_TOOL_VOICE_ESCALATE=true
+      # [cowork] RETRIEVAL GATEWAY FLIP 2026-12-07 (Erik approved): C1 routes through the
+      # standalone gateway (cowork/gateway/server.mjs, host process, loopback :8788, reached
+      # via host.docker.internal - loopback reachability verified live 2026-12-07). Closes
+      # INV-4 (supersede hiding inherited from wg-retrieve.js) + 0.3-vs-0.5 floor divergence
+      # in one move. Token: gitignored .env here (compose interpolation), host-side copy in
+      # cowork-data/retrieval-gateway.token (same value, chmod 600). Rollback: comment the
+      # two lines below + recreate; unset BASE = byte-identical legacy path. See backlog #1/#2.
+      - CWK_RETRIEVAL_GATEWAY_BASE=http://host.docker.internal:8788
+      # [cowork] schedules engine fix 2026-12-07 (card [Ops]): the scheduler refuses to arm
+      # without an explicit single-replica assertion (service.ts isTopologySafeToArm: Redis OR
+      # this flag). Deployment IS exactly one librecowork replica, so the assertion is true.
+      # Symptom it fixes: "[schedules] scheduler NOT started" + write routes 503 since the
+      # v0.8.9-era rebuild. Rollback: remove the line (feature goes dark, nothing else changes).
+      - SCHEDULES_SINGLE_PROCESS=true
+      - CWK_RETRIEVAL_GATEWAY_TOKEN=${CWK_RETRIEVAL_GATEWAY_TOKEN}
       # EMBED_URL / QDRANT_URL / QDRANT_COLL_WORK_GRAPH / QDRANT_COLL_CHATS reuse
       # the same names+defaults as mcp/memory/consolidate.sh and mcp/memory/lib/config.js —
       # left unset here so both processes fall back to the same defaults.

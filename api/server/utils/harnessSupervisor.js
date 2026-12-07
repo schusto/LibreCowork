@@ -226,7 +226,12 @@ const SUPERVISOR_ENABLED =
 
 const MIN_MESSAGE_CHARS   = parseInt(process.env.CWK_SUPERVISOR_MIN_MESSAGE_CHARS ?? '15', 10);
 const WORK_GRAPH_LIMIT    = parseInt(process.env.CWK_SUPERVISOR_WORK_GRAPH_LIMIT ?? '2', 10);
-const WORK_GRAPH_THRESHOLD = parseFloat(process.env.CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD ?? '0.3');
+// [cowork] card #2 (INV-4) 2026-12-07: default floor raised 0.3 -> 0.5, the
+// value the tools' designers MEASURED (mcp/memory/server.js; wg-retrieve.js
+// scoreThreshold default). The 0.3 band was C1's own divergence, not a tuned
+// choice. Compose still pins CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD=0.3 until the
+// flip restart; Erik removes/updates that line when he flips (gateway/README.md).
+const WORK_GRAPH_THRESHOLD = parseFloat(process.env.CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD ?? '0.5');
 const CHATS_LIMIT         = parseInt(process.env.CWK_SUPERVISOR_CHATS_LIMIT ?? '2', 10);
 const CHATS_THRESHOLD     = parseFloat(process.env.CWK_SUPERVISOR_CHATS_THRESHOLD ?? '0.25');
 const TIMEOUT_MS          = parseInt(process.env.CWK_SUPERVISOR_TIMEOUT_MS ?? '2000', 10);
@@ -698,17 +703,19 @@ async function searchCollection({ vector, collection, limit, scoreThreshold, fil
 }
 
 /*
- * ── #1 retrieval-gateway client — DARK by default ───────────────────────────
- * docs/backlog/supervisor.md #1 (approved STANDALONE, Erik 2026-12-04). When
- * CWK_RETRIEVAL_GATEWAY_BASE points at the standalone gateway
- * (cowork/gateway/server.mjs), the C1 work-graph leg routes through it instead of
- * owning Qdrant REST here. UNSET — the state everywhere including
- * docker-compose.cowork.yml — nothing in this block executes. Ranking lives
- * exclusively behind the gateway's shared lib entry (mcp/memory/lib/wg-retrieve.js);
- * this client adds none. Phase 1 ships inert: the flag is deliberately NOT added
- * to any compose/env file.
+ * ── #1 retrieval-gateway client — DEFAULT-ON with legacy fallback ───────────
+ * docs/backlog/supervisor.md #1 (approved STANDALONE, Erik 2026-12-04) and #2
+ * (INV-4). Card #2 close 2026-12-07: the gateway path is now the C1 DEFAULT.
+ * CWK_RETRIEVAL_GATEWAY_BASE defaults to http://host.docker.internal:8788
+ * (the standalone gateway, cowork/gateway/server.mjs); setting it to the empty
+ * string explicitly restores the legacy inline Qdrant path byte-for-byte
+ * (rollback lever, see gateway/README.md "Rollback story"). Routing through
+ * the gateway inherits supersede hiding (INV-4) and the measured floor for
+ * free: ranking lives exclusively behind mcp/memory/lib/wg-retrieve.js and
+ * this client adds none. Fail-open contract unchanged: gateway errors log a
+ * warning and yield an empty work-graph leg, never a failed turn.
  */
-const RETRIEVAL_GATEWAY_BASE = (process.env.CWK_RETRIEVAL_GATEWAY_BASE || '').replace(/\/+$/, '');
+const RETRIEVAL_GATEWAY_BASE = (process.env.CWK_RETRIEVAL_GATEWAY_BASE ?? 'http://host.docker.internal:8788').replace(/\/+$/, '');
 // Phase-2 shared secret (gateway GATEWAY_AUTH_TOKEN counterpart). Unset -> no
 // auth header is sent at all and requests are byte-identical to phase 1; only
 // meaningful once the gateway runs with a token configured. Read once at module
@@ -857,12 +864,13 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
       }
     }
 
-    // #1 retrieval-gateway routing (DARK): with CWK_RETRIEVAL_GATEWAY_BASE unset
-    // this ternary takes the ELSE branch and the code below it is exactly what ran
-    // before this patch, byte-for-byte. With it set, ONLY the work-graph leg moves
-    // behind the gateway; the chats leg keeps its own Qdrant REST call because the
-    // gateway serves no chats endpoint in phase 1. The embed above still runs —
-    // the topic-shift centroid needs the vector regardless of who does the search.
+    // #1 retrieval-gateway routing (DEFAULT-ON since card #2, 2026-12-07):
+    // with CWK_RETRIEVAL_GATEWAY_BASE set to '' (explicit rollback) this ternary
+    // takes the ELSE branch and the code below it is exactly what ran before the
+    // gateway existed, byte-for-byte. With the default base in effect, ONLY the
+    // work-graph leg moves behind the gateway; the chats leg keeps its own Qdrant
+    // REST call because the gateway serves no chats endpoint yet. The embed above
+    // still runs — the topic-shift centroid needs the vector regardless.
     const searches = RETRIEVAL_GATEWAY_BASE ? [
       searchWorkGraphViaGateway({
         query: userMessage,
