@@ -18,6 +18,7 @@ export default function BrowserAudio({ index = 0 }) {
   const setIsSpeaking = useSetRecoilState(store.globalAudioPlayingFamily(index));
   const setAudioRunId = useSetRecoilState(store.audioRunFamily(index));
 
+  const voiceTurnActive = useRecoilValue(store.voiceTurnActive);
   const { shouldPlay, activeRunId, latestMessage } = useAutoplayTrigger(index);
   const { generateSpeechLocal, cancelSpeechLocal } = useTextToSpeechBrowser({ setIsSpeaking });
 
@@ -39,7 +40,7 @@ export default function BrowserAudio({ index = 0 }) {
   return (
     <BrowserAudioDriver
       routeKey={paramId}
-      shouldPlay={shouldPlay && !awaitingRoute}
+      shouldPlay={shouldPlay && voiceTurnActive && !awaitingRoute}
       activeRunId={activeRunId}
       latestMessage={latestMessage}
       speak={speak}

@@ -47,6 +47,14 @@ const useSpeechToTextExternal = (
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
 
   const audioChunksRef = useRef<Blob[]>([]);
+  /** Whether any sound crossed minDecibels during this recording. Together
+   *  with the silence monitor it lets handleStop discard a recording that
+   *  captured nothing but room tone (ported from upstream PR #14544). */
+  const soundDetectedRef = useRef(false);
+  /** Set while the silence monitor owns a take; survives stopRecording()'s
+   *  frame cancel, which runs before the recorder's stop event reaches
+   *  handleStop. Cleared when the next take starts. */
+  const monitorRanRef = useRef(false);
   /** Read by the recorder's `stop` handler, which fires a tick after the call
    *  that ended capture and cannot otherwise tell an abort from a stop. */
   const abortedRef = useRef(false);
@@ -109,6 +117,17 @@ const useSpeechToTextExternal = (
       abortedRef.current = false;
       audioChunksRef.current = [];
       cleanup();
+      return;
+    }
+
+    /* A take the silence monitor watched and heard nothing in is room tone,
+       not speech: drop it instead of spending a transcription request on it.
+       Only when the monitor actually ran; manual stops keep transcribing. */
+    const monitorRan = monitorRanRef.current;
+    if (audioChunksRef.current.length > 0 && monitorRan && !soundDetectedRef.current) {
+      audioChunksRef.current = [];
+      cleanup();
+      onTranscriptionSettled(recordingTakeIdRef.current);
       return;
     }
 
@@ -182,10 +201,15 @@ const useSpeechToTextExternal = (
 
       if (isSoundDetected) {
         lastSoundTime = Date.now();
+        soundDetectedRef.current = true;
       }
 
       const timeSinceLastSound = Date.now() - lastSoundTime;
-      const isOverSilenceThreshold = timeSinceLastSound > 3000;
+      /* 1200 ms: long enough that a breath mid-sentence does not cut the
+         utterance, short enough that the take ends promptly. (Was 3000 ms;
+         three seconds of dead air before transcription even started was the
+         single biggest fixed delay in the voice loop.) */
+      const isOverSilenceThreshold = timeSinceLastSound > 1200;
 
       if (isOverSilenceThreshold) {
         stopRecording();
@@ -195,6 +219,7 @@ const useSpeechToTextExternal = (
       animationFrameIdRef.current = window.requestAnimationFrame(detectSound);
     };
 
+    monitorRanRef.current = true;
     animationFrameIdRef.current = window.requestAnimationFrame(detectSound);
   };
 
@@ -231,6 +256,8 @@ const useSpeechToTextExternal = (
       try {
         audioChunksRef.current = [];
         abortedRef.current = false;
+        soundDetectedRef.current = false;
+        monitorRanRef.current = false;
         const bestMimeType = getBestSupportedMimeType();
         audioMimeTypeRef.current = bestMimeType;
 

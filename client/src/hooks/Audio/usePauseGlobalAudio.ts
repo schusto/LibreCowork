@@ -10,6 +10,7 @@ function usePauseGlobalAudio(index = 0) {
   const setAudioRunId = useSetRecoilState(store.audioRunFamily(index));
   const setActiveRunId = useSetAtom(activeRunFamily(index));
   const setGlobalIsPlaying = useSetRecoilState(store.globalAudioPlayingFamily(index));
+  const setEndedNaturally = useSetRecoilState(store.audioEndedNaturallyFamily(index));
   const setIsGlobalAudioFetching = useSetRecoilState(store.globalAudioFetchingFamily(index));
   const [globalAudioURL, setGlobalAudioURL] = useRecoilState(store.globalAudioURLFamily(index));
 
@@ -20,6 +21,9 @@ function usePauseGlobalAudio(index = 0) {
         console.log('Pausing global audio', globalAudioURL);
         (globalAudio as HTMLAudioElement).pause();
         setGlobalIsPlaying(false);
+        /* Manual stop is not a finished turn: do not let conversation mode
+           re-arm the microphone off an interrupted reply. */
+        setEndedNaturally(false);
       }
       URL.revokeObjectURL(globalAudioURL);
       setIsGlobalAudioFetching(false);
@@ -33,6 +37,7 @@ function usePauseGlobalAudio(index = 0) {
     globalAudioURL,
     setGlobalAudioURL,
     setGlobalIsPlaying,
+    setEndedNaturally,
     setIsGlobalAudioFetching,
   ]);
 

@@ -175,9 +175,12 @@
  *                                             suite exhausted it three-quarters of the way through a turn that was
  *                                             still making steady progress — see 41 §10.)
  *   CWK_SUPERVISOR_STALL_PROBE_MAX_TOTAL_CONTINUATIONS  Absolute per-turn ceiling regardless of progress (default: 8).
- *                                             Must stay BELOW the MAX_STOP_HOOK_CONTINUATIONS backstop in
- *                                             patches/@librechat+agents+3.4.7.patch (10), which ends the turn with
- *                                             no log line at all — raise both together or not at all.
+ *                                             @librechat/agents >= 4 owns a terminal per-run budget of its own
+ *                                             (`maxStopContinuations`, resolves to 8 when unset — verified against
+ *                                             the deployed 4.2.7 dist, backlog item #5). The hook defers to it via
+ *                                             `input.continuationBudgetRemaining` before spending one of ours.
+ *                                             Raising this above 8 changes nothing unless the SDK budget is
+ *                                             raised in the same change.
  *   CWK_SUPERVISOR_STALL_PROBE_DONE_TAG       The explicit completion marker the model is asked, every turn, to
  *                                             append to a genuinely final response (default: `<---DONE--->`).
  *                                             Presence/absence of this exact tag is the PRIMARY stall signal —
@@ -223,7 +226,12 @@ const SUPERVISOR_ENABLED =
 
 const MIN_MESSAGE_CHARS   = parseInt(process.env.CWK_SUPERVISOR_MIN_MESSAGE_CHARS ?? '15', 10);
 const WORK_GRAPH_LIMIT    = parseInt(process.env.CWK_SUPERVISOR_WORK_GRAPH_LIMIT ?? '2', 10);
-const WORK_GRAPH_THRESHOLD = parseFloat(process.env.CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD ?? '0.3');
+// [cowork] card #2 (INV-4) 2026-12-07: default floor raised 0.3 -> 0.5, the
+// value the tools' designers MEASURED (mcp/memory/server.js; wg-retrieve.js
+// scoreThreshold default). The 0.3 band was C1's own divergence, not a tuned
+// choice. Compose still pins CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD=0.3 until the
+// flip restart; Erik removes/updates that line when he flips (gateway/README.md).
+const WORK_GRAPH_THRESHOLD = parseFloat(process.env.CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD ?? '0.5');
 const CHATS_LIMIT         = parseInt(process.env.CWK_SUPERVISOR_CHATS_LIMIT ?? '2', 10);
 const CHATS_THRESHOLD     = parseFloat(process.env.CWK_SUPERVISOR_CHATS_THRESHOLD ?? '0.25');
 const TIMEOUT_MS          = parseInt(process.env.CWK_SUPERVISOR_TIMEOUT_MS ?? '2000', 10);
@@ -272,12 +280,28 @@ const STALL_PROBE_REQUIRE_TOOL_CALL =
  * feature's history surfaced a real bug the mechanical tests missed (docs/39
  * §3, §8, §10). Flip to `true` for that live run.
  *
- * Requires the local `@librechat/agents` patch (`patches/`, docs/41 §4). On an
- * unpatched SDK the hook still runs and logs, but its decision is discarded
- * and the run finalizes normally — inert, never corrupting.
+ * Since the v0.8.8 merge the SDK acts on Stop `block` natively (@librechat/agents
+ * >= 4, no local patch needed); the old `patches/` requirement retired with
+ * docs/41 §4's patch. The hook remains inert unless both flags above are on.
  */
 const STALL_PROBE_REENTRY_ENABLED =
   (process.env.CWK_SUPERVISOR_STALL_PROBE_REENTRY_ENABLED ?? 'false').toLowerCase() === 'true';
+/**
+ * [cowork] 2026-11-24 (docs/design/stall-detection-redesign-memo.md P-A(ii)):
+ * broadened wait-for-user exemption replacing the blunt last-paragraph `?`
+ * test as the gate in front of firing. Default ON; 'false' restores the
+ * pre-memo behaviour for comparison against the P-0 telemetry stream.
+ */
+const WAIT_FOR_USER_GATE_ENABLED =
+  (process.env.CWK_SUPERVISOR_WAIT_FOR_USER_GATE ?? 'true').toLowerCase() !== 'false';
+/**
+ * [cowork] 2026-11-24 (memo P-0): one structured INFO line per Stop-hook visit
+ * carrying the joint signals {tag, finish_reason, question-close, intent-tail}
+ * we have never had together. Pure observation: nothing downstream reads it,
+ * no cap consumes a slot because of it. Set 'false' if log volume suffers.
+ */
+const STALL_TELEMETRY_ENABLED =
+  (process.env.CWK_SUPERVISOR_STALL_TELEMETRY ?? 'true').toLowerCase() !== 'false';
 const STALL_PROBE_MAX_CONTINUATIONS = parseInt(
   process.env.CWK_SUPERVISOR_STALL_PROBE_MAX_CONTINUATIONS ?? '2',
   10,
@@ -288,12 +312,13 @@ const STALL_PROBE_MAX_CONTINUATIONS = parseInt(
  * CONSECUTIVE UNPRODUCTIVE rounds, so on its own it would let a model that
  * stalls after every single tool call continue indefinitely.
  *
- * Default 8 is deliberately BELOW the `MAX_STOP_HOOK_CONTINUATIONS = 10`
- * runaway backstop in `patches/@librechat+agents+3.4.7.patch`. That backstop
- * just breaks the SDK's loop with no log line, so if it ever became the
- * binding limit the turn would end silently — precisely the class of failure
- * docs/39 §10 was written about. Keep this below the patch's value, or raise
- * both together.
+ * Default 8 matches the terminal per-run budget the SDK enforces itself since
+ * v0.8.8 (`maxStopContinuations`, default 8 in @librechat/agents >= 4; verified
+ * against the deployed 4.2.7 dist, backlog item #5). The old patch backstop
+ * (10, silent loop break) is gone; today an exhausted SDK budget throws inside
+ * the run instead, which is why the hook also checks
+ * `input.continuationBudgetRemaining` before every injection. Keep our ceiling
+ * at or below the SDK number, or raise both together.
  */
 const STALL_PROBE_MAX_TOTAL_CONTINUATIONS = parseInt(
   process.env.CWK_SUPERVISOR_STALL_PROBE_MAX_TOTAL_CONTINUATIONS ?? '8',
@@ -416,6 +441,33 @@ const TOOL_VOICE_CLAIM_MAX_STREAK = parseInt(
   process.env.CWK_TOOL_VOICE_CLAIM_MAX_STREAK ?? '3',
   10,
 );
+/**
+ * [cowork] Exp-B escalation (2026-12-02; SEMANTICS REVISED 2026-12-04 under
+ * COW-51/COW-3b option-(b), Erik-approved): once a fire demonstrably failed to
+ * convert, repeating the identical reminder is habituation fuel. With this flag
+ * on, decideToolVoice appends an escalation paragraph when the caller reports
+ * firesSinceToolCall > 0. COUNT MEANING CHANGED: originally consecutive drifted
+ * fires since last tool call — the field replay (docs/design/escalation-ladder-
+ * field-replay-2026-12.md) proved that unreachable for every OBSERVED pattern:
+ * conv …d0894dfb (2026-12-04) and …6290c1da both RECOVER between fires, and
+ * reset-on-tool-call zeroed the ladder forever. Count now = fires inside a
+ * rolling time window (decay instead of hard-zero), which fits the recorded
+ * recover-then-re-drift chains: three drifted closes in 22 minutes with real
+ * tool work between them escalate; a healthy productive stretch simply stops
+ * firing and the window drains, clearing escalation without any explicit reset.
+ * INTERPRETATION stays inside decideToolVoice (predicate purity preserved; its
+ * pinned tests see only the injected number and did NOT change).
+ */
+const TOOL_VOICE_ESCALATE =
+  (process.env.CWK_TOOL_VOICE_ESCALATE ?? 'false').toLowerCase() === 'true';
+/** Rolling window for the revised count above. Default 45 min sits deliberately
+ *  ABOVE the tightest observed drift chain (…d0894dfb: 08:35→08:57 ≈ 22 min) and
+ *  far BELOW a normal productive workday stretch, so drift chains qualify while
+ *  ordinary good work drains the window untouched. INV-8: anchored to specimens. */
+const TOOL_VOICE_FIRE_WINDOW_MS = parseInt(
+  process.env.CWK_TOOL_VOICE_ESCALATE_WINDOW_MS ?? String(45 * 60 * 1000),
+  10,
+);
 
 /**
  * [cowork] Component 7 (S5, 2026-11-16): claim-vs-call reconciliation.
@@ -434,6 +486,33 @@ const TOOL_VOICE_CLAIM_MAX_STREAK = parseInt(
  */
 const CLAIM_RECONCILE_ENABLED =
   (process.env.CWK_CLAIM_RECONCILE_ENABLED ?? 'false').toLowerCase() === 'true';
+
+/**
+ * [cowork] Component 8 (2026-12-02): artifact-citation audit. Where component 7
+ * catches completion CLAIMS in runs with ZERO tool work, C8 targets the class C7
+ * deliberately cannot see: concrete VERIFICATION CITATIONS quoted in the closing
+ * message (result counters, code spans, fenced lines) that trace back to NOTHING
+ * produced anywhere in this run. Deterministic containment check, no LLM round.
+ * Field basis: three narrated-work incidents during this very pilot session —
+ * fabricated "RESULT pass=40 fail=0" / invented patch lists, each inside otherwise
+ * genuinely productive runs (so C7's summarize-guard exempts them BY DESIGN).
+ * DOCUMENTED FALSE-POSITIVE RISK: a truthful quote carried over from an EARLIER
+ * turn is absent from this run's corpus and gets flagged; anti-nag shares the
+ * probe caps; ships dark until the FP rate is known. Threshold >=2 misses keeps a
+ * single paraphrased code span from firing. See docs/backlog/supervisor.md #11.
+ */
+const ARTIFACT_AUDIT_ENABLED =
+  (process.env.CWK_ARTIFACT_AUDIT_ENABLED ?? 'false').toLowerCase() === 'true';
+/* [cowork] 2026-12-02 leniency pass (field trial day): default raised 2 -> 3.
+ * A single uncited shape stays silent; nagging costs model rounds, INV-8 precision
+ * preference outranks recall for this detector. */
+const ARTIFACT_AUDIT_MIN_MISSES = parseInt(process.env.CWK_ARTIFACT_AUDIT_MIN_MISSES ?? '3', 10);
+const ARTIFACT_AUDIT_MESSAGE =
+  '[ARTIFACT AUDIT] Your closing message quotes specific results (counters, code ' +
+  'spans, command output) that do not appear in ANY tool output produced in this ' +
+  'turn. Either run the tool that produces those results NOW, or correct your ' +
+  'message and state plainly what was actually verified. Do not repeat the quoted ' +
+  'results unchanged.';
 
 /** Corrective injection body (component 7). Names the mismatch factually and
  *  offers exactly two exits — produce the call, or retract the claim. */
@@ -623,10 +702,108 @@ async function searchCollection({ vector, collection, limit, scoreThreshold, fil
   return res.data?.result || [];
 }
 
+/*
+ * ── #1 retrieval-gateway client — DEFAULT-ON with legacy fallback ───────────
+ * docs/backlog/supervisor.md #1 (approved STANDALONE, Erik 2026-12-04) and #2
+ * (INV-4). Card #2 close 2026-12-07: the gateway path is now the C1 DEFAULT.
+ * CWK_RETRIEVAL_GATEWAY_BASE defaults to http://host.docker.internal:8788
+ * (the standalone gateway, cowork/gateway/server.mjs); setting it to the empty
+ * string explicitly restores the legacy inline Qdrant path byte-for-byte
+ * (rollback lever, see gateway/README.md "Rollback story"). Routing through
+ * the gateway inherits supersede hiding (INV-4) and the measured floor for
+ * free: ranking lives exclusively behind mcp/memory/lib/wg-retrieve.js and
+ * this client adds none. Fail-open contract unchanged: gateway errors log a
+ * warning and yield an empty work-graph leg, never a failed turn.
+ */
+const RETRIEVAL_GATEWAY_BASE = (process.env.CWK_RETRIEVAL_GATEWAY_BASE ?? 'http://host.docker.internal:8788').replace(/\/+$/, '');
+// Phase-2 shared secret (gateway GATEWAY_AUTH_TOKEN counterpart). Unset -> no
+// auth header is sent at all and requests are byte-identical to phase 1; only
+// meaningful once the gateway runs with a token configured. Read once at module
+// load like BASE; still fully dark while BASE is unset.
+const RETRIEVAL_GATEWAY_TOKEN = (process.env.CWK_RETRIEVAL_GATEWAY_TOKEN || '').trim();
+
+/**
+ * Pure mapper, exported for unit tests: gateway hit -> the legacy Qdrant-point
+ * shape the C1 renderers already consume (formatWorkGraphHit and
+ * workGraphFreshnessBits read payload.* only). Field names follow the gateway
+ * edge contract documented in mcp/memory/lib/wg-retrieve.js commonFields();
+ * `status` at the edge IS payload.lifecycle (lib naming bridge noted there).
+ */
+function gatewayHitToLegacyHit(h) {
+  return {
+    id: h.slug,
+    payload: {
+      name: h.title || '',
+      entity_type: h.entity_type || '',
+      summary: h.summary || '',
+      scope: h.scope || '',
+      lifecycle: h.status || '',
+      attested: h.attested === true,
+      ...(h.valid_from ? { valid_from: h.valid_from } : {}),
+      ...(h.invalid_at ? { invalid_at: h.invalid_at } : {}),
+      updated: h.updated || '',
+      ...(Number.isInteger(h.sources) ? { sources: h.sources } : {}),
+    },
+  };
+}
+
+async function searchWorkGraphViaGateway({ query, limit, scoreThreshold }) {
+  const res = await axios.post(
+    `${RETRIEVAL_GATEWAY_BASE}/search/v1`,
+    { query, top_k: limit, min_score: scoreThreshold },
+    {
+      timeout: TIMEOUT_MS,
+      // Header omitted entirely when unconfigured (phase-1 request unchanged);
+      // present only when both BASE and TOKEN are set, matching the gateway's
+      // x-gateway-token scheme (see cowork/gateway/server.mjs authorize()).
+      ...(RETRIEVAL_GATEWAY_TOKEN ? { headers: { 'x-gateway-token': RETRIEVAL_GATEWAY_TOKEN } } : {}),
+    },
+  );
+  const hits = Array.isArray(res.data?.hits) ? res.data.hits : [];
+  // Honor the returned supersede-hidden set: the gateway reports
+  // meta.supersedesHidden (true under the shared lib's default); rows still
+  // carrying status:"superseded" are dropped here as a second backstop, so an
+  // older gateway cannot reintroduce the INV-4 leak this routing fixes.
+  return hits
+    .filter((h) => h && typeof h.slug === 'string' && h.status !== 'superseded')
+    .map(gatewayHitToLegacyHit);
+}
+
+// Freshness contract (Erik 2026-11-24): an injected card must carry enough of the
+// page's decision front-matter for the agent to judge CURRENT vs OLD. Facts about
+// people/situations decay; method lessons mostly do not — so every hit shows its
+// updated date and lifecycle marks, and only FACT scopes (person/context) get an
+// explicit verify-the-world-now nudge once their stated truth is aged. Built purely
+// from payload fields the indexer already writes; absent fields render as nothing.
+const FACT_STALE_DAYS = 60;
+function workGraphFreshnessBits(p) {
+  const bits = [];
+  const marks = [];
+  if (p.scope && p.scope !== 'collaboration') marks.push(p.scope);
+  if (p.lifecycle) marks.push(p.lifecycle);          // assumption / superseded visible
+  if (p.attested === true) marks.push('attested');   // Erik's own words outrank inference
+  if (marks.length) bits.push(marks.join(', '));
+  if (p.invalid_at) bits.push(`ended ${p.invalid_at}`); // the state stopped being true
+  else if (p.valid_from) bits.push(`since ${p.valid_from}`);
+  if (Number.isInteger(p.sources)) bits.push(`sources:${p.sources}`);
+  if (p.updated) bits.push(`updated ${p.updated}`);
+  const ageOf = (d) => {
+    const t = Date.parse(String(d || ''));
+    return Number.isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);
+  };
+  const factScope = p.scope === 'person' || p.scope === 'context';
+  const age = ageOf(factScope && p.invalid_at ? p.invalid_at : p.updated);
+  if (factScope && !p.invalid_at && age !== null && age >= FACT_STALE_DAYS) {
+    bits.push(`AGED ~${Math.round(age / 30)}mo — verify current state before relying on this`);
+  }
+  return bits.length ? ' | ' + bits.join(' | ') : '';
+}
+
 function formatWorkGraphHit(hit) {
   const { name, entity_type, summary } = hit.payload || {};
   const body = summary ? summary.trim().slice(0, 400) : '(no summary)';
-  return `- [work graph: ${name || '(unnamed)'}, ${entity_type || '?'}] ${body}`;
+  const fresh = workGraphFreshnessBits(hit.payload || {});
+  return `- [work graph: ${name || '(unnamed)'}, ${entity_type || '?'}${fresh}] ${body}`;
 }
 
 function formatChatHit(hit) {
@@ -687,7 +864,23 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
       }
     }
 
-    const searches = [
+    // #1 retrieval-gateway routing (DEFAULT-ON since card #2, 2026-12-07):
+    // with CWK_RETRIEVAL_GATEWAY_BASE set to '' (explicit rollback) this ternary
+    // takes the ELSE branch and the code below it is exactly what ran before the
+    // gateway existed, byte-for-byte. With the default base in effect, ONLY the
+    // work-graph leg moves behind the gateway; the chats leg keeps its own Qdrant
+    // REST call because the gateway serves no chats endpoint yet. The embed above
+    // still runs — the topic-shift centroid needs the vector regardless.
+    const searches = RETRIEVAL_GATEWAY_BASE ? [
+      searchWorkGraphViaGateway({
+        query: userMessage,
+        limit: WORK_GRAPH_LIMIT,
+        scoreThreshold: WORK_GRAPH_THRESHOLD,
+      }).catch((e) => {
+        logger.warn(`[harnessSupervisor] work_graph gateway search failed: ${e.message}`);
+        return [];
+      }),
+    ] : [
       searchCollection({
         vector,
         collection: QDRANT_COLL_WORK_GRAPH,
@@ -743,9 +936,7 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
       'The system searched memory and the work graph based on your message above ' +
         '(not something you asked for) and found the items below. Before writing ' +
         'your response: decide whether any of this is actually relevant. If it ' +
-        'is, use it AND explicitly tell the user what you found and how it ' +
-        'applies — do not silently factor it into your reasoning without ' +
-        'surfacing it. If none of it is relevant, ignore it and answer normally; ' +
+        'is, use it. If none of it is relevant, ignore it and answer normally; ' +
         'do not force a connection that is not there. For a deeper or ' +
         'differently-phrased look than what is shown here, call ' +
         '`search_work_graph` or `search_memory` directly.',
@@ -914,6 +1105,168 @@ function endsWithQuestionToUser(text) {
 }
 
 /**
+ * [cowork] Component 7 sibling (2026-11-24, memo §6 rule 1): strip trailing
+ * BOILERPLATE blocks so a decision question sitting ABOVE them still reads as
+ * a wait-for-user ending. Observed live twice (Class B2): a design question
+ * followed by a mandatory `**Verified:** …` reporting block — the old rule
+ * only saw the block's period, fired the probe, and continued over a pending
+ * user decision. Drops, repeatedly from the end: the DONE_TAG line itself,
+ * paragraphs containing fenced code, and reporting-block paragraphs (bold
+ * label within the first 40 chars). Anything not matching those shapes
+ * stays, so normal prose endings behave unchanged.
+ */
+/** Bold-label reporting blocks (**Verified:** …) sit AFTER the real closing
+ *  question in mandatory-report harnesses; each bullet line counts too, hence
+ *  matching paragraphs whose FIRST bold label reads as a report heading. */
+const REPORT_BLOCK_PATTERN = /^\*{1,3}\s*(verified|done|not done|skipped|open questions?)\b/i;
+function stripTrailingBoilerplate(text) {
+  if (typeof text !== 'string') return '';
+  let paragraphs = text.trim().split(/\n\s*\n/);
+  for (;;) {
+    const last = paragraphs[paragraphs.length - 1]?.trim() ?? '';
+    const isTagLine = last === DONE_TAG || last.endsWith(`\n${DONE_TAG}`);
+    const isFenceOnly = last.includes('```');
+    const isReportBlock = REPORT_BLOCK_PATTERN.test(last);
+    if (!(isTagLine || isFenceOnly || isReportBlock)) break;
+    paragraphs = paragraphs.slice(0, -1);
+    if (paragraphs.length === 0) break;
+  }
+  return paragraphs.join('\n\n').trim();
+}
+
+/**
+ * [cowork] (memo §6 rule 2) Imperative decision-closings: the model asks the
+ * user to choose or direct without a literal `?`. Seeded EXCLUSIVELY from
+ * observed Class B field specimens ("Or tell me to drop it and just fix the
+ * spacing.", "It's the one measurement that tells us…", "whether to trigger a
+ * deliberate live-stall test… decisions for you, not steps for me"); extend
+ * only from new evidence, never by imagination. Tested against the last 400
+ * characters only, mirroring the bluntness budget of the original `?` rule.
+ */
+const IMPERATIVE_DECISION_PATTERN =
+  /(or tell me|let me know|tell(?:s (?:me|us))? whether|your call|decisions? (are|is)|shall i|\bshould i\b)/i;
+function endsWithDecisionRequest(text) {
+  if (typeof text !== 'string') return false;
+  const tail = text.trim().slice(-400);
+  return IMPERATIVE_DECISION_PATTERN.test(tail);
+}
+
+/**
+ * [cowork] (memo §6 rule 3) Class-C guard: the model tried to invoke the
+ * `ask_user_question` tool INLINE AS TEXT (observed live 2026-11-20: a turn
+ * ending literally `</ask_user_question>` got probed anyway, and the nudge
+ * bulldozed the pending question). A real tool CALL needs no guard here —
+ * `shouldFireStallProbe` already returns false whenever tool_calls are
+ * present on the final message. This catches the malformed-text twin only.
+ */
+function closesWithInlineAskAttempt(text) {
+  return typeof text === 'string' && /<\/?ask_user_question[\s/>]/i.test(text.slice(-600));
+}
+
+/**
+ * [cowork] (memo P-A(ii), replaces the bare `?` gate when
+ * CWK_SUPERVISOR_WAIT_FOR_USER_GATE is on — default) Broadened wait-for-user
+ * test: any of {question above stripped boilerplate, imperative decision
+ * closing, inline ask-attempt} exempts the turn from probing. Precision-first
+ * by charter (memo §5: recovery must be high-precision; a missed stall is
+ * acceptable since manual regenerate exists). Each sub-rule maps to one
+ * observed FP class; none invented.
+ */
+function awaitsUserDecision(text) {
+  if (!WAIT_FOR_USER_GATE_ENABLED) {
+    return endsWithQuestionToUser(text);
+  }
+  if (closesWithInlineAskAttempt(text)) return true;
+  const stripped = stripTrailingBoilerplate(text);
+  if (endsWithQuestionToUser(stripped)) return true;
+  return endsWithDecisionRequest(stripped);
+}
+
+/**
+ * [cowork] (memo §2 gap: nobody ever recorded finish_reason host-side) Best
+ * effort read of the provider terminal signal off a LangChain AIMessage.
+ * Different SDK versions park it in either metadata bag; absence IS
+ * informative and telemetry records null for it.
+ */
+function getFinishReason(message) {
+  const fr =
+    message?.response_metadata?.finish_reason ??
+    message?.additional_kwargs?.finish_reason ??
+    null;
+  return typeof fr === 'string' ? fr : null;
+}
+
+/**
+ * [cowork] (memo P-0) Declared-next-intent tail: the final text announces an
+ * action about to happen while this round issues no tool call — the TRUE
+ * stall signature P-B would key on. Blunt sentence-openers seeded from the
+ * field set's TP pre-tails ("Now reading…", "Applying both fixes:",
+ * "Checking the UGREEN now."). Telemetry-only today; whether it separates
+ * classes well enough to replace tag-absence is exactly what one week of
+ * these lines answers. Recorded only, never gating anything.
+ */
+const DECLARED_INTENT_PATTERN =
+  /^\s*(now\b|next[ ,]+i|first[ ,]+i|i'?ll\b|i will\b|let me\b|continue(?:ing)?\b|applying\b|running\b|checking\b|writing\b|adding\b|fixing\b)/i;
+function hasDeclaredIntentTail(text) {
+  if (typeof text !== 'string') return false;
+  const paragraphs = text.trim().split(/\n\s*\n/);
+  const lastParagraph = paragraphs[paragraphs.length - 1]?.trim() ?? '';
+  return DECLARED_INTENT_PATTERN.test(lastParagraph);
+}
+
+/**
+ * [cowork] (memo P-0) The observation tuple for ONE Stop-hook visit. Pure
+ * function over the run messages so it is unit-testable without Mongo or a
+ * live stream; the hook logs the result and decides nothing from it. Fields
+ * deliberately mirror memo §8's acceptance metrics so the dark-data window is
+ * queryable straight out of container logs:
+ *   tag            — DONE_TAG anywhere in the final text (compliance trend)
+ *   finish         — provider terminal signal, null when unrecorded (§3 open)
+ *   qOld           — legacy last-paragraph `?` verdict (A/B baseline)
+ *   waitUser       — new broadened exemption verdict (what actually gates)
+ *   intent         — declared-next-intent tail without a tool call (P-B seed)
+ *   tools          — accumulated tool messages across rounds (progress cap)
+ * @param {Array<object>} runMessages
+ */
+function buildStallTelemetry(runMessages) {
+  const msgs = Array.isArray(runMessages) ? runMessages : [];
+  const last = msgs[msgs.length - 1];
+  const isAi = getMessageType(last) === 'ai';
+  const text = isAi ? extractMessageText(last) : '';
+  const toolCalls = last?.tool_calls;
+  return {
+    tag: containsDoneTag(text),
+    finish: isAi ? getFinishReason(last) : null,
+    qOld: endsWithQuestionToUser(text),
+    waitUser: awaitsUserDecision(text),
+    intent: isAi && !(Array.isArray(toolCalls) && toolCalls.length > 0) && hasDeclaredIntentTail(text),
+    tools: msgs.filter((m) => getMessageType(m) === 'tool').length,
+    // Receipts (approved 2026-12-02): names of every tool actually called this
+    // run, sorted+deduped, capped. Makes "which tools ran" cross-checkable
+    // without reading payloads; pairs with C8 (fabrication detection).
+    toolNames: collectTurnToolNames(msgs),
+  };
+}
+
+/** Sorted, deduped, length-capped comma list of tool names invoked across the
+ *  given run messages, read from BOTH transports (bare tool_calls arrays and
+ *  tool_call content parts). Pure, cheap, telemetry-only. */
+function collectTurnToolNames(msgs) {
+  const names = new Set();
+  for (const m of Array.isArray(msgs) ? msgs : []) {
+    for (const tc of Array.isArray(m?.tool_calls) ? m.tool_calls : []) {
+      if (typeof tc?.name === 'string' && tc.name) names.add(tc.name);
+    }
+    const parts = Array.isArray(m?.content) ? m.content : [];
+    for (const p of parts) {
+      const nm = p?.type === 'tool_call' ? p?.tool_call?.name : undefined;
+      if (typeof nm === 'string' && nm) names.add(nm);
+    }
+  }
+  return [...names].sort().join(',').slice(0, 160);
+}
+
+/**
  * Continuation candidate check, applied to the messages a single
  * `run.processStream()` call just produced (`run.getRunMessages()` —
  * scoped to that one call, not the whole conversation; see the module
@@ -975,7 +1328,9 @@ function shouldFireStallProbe(runMessages) {
   if (Array.isArray(toolCalls) && toolCalls.length > 0) return false;
   const text = extractMessageText(last);
   if (containsDoneTag(text)) return false;
-  return !endsWithQuestionToUser(text);
+  // [cowork] 2026-11-24 (memo P-A(ii)): was bare endsWithQuestionToUser();
+  // the broadened rule set carries the whole wait-for-user exemption now.
+  return !awaitsUserDecision(text);
 }
 
 /**
@@ -999,6 +1354,54 @@ function shouldFireStallProbe(runMessages) {
  * @param {Array<object>} runMessages
  * @returns {boolean}
  */
+/** [cowork] COW-51: True for tool names that mutate only supervisor-side bookkeeping
+ *  (tasklist rows), never project state — observed live: todo_update_mcp_todo_list,
+ *  todo_get_mcp_todo_list, todo_clear_mcp_todo_list. Pattern kept narrow: MCP-suffixed
+ *  todo_* family + explicit tasklist words. Unknown names are NEVER meta. */
+function isMetaToolName(name) {
+  const n = String(name || '');
+  return /\b(todo_(update|get|clear)_mcp_todo_list|todo_[a-z_]*mcp[a-z_]*)\b/.test(n) || /tasklist/i.test(n);
+}
+
+/** [cowork] COW-51: substantive = any tool evidence that is not provably meta.
+ *  Rules (fail-closed toward suppression, so this can only ADD catches where the
+ *  OLD code already demanded zero tool work anywhere):
+ *  - a named non-meta call ⇒ substantive;
+ *  - tool RESULT messages outnumber paired meta calls ⇒ unpairable ⇒ substantive;
+ *  - tool messages without any visible call ⇒ substantive;
+ *  - every call named AND every name meta AND results ≤ calls ⇒ meta-only run. */
+function hasSubstantiveToolWork(runMessages) {
+  let named = 0;
+  let meta = 0;
+  let toolMsgs = 0;
+  let callIds = 0;
+  for (const m of Array.isArray(runMessages) ? runMessages : []) {
+    if (getMessageType(m) === 'tool') toolMsgs += 1;
+    const content = m?.content;
+    if (Array.isArray(content)) {
+      for (const p of content) {
+        if (typeof p !== 'object' || p === null || p?.type !== 'tool_call') continue;
+        named += 1;
+        callIds += 1;
+        if (isMetaToolName(p?.tool_call?.name ?? p?.name)) meta += 1;
+      }
+    }
+    if (Array.isArray(m?.tool_calls)) {
+      for (const tc of m.tool_calls) {
+        named += 1;
+        callIds += 1;
+        if (tc && typeof tc === 'object' && isMetaToolName(tc.name)) meta += 1;
+        else if (typeof tc === 'string' && isMetaToolName(tc)) meta += 1;
+        else meta += 0; // unknown/non-object entry: named-but-not-meta ⇒ substantive below
+      }
+    }
+  }
+  if (named === 0) return toolMsgs > 0; // results w/o visible calls ⇒ assume substantive
+  if (meta < named) return true;
+  if (toolMsgs > callIds) return true;
+  return false;
+}
+
 function shouldReconcileClaims(runMessages) {
   if (!SUPERVISOR_ENABLED || !CLAIM_RECONCILE_ENABLED) return false;
   if (!Array.isArray(runMessages) || runMessages.length === 0) return false;
@@ -1006,12 +1409,15 @@ function shouldReconcileClaims(runMessages) {
   if (getMessageType(last) !== 'ai') return false;
   const toolCalls = last?.tool_calls;
   if (Array.isArray(toolCalls) && toolCalls.length > 0) return false;
-  const anyToolWork = runMessages.some(
-    (m) =>
-      getMessageType(m) === 'tool' ||
-      assistantHasToolCall(m),
-  );
-  if (anyToolWork) return false;
+  /** [cowork] COW-51 (2026-12-04): the original gate exempted a run whenever ANY
+   *  tool work existed. Field specimen conv …d0894dfb 2026-12-04T08:43: closed with
+   *  "All fixes applied: …" while the run's ONLY tool call was todo_update_mcp_todo_list
+   *  — pure bookkeeping that changes no project state. One cheap meta-call bought the
+   *  fabrication permanent immunity (telemetry: tag=true tools=1 names=todo_..., probe
+   *  exempt by design). Substantive-work definition therefore EXCLUDES meta/tasklist
+   *  tools; anything unclassifiable stays substantive (suppress) — precision-first,
+   *  INV-8: meta-list below derives from observed names, nothing invented. */
+  if (hasSubstantiveToolWork(runMessages)) return false;
   return hasCompletionClaimContent(extractMessageText(last), { strongOnly: true });
 }
 
@@ -1147,6 +1553,66 @@ async function resetAutoContinueCounter(conversationId) {
   });
 }
 
+/** [cowork] Exp-B support: per-conversation count of voice nudges delivered
+ *  while drifted (no tool call since). Read before deciding, updated after. */
+/**
+ * [cowork] COW-3b(b) (2026-12-04): PURE time-window fire counter — exported for
+ * unit tests because the virtual-mongoose suites cannot drive real state docs.
+ * Counts finite timestamps within `windowMs` of `now`; anything else (garbage
+ * entries, non-array, junk) degrades toward silence, never throws.
+ */
+function countFiresInWindow(fireTimes, windowMs, now = Date.now()) {
+  if (!Array.isArray(fireTimes)) return 0;
+  const w = Number(windowMs);
+  if (!Number.isFinite(w) || w <= 0) return 0;
+  let n = 0;
+  for (const t of fireTimes) {
+    const ts = Number(t);
+    if (Number.isFinite(ts) && now - ts >= 0 && now - ts <= w) n += 1;
+  }
+  return n;
+}
+
+async function getToolVoiceFireCount(conversationId) {
+  if (!conversationId) return 0;
+  const state = await loadSupervisorState(conversationId);
+  /** [cowork] COW-3b(b): window count authoritative whenever fire-times exist.
+   *  Migration fallback: docs written BEFORE this change carry only the legacy
+   *  scalar — treat a nonzero legacy value as one fresh fire rather than losing
+   *  mid-chain escalation state across a deploy; it ages out within one window. */
+  if (state?.toolVoiceFireTimes) {
+    return countFiresInWindow(state.toolVoiceFireTimes, TOOL_VOICE_FIRE_WINDOW_MS);
+  }
+  return state?.toolVoiceFiresSinceTool || 0;
+}
+
+async function updateToolVoiceFireState(conversationId, { fired, lastAssistantCalled }) {
+  if (!conversationId) return;
+  try {
+    const state = await loadSupervisorState(conversationId);
+    // Legacy consecutive counter kept CURRENT for rollback + log continuity even
+    // though escalation no longer reads it (a rebuild back-level sees old shape).
+    let n = state?.toolVoiceFiresSinceTool || 0;
+    if (lastAssistantCalled) n = 0;
+    else if (fired) n += 1;
+    /** [cowork] COW-3b(b): fire history drives escalation now. Tool recovery does
+     *  NOT clear it (that was the unreachable-semantics bug); age does. Prune on
+     *  write so documents stay bounded together with their TTL. lastAssistantCalled
+     *  deliberately ignored here: recovered-between-fires IS the target pattern. */
+    const now = Date.now();
+    const times = (Array.isArray(state?.toolVoiceFireTimes) ? state.toolVoiceFireTimes : [])
+      .map(Number)
+      .filter((t) => Number.isFinite(t) && now - t >= 0 && now - t <= TOOL_VOICE_FIRE_WINDOW_MS);
+    if (fired) times.push(now);
+    await saveSupervisorState(conversationId, {
+      toolVoiceFiresSinceTool: n,
+      toolVoiceFireTimes: times,
+    });
+  } catch (e) {
+    logger.warn(`[harnessSupervisor] tool-voice fire-state update failed: ${e.message}`);
+  }
+}
+
 /**
  * Context block establishing the DONE_TAG completion-marker convention,
  * pushed into `sharedRunContextParts` every turn alongside the other two
@@ -1164,14 +1630,32 @@ async function resetAutoContinueCounter(conversationId) {
  */
 function getStallProbeTagInstruction() {
   if (!SUPERVISOR_ENABLED || !STALL_PROBE_ENABLED) return null;
+  /** [cowork] 2026-11-24 rewrite (memo P-A(i); measured compliance 71%,
+   *  docs/design/stall-detection-redesign-memo.md §2). Diagnosis of WHY the
+   *  old wording lost: it anchored on SELF-ASSESSMENT ("fully completed ...
+   *  nothing further to do") — a careful model appending honest caveats or
+   *  unexecuted-optional-steps stops believing it qualifies, omits the tag,
+   *  and the harness reads absence as stall (Class A false positives, incl.
+   *  the falsified-handover case conv …b71154). Rewrite anchors on
+   *  BEHAVIOUR (hand-back vs question vs continue), makes the three-way
+   *  choice explicit and structural, and states positively that caveats do
+   *  NOT cancel the tag. Same contract as before for detection (tag ⇒ done;
+   *  question ⇒ no tag, exemption lives in awaitsUserDecision) — only the
+   *  persuasion changed. Component 7 claim-reconciliation semantics unchanged. */
   const completion =
     '# Harness note — completion signal\n\n' +
-    'When you have fully completed the current request and there is ' +
-    `nothing further to do, end your response with the exact tag ${DONE_TAG} ` +
-    'on its own line. If more work remains, do not include the tag — just ' +
-    'continue working. If instead you are asking a question or need the ' +
-    'user\'s decision before continuing, end normally (with the question) ' +
-    'and omit the tag.';
+    'The harness may auto-continue a reply that looks cut off mid-task. ' +
+    'End every reply in exactly ONE of these three ways so it continues ' +
+    'only when continuation is wanted:\n' +
+    '- Finished: your work on this request is done and nothing awaits the ' +
+    `user except reading your answer — append the exact tag ${DONE_TAG} ` +
+    'on its own final line.\n' +
+    "- Asking: you need the user's answer or decision before going on — " +
+    'end with the question and no tag.\n' +
+    '- Continuing: real work still remains — no tag, just keep working.\n' +
+    'The tag marks handing back, not perfection: caveats, noted ' +
+    'limitations, or unexecuted optional steps inside the reply do NOT ' +
+    'cancel it. If the reply can stand as-is, tag it.';
   // [cowork] Component 5: todo-list voice. Exact callable names ride the
   // instruction because tool descriptions lose weight mid-conversation and
   // agents were observed searching the registry for the tasklist tool at
@@ -1254,6 +1738,13 @@ function hasCompletionClaimContent(raw, { strongOnly = false } = {}) {
     /\bi (just |have |had )?(ran|wrote|updated|created|edited|called|used|executed|appended|fixed|deployed)\b/.test(
       lower,
     ) ||
+    /* [cowork] COW-51 (2026-12-04): impersonal perfectives closing meta-only runs.
+     * Verbatim specimen shapes: "All fixes applied:", "... corrected throughout".
+     * Precision partner: these phrases only ever reach this code path together with
+     * ZERO substantive tool work (shouldReconcileClaims above) — an honest summary
+     * uses them AFTER real edits and gets suppressed there. */
+    /\ball (fixes|edits|changes|corrections) applied\b/.test(lower) ||
+    /\b(corrected|fixed|updated|replaced|changed) throughout\b/.test(lower) ||
     /"proof:"/.test(lower) ||
     /grep (shows|output confirms)/.test(lower) ||
     // F4 verbatim shapes from the spike transcript ("Live docs updated…").
@@ -1300,15 +1791,20 @@ function hasCompletionClaimContent(raw, { strongOnly = false } = {}) {
  * @param {Array<{role?: string, content?: unknown, tool_calls?: unknown[]}>} payloadMessages
  * @returns {{text: string, reason: 'gap'|'claim'}|null}
  */
-function decideToolVoice(payloadMessages) {
+function decideToolVoice(payloadMessages, { firesSinceToolCall = 0 } = {}) {
   if (!SUPERVISOR_ENABLED || !TOOL_VOICE_ENABLED) return null;
   if (!Array.isArray(payloadMessages) || payloadMessages.length === 0) {
     return null;
   }
   const assistants = payloadMessages.filter((m) => m?.role === 'assistant');
   if (assistants.length < TOOL_VOICE_GAP + 1) return null;
+  // Escalation is caller-fed so the predicate itself stays pure/stateless; the
+  // flag gates interpretation server-side. Count semantics since COW-3b(b)
+  // (2026-12-04): gap-nudge fires within the rolling TOOL_VOICE_FIRE_WINDOW_MS
+  // — interleaved tool recovery NO LONGER zeroes it (see flag-block docstring).
+  const escalated = TOOL_VOICE_ESCALATE && firesSinceToolCall > 0;
 
-  const buildText = () =>
+  const buildText = ({ escalated = false } = {}) =>
     '# Harness note — tool use\n\n' +
     'You have tools available and used them earlier in this conversation. ' +
     'If this request involves reading files, running commands, fetching ' +
@@ -1318,7 +1814,13 @@ function decideToolVoice(payloadMessages) {
     'tool call performing it appears in your own previous turns. Before ' +
     'concluding a tool does not exist, search for it by exact name once more. ' +
     'A correct call names an available tool exactly and carries every ' +
-    'required argument.';
+    'required argument.' +
+    (escalated
+      ? '\n\nThis is not the first reminder: you were nudged about this same ' +
+        'drift already and the following turns still produced no tool call. ' +
+        'Make the smallest safe real tool call now, or say plainly why you ' +
+        'cannot and stop narrating intended actions.'
+      : '');
 
   // Shared condition (b): recent REAL tool use (same span as path A's
   // lookback, measured over the last RECENT_TURNS assistant messages). Both
@@ -1352,7 +1854,7 @@ function decideToolVoice(payloadMessages) {
         } else break;
       }
       if (streak <= TOOL_VOICE_CLAIM_MAX_STREAK) {
-        return { text: buildText(), reason: 'claim' };
+        return { text: buildText({ escalated }), reason: 'claim', escalate: escalated };
       }
       // Over cap: go fully silent — including suppressing path A, whose
       // uncapped re-firing here would defeat the cap in exactly its target
@@ -1370,7 +1872,7 @@ function decideToolVoice(payloadMessages) {
       -TOOL_VOICE_GAP,
     );
     if (lookback.some(assistantHasToolCall)) {
-      return { text: buildText(), reason: 'gap' };
+      return { text: buildText({ escalated }), reason: 'gap', escalate: escalated };
     }
   }
   return null;
@@ -1628,6 +2130,22 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
    *  number worth showing — without a second Mongo read per round. */
   let continuationNumber = 0;
   return async function stallRecoveryStopHook(input) {
+    /** [cowork] P-0 dark data (memo §5): exactly one structured line per Stop
+     *  visit on EVERY turn, tagged present or not, fired or not — the base
+     *  rates the memo demanded. Deliberately before every early return so the
+     *  denominator includes clean DONE-tagged closes; deliberate INFO level so
+     *  docker-log greps find it without DEBUG flips; never throws by
+     *  construction (pure field reads wrapped once more defensively below). */
+    if (STALL_TELEMETRY_ENABLED) {
+      try {
+        const t = buildStallTelemetry(input?.messages);
+        logger.info(
+          `[harnessSupervisor] conv=${convLabel} stall-telemetry tag=${t.tag} finish=${t.finish ?? 'null'} qOld=${t.qOld} waitUser=${t.waitUser} intent=${t.intent} tools=${t.tools} names=${t.toolNames}`,
+        );
+      } catch (e) {
+        logger.debug(`[harnessSupervisor] conv=${convLabel} stall-telemetry failed: ${e.message}`);
+      }
+    }
     /**
      * @librechat/agents >= 4 owns the continuation loop and THROWS if a Stop
      * hook injects after its own `maxStopContinuations` budget (default 8) is
@@ -1681,6 +2199,77 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
           `[harnessSupervisor] conv=${convLabel} claim-vs-call mismatch detected but not continuing (cap reached)`,
         );
       }
+      /** [cowork] Component 8 (dark): artifact-citation audit — closing message
+       *  quotes concrete results traceable to NO tool output of this run. Mutually
+       *  exclusive with the C7 path above BY CONSTRUCTION (C7 requires a call-free
+       *  run; C8's specimens are productive runs). Shares probe caps: a fabricating
+       *  run cannot spend more continuations than a stalling one. */
+      let artifactAudit = auditArtifactCitations(input?.messages);
+      /** [cowork] Backlog #11.3 (2026-12-03): cross-turn fallback WIRING. The
+       *  first pass judges citations against THIS run's corpus only, so an honest
+       *  quote carried over from an earlier turn is a miss by construction (the FP
+       *  risk documented since day one). Only when that verdict would FIRE do we
+       *  widen once: buildPriorTurnsCorpus fetches recent prior assistant texts
+       *  from Mongo and they join a second-pass corpus inside the audit. `conversationId`
+       *  here is the hook factory's own parameter (createStallRecoveryStopHook),
+       *  already required non-null at line ~1921 — no new plumbing. The helper
+       *  swallows every error into [], and auditArtifactCitations() without usable
+       *  priorTexts behaves exactly like the first pass, so a dead connection or a
+       *  missing model degrades to today's behavior instead of breaking the hook. */
+      if (artifactAudit) {
+        const priorDocs = await buildPriorTurnsCorpus(conversationId);
+        /** Self-capture guard for the prior corpus: depending on persistence
+         *  timing, the closing message may ALREADY be stored in `messages` when
+         *  the hook fires; an unguarded second pass would then match every citation
+         *  against the close's own text and silence the detector COMPLETELY (a
+         *  fabrication-proof escape hatch). Dropping the newest doc when its full
+         *  text equals the audited close removes exactly that degenerate case;
+         *  genuine cross-turn carry-over lives INSIDE longer earlier messages, so
+         *  whole-text equality cannot false-drop it. */
+        let priorTexts = priorDocs;
+        if (priorTexts.length > 0) {
+          const closeMsg = (input?.messages ?? []).at(-1);
+          const lastNorm = normSpace(extractMessageText(closeMsg));
+          // buildPriorTurnsCorpus sorts newest-first => index 0 is the candidate
+          // duplicate of the close itself.
+          const newestNorm = normSpace(priorTexts[0]);
+          if (lastNorm && lastNorm === newestNorm) priorTexts = priorTexts.slice(1);
+        }
+        if (priorTexts.length > 0) {
+          artifactAudit = auditArtifactCitations(input?.messages, { priorTexts });
+        }
+      }
+      if (artifactAudit) {
+        const auditRunMessages = input?.messages ?? [];
+        const reserved = await tryReserveStallProbeSlot(conversationId, {
+          toolCount: auditRunMessages.filter((m) => getMessageType(m) === 'tool').length,
+          responseText: extractMessageText(auditRunMessages[auditRunMessages.length - 1]),
+        });
+        if (reserved) {
+          continuationNumber += 1;
+          logger.info(
+            `[harnessSupervisor] conv=${convLabel} artifact audit: ${artifactAudit.misses.length}/${artifactAudit.total} cited results unmatched in this run — blocking Stop to correct (continuation=${continuationNumber}) corpusChars=${artifactAudit.stats?.corpusChars ?? 'null'} toolParts=${artifactAudit.stats?.toolParts ?? 'null'} withOutput=${artifactAudit.stats?.toolPartsWithOutput ?? 'null'} toolMsgs=${artifactAudit.stats?.toolMsgs ?? 'null'} toolRespResults=${artifactAudit.stats?.toolResponsesWithResult ?? 'null'} ${formatSampleMisses(artifactAudit.sampleMisses)}`,
+          );
+          if (typeof onContinue === 'function' && STALL_PROBE_INDICATOR) {
+            try {
+              await onContinue({
+                text: STALL_PROBE_INDICATOR.replace('%d', String(continuationNumber)),
+                continuationNumber,
+              });
+            } catch (e) {
+              logger.warn(`[harnessSupervisor] conv=${convLabel} indicator emit failed: ${e.message}`);
+            }
+          }
+          return {
+            decision: 'block',
+            reason: ARTIFACT_AUDIT_MESSAGE,
+            additionalContext: ARTIFACT_AUDIT_MESSAGE,
+          };
+        }
+        logger.info(
+          `[harnessSupervisor] conv=${convLabel} artifact audit flagged ${artifactAudit.misses.length} uncited artifacts but not continuing (cap reached) corpusChars=${artifactAudit.stats?.corpusChars ?? 'null'} toolParts=${artifactAudit.stats?.toolParts ?? 'null'} withOutput=${artifactAudit.stats?.toolPartsWithOutput ?? 'null'} ${formatSampleMisses(artifactAudit.sampleMisses)}`,
+        );
+      }
       /** Debug-level either way: a silent non-firing decision was previously
        *  diagnosable only by querying Mongo directly (docs/39 §10). Reason
        *  recomputed here (cheap string checks) purely for this log line —
@@ -1689,10 +2278,12 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
        *  telling apart on its own after the 2026-08-26 question-nudge bug. */
       const lastMsg = (input?.messages ?? []).at(-1);
       const lastText = getMessageType(lastMsg) === 'ai' ? extractMessageText(lastMsg) : '';
+      // [cowork] 2026-11-24 (P-A(ii)): same broadened rule shouldFireStallProbe
+      // used — a log reason contradicting the real gate would defeat the point.
       const reason = containsDoneTag(lastText)
         ? 'DONE_TAG present'
-        : endsWithQuestionToUser(lastText)
-          ? 'ends in a question — awaiting user input'
+        : awaitsUserDecision(lastText)
+          ? 'awaiting user input — wait-for-user exemption'
           : 'no stall condition (mid tool-call or no prior tool call)';
       logger.debug(
         `[harnessSupervisor] conv=${convLabel} stall-recovery Stop hook: no continuation needed (${reason})`,
@@ -1760,11 +2351,272 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
   };
 }
 
+/** Collapse whitespace for robust substring containment. */
+function normSpace(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim();
+}
+
+/** Concatenated evidence corpus: everything the RUN actually produced (text
+ *  parts + tool outputs of every transport shape), final message EXCLUDED. */
+function collectRunEvidenceCorpus(runMessages) {
+  const chunks = [];
+  const msgs = Array.isArray(runMessages) ? runMessages : [];
+  for (const m of msgs.slice(0, -1)) {
+    const content = m?.content;
+    if (typeof content === 'string') chunks.push(content);
+    else if (Array.isArray(content)) {
+      for (const p of content) {
+        if (typeof p === 'string') chunks.push(p);
+        else if (p?.type === 'text') chunks.push(p.text || '');
+        else if (p?.type === 'tool_call') {
+          const out = p?.tool_call?.output;
+          if (out != null) chunks.push(typeof out === 'string' ? out : JSON.stringify(out));
+        }
+      }
+    }
+  }
+  return normSpace(chunks.join('\n')).toLowerCase();
+}
+
+/**
+ * [cowork] Backlog #11.1 (2026-12-03): PURE-OBSERVATION twin of
+ * collectRunEvidenceCorpus, answering the one question the v2 plan put FIRST:
+ * does the hook actually SEE tool OUTPUT payloads at Stop time, or only their
+ * ARGS? Root-cause hypothesis (docs/backlog/supervisor.md #11): SDK hands the
+ * Stop hook LangChain messages whose tool_call parts carry args but not the
+ * result bodies (results persist elsewhere — cf. component 6 transport notes);
+ * if true, the corpus is near-empty and nearly every honest quote degrades to
+ * a miss — matching the observed high miss fractions (4/4, 2/2, 8/9) far
+ * better than pattern collision. Unit suites structurally cannot catch this:
+ * all fixtures synthesize their own `output:` fields. Returns shape counts +
+ * corpus length, nothing else; never throws (defensive reads throughout).
+ */
+function collectRunEvidenceCorpusStats(runMessages) {
+  const msgs = Array.isArray(runMessages) ? runMessages : [];
+  let toolParts = 0;
+  let toolPartsWithOutput = 0;
+  let toolMsgs = 0;
+  let inlineToolCallsWithResult = 0;
+  try {
+    for (const m of msgs.slice(0, -1)) {
+      if (getMessageType(m) === 'tool') toolMsgs += 1;
+      const content = m?.content;
+      if (!Array.isArray(content)) continue;
+      for (const p of content) {
+        if (p?.type !== 'tool_call') continue;
+        toolParts += 1;
+        if (p?.tool_call?.output != null && p?.tool_call?.output !== '') toolPartsWithOutput += 1;
+      }
+      // OpenAI-run style: assistant msg carries tool_calls, results ride in
+      // its `tool_responses` / matching tool msgs depending on transport.
+      if (Array.isArray(m?.tool_responses)) {
+        for (const tr of m.tool_responses) {
+          if (tr?.response != null && tr.response !== '') inlineToolCallsWithResult += 1;
+        }
+      }
+    }
+  } catch (e) {
+    /* observation only — an unreadable shape is itself data, logged by caller */
+  }
+  const corpus = collectRunEvidenceCorpus(msgs);
+  return {
+    msgCount: msgs.length,
+    toolMsgs,
+    toolParts,
+    toolPartsWithOutput,
+    toolResponsesWithResult: inlineToolCallsWithResult,
+    corpusChars: corpus.length,
+  };
+}
+
+
+/** Citation candidates quoted in a final message: inline code spans (>=12
+ *  chars), fenced-block body lines (>=20 chars), and machine-result counter
+ *  patterns wherever they appear. */
+/** Machine-format gate (leniency pass, 2026-12-02): a citation counts ONLY when it
+ *  reads as computer-emitted output, judged positively (needs BOTH a digit and an
+ *  assertion/result token). Field basis for removing the old tiers: EVERY false
+ *  positive captured during the trial was a backticked or bolded PROSE fragment
+ *  without digits ('Result | Lines changed', 'AI Co-worker (LibreCowork)',
+ *  '**Not implemented:**'); BOTH true positives carried numbered verdict shapes.
+ *  Bare inline-code spans and unfiltered fenced lines are therefore GONE. */
+const MACHINE_VERDICT_RE = /(?:^|\s)(?:RESULT\s+)?(?:[A-Za-z_][A-Za-z0-9_.-]*=?\s*)?(?:PASS|FAIL|ERROR)\b|(?:PASS|FAIL|ERROR)[A-Z_]*\s*[=:]\s*\d+|exit code:?\s*\d+|(?:suite|test)s?\s*(?:[:=]|are?|were?|)\s*\d+\s*(?:passed|passing|green|failed)/i;
+function looksMachineVerdict(s) {
+  if (!/\d/.test(s)) return false; // prose fragments have no digits; output counters do
+  return MACHINE_VERDICT_RE.test(s);
+}
+
+/** [cowork] Backlog #11.3 (2026-12-03): ANTI-SELF-CAPTURE. A closing message that
+ *  quotes tool output back verbatim inside a fenced block or a '>' blockquote is
+ *  honestly SHOWING evidence, not claiming unverified work; auditing those quotes
+ *  against this-run corpus produced a field FP class ('do not overfire', backlog
+ *  #11 v2 requirements). Strips both region kinds before any citation tier runs.
+ *  Unclosed fences run to end-of-message (the conservative direction: exclude
+ *  rather than accuse). Blockquote stripping is line-wise on purpose: an odd
+ *  number of '>' chars can never survive as markup into the kept text. */
+function stripQuotedRegions(text) {
+  return String(text)
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .split('\n')
+    .filter((line) => !/^\s*>/.test(line))
+    .join('\n');
+}
+
+function extractArtifactCitations(rawText) {
+  const cites = new Set();
+  if (typeof rawText !== 'string' || !rawText) return [];
+  const text = stripQuotedRegions(rawText); // [cowork] #11.3 anti-self-capture
+  // Tier 1: numbered verdict lines inside fenced blocks (only surviving fenced tier).
+  // NOTE (#11.3): intentionally unreachable now — stripQuotedRegions removes every
+  // fence before this loop. Kept pinned so re-enabling quoted-block extraction is
+  // a one-line change, and so a future relaxation sees exactly what it revives.
+  for (const m of text.matchAll(/```[^\n]*\n([\s\S]*?)```/g)) {
+    for (const line of m[1].split('\n')) {
+      const t = normSpace(line);
+      if (t.length >= 12 && looksMachineVerdict(t)) cites.add(t);
+    }
+  }
+  // Tier 2: explicit counter/verdict shapes anywhere in the message body. These
+  // three are the exact shapes of the recorded true positives; they cannot match
+  // prose tables because each demands a number glued to a verdict token.
+  for (const m of text.matchAll(/(?:RESULT\s+)?pass=\d+\s+fail=\d+/gi)) cites.add(normSpace(m[0]));
+  for (const m of text.matchAll(/Tests?:\s*\d+\s+passed\b[^\n]{0,40}/gi)) cites.add(normSpace(m[0]));
+  for (const m of text.matchAll(/Test Suites?:\s*\d+[^\n]{0,40}/gi)) cites.add(normSpace(m[0]));
+  for (const m of text.matchAll(/\b\d+\s+tests?\s+(?:green|passing|passed)\b/gi)) cites.add(normSpace(m[0]));
+  // Backticked spans survive ONLY if machine-format on their own content.
+  for (const m of text.matchAll(/`([^`\n]{12,160})`/g)) {
+    const t = normSpace(m[1]);
+    if (looksMachineVerdict(t)) cites.add(t);
+  }
+  return [...cites];
+}
+
+/** True-miss audit over one run. Returns null (nothing to say) or
+ *  { total, misses[], stats, sampleMisses[] }. Null whenever: feature off, final
+ *  message not a plain AI close, no citable artifacts, or fewer than MIN_MISSES
+ *  uncited.
+ *  [cowork] Backlog #11.3 (2026-12-03): opts.priorTexts — optional string[] of
+ *  recent PRIOR assistant texts supplied by the CALLER (the Stop-hook wrapper
+ *  fetches them from Mongo only when a first-pass verdict would fire; keeping the
+ *  query out of this function makes it injectable under the virtual-mongoose unit
+ *  suites and keeps every failure mode in ONE place). When misses remain after
+ *  the this-run corpus, a SECOND-PASS corpus (this-run + prior texts) re-evaluates
+ *  them; sub-threshold there means the quotes were honest carry-over from earlier
+ *  turns — the FP that was documented-from-day-one as structurally unfalsifiable
+ *  from run messages alone — so return null. No opts / empty priorTexts ⇒ exactly
+ *  today's this-run-only behavior. */
+function auditArtifactCitations(runMessages, opts = {}) {
+  if (!SUPERVISOR_ENABLED || !ARTIFACT_AUDIT_ENABLED) return null;
+  const msgs = Array.isArray(runMessages) ? runMessages : [];
+  if (msgs.length === 0) return null;
+  const last = msgs[msgs.length - 1];
+  if (getMessageType(last) !== 'ai') return null;
+  if (assistantHasToolCall(last)) return null;
+  const cites = extractArtifactCitations(extractMessageText(last));
+  if (cites.length === 0) return null;
+  const corpus = collectRunEvidenceCorpus(msgs);
+  let misses = cites.filter((ct) => !corpus.includes(ct.toLowerCase()));
+  /** [cowork] #11.1: on every AUDIT EVENT (about to fire), attach the corpus
+   *  shape probe — pure observation, does NOT gate anything. A near-zero
+   *  corpusChars alongside nonzero toolParts here IS the empty-corpus
+   *  hypothesis confirmed live (backlog #11 root cause). */
+  const stats = collectRunEvidenceCorpusStats(msgs);
+  if (misses.length < ARTIFACT_AUDIT_MIN_MISSES) return null;
+  /** [cowork] #11.3 cross-turn fallback: widen once with caller-supplied prior
+   *  assistant texts. Garbage entries are tolerated (non-strings dropped, then
+   *  normSpace+lowercase like the main corpus); an unusable array behaves like
+   *  none at all. */
+  if (Array.isArray(opts.priorTexts) && opts.priorTexts.length > 0) {
+    const priorCorpus = normSpace(
+      opts.priorTexts.filter((t) => typeof t === 'string' && t).join('\n'),
+    ).toLowerCase();
+    if (priorCorpus) {
+      const widened = `${corpus}\n${priorCorpus}`;
+      misses = misses.filter((ct) => !widened.includes(ct.toLowerCase()));
+      if (misses.length < ARTIFACT_AUDIT_MIN_MISSES) return null;
+    }
+  }
+  /** [cowork] #11.3 sampleMiss logging: up to 3 miss excerpts (first 60 chars,
+   *  whitespace-squeezed) ride along so field trials can judge each event from
+   *  the log line without reproducing the conversation. */
+  const sampleMisses = misses.slice(0, 3).map((m) => normSpace(m).slice(0, 60));
+  return { total: cites.length, misses, stats, sampleMisses };
+}
+
+/** [cowork] Backlog #11.3 (2026-12-03): render up to 3 sampleMiss excerpts for the
+ *  audit INFO lines — `sampleMissN='...'` fields so field trials can judge what was
+ *  flagged without reproducing the conversation. Line growth is BOUNDED BY
+ *  CONSTRUCTION: <=3 excerpts x <=60 squeezed chars + field labels ≈ <=230 chars on
+ *  top of the existing ~210-char prefix, i.e. the whole line stays well under the
+ *  ~900-char target. Single quotes inside an excerpt are stripped so the quoting
+ *  stays parseable. */
+function formatSampleMisses(sampleMisses) {
+  if (!Array.isArray(sampleMisses) || sampleMisses.length === 0) return '';
+  return sampleMisses
+    .slice(0, 3)
+    .map((s, i) => `sampleMiss${i + 1}='${String(s).replace(/'/g, '').slice(0, 60)}'`)
+    .join(' ');
+}
+
+/**
+ * [cowork] Backlog #11.3 (2026-12-03): MONGO HISTORY FALLBACK (caller side).
+ * Fetch the last <=PRIOR_TURNS assistant texts of the SAME conversation for the
+ * audit's second pass. Collection access mirrors saveSupervisorState above
+ * (raw mongoose.connection.collection — same pattern reused, per minimal-diff
+ * rule; models/index.js Message lives in another package boundary and pulling it
+ * into this module risks import cycles for zero gain). Query doctrine:
+ *  - `conversationId` filter + `isCreatedByUser: false` (LibreChat marks
+ *    assistant texts that way across custom senders — sender strings vary per
+ *    agent name, this flag does not) + non-empty `text`;
+ *  - sort newest-first, limit 20; when the hook can name the current message it
+ *    is excluded via `messageId: { $ne: excludeMessageId }`. The Stop hook has no
+ *    messageId, so the CALLER guards persistence-timing overlap instead: if the
+ *    newest doc's text equals the audited close verbatim it is dropped there
+ *    (see createStallRecoveryStopHook) — without that guard the close would match
+ *    itself and silence the detector entirely.
+ * Fails soft EVERYWHERE: falsy conversationId, connection/collection missing,
+ * driver throwing, timeout — returns [] so the audit degrades to today's
+ * this-run-only verdict. Never throws; must never break the hook.
+ */
+const PRIOR_TURNS_LIMIT = 20;
+async function buildPriorTurnsCorpus(conversationId, { excludeMessageId } = {}) {
+  try {
+    if (!conversationId || !mongoose?.connection?.collection) return [];
+    const filter = {
+      conversationId,
+      isCreatedByUser: false,
+      error: false,
+      unfinished: { $ne: true },
+    };
+    if (excludeMessageId) filter.messageId = { $ne: excludeMessageId };
+    const docs = await mongoose.connection
+      .collection('messages')
+      .find(filter, { projection: { text: 1 } })
+      .sort({ createdAt: -1 })
+      .limit(PRIOR_TURNS_LIMIT)
+      .toArray();
+    if (!Array.isArray(docs)) return [];
+    return docs.map((d) => d?.text).filter((t) => typeof t === 'string' && t);
+  } catch (e) {
+    logger.warn(`[harnessSupervisor] prior-turns fetch failed (degrading to run-only): ${e.message}`);
+    return [];
+  }
+}
+
 module.exports = {
+  // [cowork] #1 retrieval-gateway phase 1 (dark): pure mapper exported for unit
+  // tests; production wiring only activates behind CWK_RETRIEVAL_GATEWAY_BASE.
+  gatewayHitToLegacyHit,
+  // [cowork] COW-3b(b): window math exported for unit tests (pure, DB-free)
+  countFiresInWindow,
+  TOOL_VOICE_FIRE_WINDOW_MS,
   getProactiveMemoryContext,
   createStallRecoveryStopHook,
   trackAndDetectStuckPattern,
   shouldFireStallProbe,
+  // [cowork] exported for unit tests (memo P-A(ii)/P-0 rule sets)
+  awaitsUserDecision,
+  buildStallTelemetry,
   isDoneMessage,
   tryReserveStallProbeSlot,
   resetAutoContinueCounter,
@@ -1775,6 +2627,18 @@ module.exports = {
   hasCompletionClaimContent,
   shouldReconcileClaims,
   CLAIM_RECONCILE_MESSAGE,
+  auditArtifactCitations,
+  // [cowork] #11.3: exported for unit tests — anti-self-capture tier behavior and
+  // the fail-soft shape of the caller-side prior-turn fetch.
+  extractArtifactCitations,
+  buildPriorTurnsCorpus,
+  // [cowork] #11.1: exported for unit tests (pure observation, gating-free)
+  collectRunEvidenceCorpusStats,
+  ARTIFACT_AUDIT_MESSAGE,
+  collectTurnToolNames,
+  // Exp-B ladder state (client.js imports both; missing exports = crash-on-fire)
+  getToolVoiceFireCount,
+  updateToolVoiceFireState,
   getToolErrorVoice,
   STALL_PROBE_MESSAGE,
   DONE_TAG,

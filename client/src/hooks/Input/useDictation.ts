@@ -1,4 +1,6 @@
 import { useRef, useMemo, useState, useEffect, useCallback } from 'react';
+import { useRecoilValue, useSetRecoilState } from 'recoil';
+import store from '~/store';
 import { useToastContext } from '@librechat/client';
 import { isFocusedChatPane } from '@librechat/chat';
 import type { TAskFunction } from '~/common';
@@ -102,6 +104,24 @@ export default function useDictation({
    *  the composer holding the draft that was there before recording, which an
    *  armed stop-and-send would then send as if it had been dictated. */
   const heardRef = useRef(false);
+
+  /* Conversation mode state (ported from upstream PR #14544). Declared above
+     submit() because submit() marks voice turns; the re-arm effect below reads
+     the same refs. */
+  const conversationMode = useRecoilValue(store.conversationMode);
+  const setVoiceTurnActive = useSetRecoilState(store.voiceTurnActive);
+  const textToSpeechOn = useRecoilValue(store.textToSpeech);
+  const automaticPlaybackOn = useRecoilValue(store.automaticPlayback);
+  const isSpeakingAloud = useRecoilValue(store.globalAudioPlayingFamily(index));
+  /** Only a reply that played to its natural end finishes the turn. Manual
+   *  stops leave this false, so stopping the voice does not re-arm the mic. */
+  const playbackEnded = useRecoilValue(store.audioEndedNaturallyFamily(index));
+  const voiceTurnRef = useRef(false);
+  const wasSpeakingRef = useRef(false);
+  const wasGeneratingRef = useRef(false);
+  /** Which event ends the assistant's turn: playback finishing if it will
+   *  speak, generation finishing if it will not. */
+  const willSpeak = textToSpeechOn && automaticPlaybackOn;
   const submit = useCallback(
     (text: string) => {
       if (spentRef.current || !text) {
@@ -124,6 +144,12 @@ export default function useDictation({
         return;
       }
       spentRef.current = true;
+      /* This turn began with speech: conversation mode may re-arm the
+         microphone when the reply finishes playing. */
+      voiceTurnRef.current = true;
+      /* The turn is now a voice turn: autoplay may speak its reply, and the
+         re-arm loop below will listen for the next one. */
+      setVoiceTurnActive(true);
       const globalAudio = document.getElementById(globalAudioId) as HTMLAudioElement | null;
       if (globalAudio) {
         globalAudio.muted = false;
@@ -251,6 +277,45 @@ export default function useDictation({
      network settles. It no longer owns the composer once cancel is pressed. */
   const [discarded, setDiscarded] = useState(false);
 
+  /* Re-arm the microphone once the assistant stops speaking, when
+     conversation mode is on and the turn began with speech. */
+  const startRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const stoppedSpeaking = wasSpeakingRef.current && !isSpeakingAloud && playbackEnded;
+    const stoppedGenerating = wasGeneratingRef.current && !isSubmitting;
+    wasSpeakingRef.current = isSpeakingAloud;
+    wasGeneratingRef.current = isSubmitting;
+
+    const turnEnded = willSpeak ? stoppedSpeaking : stoppedGenerating;
+    if (!conversationMode || !turnEnded || !voiceTurnRef.current) {
+      return;
+    }
+    voiceTurnRef.current = false;
+    /* Close the voice turn: autoplay stops speaking this conversation's
+       replies until the user dictates again. */
+    setVoiceTurnActive(false);
+
+    /* Pause before listening again: keeps the microphone from catching the
+       tail of the assistant's own audio and the room's reverb, which would
+       otherwise be transcribed as words the user never said. */
+    const timer = setTimeout(() => {
+      if (disabled || isSubmittingRef.current || isLoading === true || isListening === true) {
+        return;
+      }
+      if (!isFocusedChatPane(index)) {
+        return;
+      }
+      /* Go through start(), not startRecording() directly: start() resets
+         spentRef/modeRef/heardRef for the new take. Calling the raw recorder
+         left spentRef true from the previous turn, so submit() dropped the
+         transcript and the loop halted after transcription. */
+      startRef.current();
+      /* 800 ms: enough for playback to settle and for the user to register
+         it is their turn, without the dead two-second pause. */
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [isSpeakingAloud, playbackEnded, isSubmitting, willSpeak, conversationMode, index, disabled, isLoading, isListening]);
+
   const start = useCallback(() => {
     if (disabled || isLoading === true || settling) {
       /* Do not re-arm the canceled take before its late callback arrives. */
@@ -266,6 +331,7 @@ export default function useDictation({
     existingTextRef.current = getValues('text') || '';
     startRecording(takeId);
   }, [disabled, getValues, isLoading, settling, startRecording]);
+  startRef.current = start;
 
   /* Only a running take can be stopped. The bar disables stop and send once a
      transcription is in flight, and this hook keeps the same boundary. */
@@ -354,3 +420,4 @@ export default function useDictation({
     ],
   );
 }
+// x

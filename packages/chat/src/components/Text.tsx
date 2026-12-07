@@ -1,5 +1,8 @@
 import { memo, useMemo } from 'react';
 import { cn } from '@librechat/client';
+// [cowork] V2a: display-only removal of the harness completion tag
+// (docs/design/stall-detection-redesign-memo.md §7). Storage untouched.
+import { stripCompletionTag } from '../core/completionTag';
 import type { ReactNode, NamedExoticComponent } from 'react';
 import { useMessagePartsHost } from '../react/host';
 import CollapsibleText from './CollapsibleText';
@@ -29,13 +32,21 @@ const TextPart: NamedExoticComponent<TextPartProps> = memo(function TextPart({
 
   const content: ReactNode = useMemo(() => {
     if (!isCreatedByUser) {
-      return renderMarkdown({ content: text, variant: 'full', isLatestMessage });
+      /** [cowork] V2a choke point: every assistant text line — chat history,
+       *  live stream, and sub-agent transcripts alike — renders through this
+       *  one memoized call. Streaming regime also hides a half-typed trailing
+       *  tag; see core/completionTag.ts for why storage stays raw. */
+      return renderMarkdown({
+        content: stripCompletionTag(text, { streaming: isSubmitting }),
+        variant: 'full',
+        isLatestMessage,
+      });
     } else if (enableUserMsgMarkdown) {
       return renderMarkdown({ content: text, variant: 'lite', isLatestMessage });
     } else {
       return <>{text}</>;
     }
-  }, [isCreatedByUser, enableUserMsgMarkdown, text, isLatestMessage, renderMarkdown]);
+  }, [isCreatedByUser, enableUserMsgMarkdown, text, isSubmitting, isLatestMessage, renderMarkdown]);
 
   return (
     <CollapsibleText enabled={isCreatedByUser && collapseLongUserMessages}>

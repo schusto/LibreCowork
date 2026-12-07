@@ -38,14 +38,19 @@ export default function StreamAudio({ index = 0 }) {
 
   const voice = useRecoilValue(store.voice);
   const automaticPlayback = useRecoilValue(store.automaticPlayback);
+  /** Autoplay speaks only while a voice-initiated turn is open. Without this
+   *  gate, typed turns get spoken too, because the atom defaults on whenever
+   *  Automatic playback is enabled. */
+  const voiceTurnActive = useRecoilValue(store.voiceTurnActive);
   const setIsPlaying = useSetRecoilState(store.globalAudioPlayingFamily(index));
   const setAudioRunId = useSetRecoilState(store.audioRunFamily(index));
   const [isFetching, setIsFetching] = useRecoilState(store.globalAudioFetchingFamily(index));
   const [globalAudioURL, setGlobalAudioURL] = useRecoilState(store.globalAudioURLFamily(index));
 
   const { shouldPlay, activeRunId, latestMessage } = useAutoplayTrigger(index);
-  const { audioRef } = useCustomAudioRef({ setIsPlaying });
+  const { audioRef } = useCustomAudioRef({ setIsPlaying, index });
   const { pauseGlobalAudio } = usePauseGlobalAudio();
+  const [, setEndedNaturally] = useRecoilState(store.audioEndedNaturallyFamily(index));
 
   const { conversationId: paramId } = useParams();
   const queryParam = paramId === 'new' ? paramId : (latestMessage?.conversationId ?? paramId ?? '');
@@ -57,12 +62,15 @@ export default function StreamAudio({ index = 0 }) {
   );
 
   useEffect(() => {
-    if (!(token != null && automaticPlayback && shouldPlay && !isFetching)) {
+    if (!(token != null && automaticPlayback && voiceTurnActive && shouldPlay && !isFetching)) {
       return;
     }
 
     async function fetchAudio() {
       setIsFetching(true);
+      /* A new reply starts un-ended; the atom flips true only if playback
+         reaches its natural end. */
+      setEndedNaturally(false);
       const generation = getTTSCacheGeneration();
       let mediaSource: MediaSourceAppender | undefined;
 
@@ -190,6 +198,7 @@ export default function StreamAudio({ index = 0 }) {
     fetchAudio();
   }, [
     automaticPlayback,
+    voiceTurnActive,
     setGlobalAudioURL,
     setAudioRunId,
     setIsFetching,
