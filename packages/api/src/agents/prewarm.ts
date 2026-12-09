@@ -111,6 +111,8 @@ export async function shouldSignalSandboxStart(conversationId?: string | null): 
 async function sendPrewarmRequest(
   req: ServerRequest,
   context: CodeExecutionContext,
+  // FORK: codeapi-shim conversation-id threading (COW-68).
+  conversationId?: string | null,
 ): Promise<void> {
   const authHeaders = await getCodeApiAuthHeaders(req);
   const response = await fetch(`${context.baseUrl}/exec`, {
@@ -125,6 +127,9 @@ async function sendPrewarmRequest(
       lang: 'bash',
       code: 'true',
       runtime_session_hint: context.runtimeSessionHint,
+      // FORK: codeapi-shim conversation-id threading (COW-68). Prefer the
+      // threaded conversationId arg; fall back to the context-carried id.
+      conversation_id: conversationId ?? context.conversationId ?? undefined,
     }),
     signal: AbortSignal.timeout(PREWARM_REQUEST_TIMEOUT_MS),
   });
@@ -205,7 +210,8 @@ async function maybePrewarmContext(
     cache.set(inflightKey(runtimeCacheId), true, PREWARM_INFLIGHT_COOLDOWN_MS),
     cache.set(inflightKey(conversationId), true, PREWARM_INFLIGHT_COOLDOWN_MS),
   ]);
-  await sendPrewarmRequest(req, context);
+  // FORK: codeapi-shim conversation-id threading (COW-68).
+  await sendPrewarmRequest(req, context, conversationId);
   return true;
 }
 

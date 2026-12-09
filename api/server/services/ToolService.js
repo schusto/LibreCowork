@@ -2387,6 +2387,12 @@ async function loadToolsForExecution({
           : createBashExecutionTool({
               authHeaders,
               ...codeExecutionContext,
+              // FORK: codeapi-shim conversation-id threading (COW-68). The SDK
+              // spreads unknown params into the exec POST body (executionParams),
+              // so this lands as `conversation_id` in the request; the shim
+              // forwards it to the broker as x-conversation-id. conversationId
+              // is already a destructured parameter of loadToolsForExecution.
+              conversation_id: conversationId ?? codeExecutionContext.conversationId ?? undefined,
             });
       allLoadedTools.push(bashTool);
     } catch (error) {

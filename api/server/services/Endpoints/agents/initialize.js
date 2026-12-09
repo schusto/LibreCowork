@@ -1963,6 +1963,11 @@ const initializeClientWithProvider = async ({
           signal,
           accessibleSkillIds,
           executionProfiles: codeExecutionProfiles,
+          // FORK: codeapi-shim conversation-id threading (COW-68). Run's
+          // conversation id flows through primeInvokedSkills -> primeSkillFiles
+          // -> batchUploadCodeEnvFiles so the shim can forward it to the
+          // Seatbelt broker as x-conversation-id.
+          conversationId,
           ...getSkillToolDeps(),
         })
     : undefined;

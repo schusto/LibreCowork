@@ -56,6 +56,10 @@ export interface CodeExecutionContext {
   codeEnvironmentSettings?: CodeEnvironmentUserSettings;
   /** Server-derived conversation identity, activated only after worker capability negotiation. */
   conversationWorkspaceInstanceId?: string;
+  // FORK: codeapi-shim conversation-id threading (COW-68). Raw conversation id
+  // so fork-owned /exec call sites can send `conversation_id` in the request
+  // body; the codeapi-shim forwards it to the broker as x-conversation-id.
+  conversationId?: string | null;
   /** Live, server-validated directory selection. Never derive session reuse from this field. */
   codeWorkspace?: CodeWorkspaceSelection & {
     operations: CodeWorkspaceOperation[];
@@ -455,6 +459,9 @@ export function resolveCodeExecutionContext(params: {
     baseUrl: getCodeExecutionBaseUrl('stateful', configuredEnvironment),
     codeSessionKey: `${Constants.EXECUTE_CODE}:${executionRouteKey}:${runtimeSessionHint}`,
     executionProfile: 'stateful',
+    // FORK: codeapi-shim conversation-id threading (COW-68). Thread the real
+    // conversation id through the context for body-level conversation_id.
+    conversationId: params.conversationId ?? null,
     ...(configuredEnvironment ? { executionRouteKey } : {}),
     runtimeSessionHint,
     statefulSessions: true,

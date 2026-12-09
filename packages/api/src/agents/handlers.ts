@@ -561,6 +561,8 @@ export interface ToolExecuteOptions {
     executionProfile?: CodeExecutionContext['executionProfile'];
     bridgeWorkerId?: string;
     signal?: AbortSignal;
+    // FORK: codeapi-shim conversation-id threading (COW-68).
+    conversation_id?: string | null;
   }) => Promise<{
     storage_session_id: string;
     files: Array<{ fileId: string; filename: string }>;
@@ -5217,6 +5219,10 @@ async function handleSkillToolCall(
   req?: ServerRequest,
   signal?: AbortSignal,
   rateLimitBudget?: import('~/utils').CodeApiRateLimitBudget,
+  // FORK: codeapi-shim conversation-id threading (COW-68). Run's conversation
+  // id, threaded to primeSkillFiles -> batchUploadCodeEnvFiles so the shim can
+  // forward it to the Seatbelt broker as x-conversation-id.
+  conversationId?: string | null,
 ): Promise<ToolExecuteResult> {
   const {
     getSkillByName,
@@ -5365,6 +5371,8 @@ async function handleSkillToolCall(
         codeExecutionContext,
         signal,
         rateLimitBudget,
+        // FORK: codeapi-shim conversation-id threading (COW-68).
+        conversationId,
       });
       if (primeResult) {
         /* `session_id` at the top of the artifact is the (representative)
@@ -7407,6 +7415,8 @@ export function createToolExecuteHandler(handlerOptions: ToolExecuteOptions): Ev
                               req,
                               runSignal,
                               batchCodeApiRateLimitBudget,
+                              // FORK: codeapi-shim conversation-id threading (COW-68).
+                              sandboxConversationId,
                             );
                           } else if (tc.name === Constants.READ_FILE) {
                             return handleReadFileCall(

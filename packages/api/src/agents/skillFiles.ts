@@ -95,6 +95,8 @@ export interface PrimeSkillFilesParams {
     executionProfile?: CodeExecutionContext['executionProfile'];
     bridgeWorkerId?: string;
     signal?: AbortSignal;
+    // FORK: codeapi-shim conversation-id threading (COW-68).
+    conversation_id?: string | null;
   }) => Promise<{
     storage_session_id: string;
     files: Array<{ fileId: string; filename: string }>;
@@ -115,6 +117,11 @@ export interface PrimeSkillFilesParams {
     CodeExecutionContext,
     'baseUrl' | 'executionProfile' | 'executionRouteKey' | 'bridgeWorkerId'
   >;
+  // FORK: codeapi-shim conversation-id threading (COW-68). Run's conversation
+  // id, forwarded to batchUploadCodeEnvFiles as `conversation_id` so the shim
+  // can send it to the Seatbelt broker as x-conversation-id. Optional: callers
+  // without a conversation context omit it and the upload behaves as before.
+  conversationId?: string | null;
   /** 23-hour freshness check */
   checkIfActive?: (dateString: string) => boolean;
   /** Persists `codeEnvRef` on skill files after upload. Implementations
@@ -428,6 +435,8 @@ async function executePrimeSkillFiles(
     codeExecutionContext,
     rateLimitBudget,
     signal,
+    // FORK: codeapi-shim conversation-id threading (COW-68).
+    conversationId,
   } = params;
   signal?.throwIfAborted();
   const executionProfile = codeExecutionContext?.executionProfile ?? 'default';
@@ -598,6 +607,8 @@ async function executePrimeSkillFiles(
           executionProfile: codeExecutionContext?.executionProfile,
           bridgeWorkerId: codeExecutionContext?.bridgeWorkerId,
           signal,
+          // FORK: codeapi-shim conversation-id threading (COW-68).
+          conversation_id: conversationId ?? undefined,
         });
         return { filesToUpload, result };
       },
@@ -728,6 +739,8 @@ export interface PrimeInvokedSkillsDeps {
   updateSkillFileCodeEnvIds?: PrimeSkillFilesParams['updateSkillFileCodeEnvIds'];
   codeExecutionContext?: PrimeSkillFilesParams['codeExecutionContext'];
   rateLimitBudget?: CodeApiRateLimitBudget;
+  // FORK: codeapi-shim conversation-id threading (COW-68).
+  conversationId?: string | null;
 }
 
 export interface PrimeInvokedSkillsResult {
@@ -953,6 +966,8 @@ export async function primeInvokedSkills(
           codeExecutionContext: deps.codeExecutionContext,
           rateLimitBudget,
           signal: deps.signal,
+          // FORK: codeapi-shim conversation-id threading (COW-68).
+          conversationId: deps.conversationId,
         });
         return { skill, result };
       }),

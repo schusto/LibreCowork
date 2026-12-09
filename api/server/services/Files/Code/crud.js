@@ -208,11 +208,20 @@ async function batchUploadCodeEnvFiles({
   executionProfile,
   bridgeWorkerId,
   signal,
+  // FORK: codeapi-shim conversation-id threading (COW-68).
+  conversation_id,
 }) {
   const form = new FormData();
   appendCodeEnvFileIdentity(form, { kind, id, version });
   if (read_only) {
     form.append('read_only', 'true');
+  }
+  // FORK: codeapi-shim conversation-id threading (COW-68). When the caller
+  // supplies a conversation id, forward it as a multipart field; the
+  // codeapi-shim logs it (storage layout unchanged). Callers without a
+  // conversation context simply omit it.
+  if (conversation_id != null && String(conversation_id) !== '') {
+    form.append('conversation_id', String(conversation_id));
   }
   for (const file of files) {
     appendCodeEnvFile(form, file.stream, file.filename);
