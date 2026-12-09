@@ -313,6 +313,65 @@ services:
     networks:
       - cowork_default
 
+  # ── Code API Shim ─────────────────────────────────────────────────────────
+  # [cowork] COW-69 ST-2: speaks the LibreChat codeapi contract on :8101 and
+  # forwards exec to the Seatbelt broker (host macOS process on 127.0.0.1:3020)
+  # via host.docker.internal. The agent-sandbox denies :3020 from the chat
+  # harness; containers can reach it — that is why the shim is its own service.
+  # ST-3 reaches it as http://codeapi-shim:8101 (shared cowork_default with
+  # librecowork). The host-loopback publish exists for curl tests only.
+  # Upload storage: SHIM_ROOT pins the shim to the real host path below
+  # (container homedir is /root, so the old os.homedir()-based default would
+  # write into the container); the bind mount makes uploads land on host disk.
+  codeapi-shim:
+    image: node:22-slim
+    container_name: codeapi-shim
+    command: ["node", "/opt/codeapi-shim/server.mjs"]
+    ports:
+      - "127.0.0.1:8101:8101"
+    volumes:
+      - type: bind
+        source: /Users/erik/proj/cowork/mcp/codeapi-shim/server.mjs
+        target: /opt/codeapi-shim/server.mjs
+        read_only: true
+      - type: bind
+        source: /Users/erik/proj/cowork-data/skill-runtime
+        target: /Users/erik/proj/cowork-data/skill-runtime
+    environment:
+      - SHIM_PORT=8101
+      # [cowork] COW-69: listen on all interfaces INSIDE the container so the
+      # published port and sibling containers (ST-3: http://codeapi-shim:8101)
+      # can reach it. Host runs of the same script keep the loopback default.
+      - SHIM_BIND=0.0.0.0
+      - SHIM_ROOT=/Users/erik/proj/cowork-data/skill-runtime   # [cowork] COW-69 fork override, see server.mjs
+      - SHIM_BROKER_URL=http://host.docker.internal:3020
+      # [cowork] COW-69: broker key. Primary = compose interpolation from the
+      # gitignored .env next to this file (retrieval-gateway-token pattern);
+      # `:-` keeps config warning-free when the name lives only in the
+      # env_file below. env_file is the deterministic carrier (same file the
+      # live librechat.yaml references for ${DC_PROXY_KEY}); server.mjs falls
+      # back to DC_PROXY_KEY when SHIM_BROKER_KEY interpolates empty. Values
+      # never printed; presence verified in-container with [ -n ].
+      - SHIM_BROKER_KEY=${DC_PROXY_KEY:-}
+      - SHIM_CHAT=codeapi-spike
+      # [cowork] COW-67 phase 2: background jobs (#shim:bg/result/kill +
+      # 180s auto-convert). Rollback: set to 0 (or remove) + recreate; the
+      # shim reverts to one-shot forwarding, registry files become inert.
+      - SHIM_BG=1
+    env_file:
+      - /Users/erik/proj/cowork/LibreChat/.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - cowork_default
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('net').createConnection(8101,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   # ── Scraper Service ───────────────────────────────────────────────────────
   scraper:
     build:

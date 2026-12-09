@@ -1,0 +1,62 @@
+--- a/node_modules/@librechat/agents/dist/cjs/run.cjs
++++ b/node_modules/@librechat/agents/dist/cjs/run.cjs
+@@ -63,6 +63,14 @@
+ function resolveMaxStopContinuations(value) {
+ 	if (value == null || !Number.isFinite(value)) return 8;
+ 	return Math.max(0, Math.floor(value));
++}
++// [cowork-patch] Option A: finalize-on-exhaustion for Stop-hook continuation
++// budget. Default 'finalize' settles the run via the clean-halt idiom
++// (_haltedReason) instead of throwing; 'throw' restores the stock 4.2.7
++// fail-fast behavior. See docs/proposals/upstream-stop-hook-budget-issue.md.
++const CONTINUATION_BUDGET_EXHAUSTED = "continuation_budget_exhausted";
++function resolveStopBudgetPolicy(value) {
++	return value === "throw" ? "throw" : "finalize";
+ }
+ function materializeStopContinuation(result) {
+ 	const messages = [];
+@@ -299,6 +307,8 @@
+ 		this.onSubagentResolutionFailure = config.onSubagentResolutionFailure;
+ 		this.preemption = config.preemption;
+ 		this.maxStopContinuations = resolveMaxStopContinuations(config.maxStopContinuations);
++		// [cowork-patch] Option A: stop-budget policy (default 'finalize').
++		this.stopBudgetPolicy = resolveStopBudgetPolicy(config.onStopBudgetExhausted);
+ 		this.streamLimits = config.streamLimits;
+ 		this.providerTextProtection = config.providerTextProtection;
+ 		if (!config.graphConfig) throw new Error("Graph config not provided");
+@@ -825,7 +835,34 @@
+ 				if (continuationAdmissible && stopReason == null && stopResult?.stopDecision === "block" && stopResult != null) {
+ 					const injected = materializeStopContinuation(stopResult);
+ 					if (injected.length > 0) {
+-						if (stopContinuationCount >= this.maxStopContinuations) throw new Error("Stop hook attempted to inject messages after the terminal continuation budget was exhausted.");
++						if (stopContinuationCount >= this.maxStopContinuations) {
++							// [cowork-patch] Option A: budget exhaustion finalizes
++							// the current segment via the clean-halt idiom instead of
++							// throwing. Strict mode ('throw') keeps stock 4.2.7 behavior.
++							if (this.stopBudgetPolicy === "throw") throw new Error("Stop hook attempted to inject messages after the terminal continuation budget was exhausted.");
++							this._haltedReason = CONTINUATION_BUDGET_EXHAUSTED;
++							if (this.hookRegistry?.hasHookFor("StopFinalize", this.id) === true) {
++								await require_executeHooks.executeHooks({
++									registry: this.hookRegistry,
++									input: {
++										hook_event_name: "StopFinalize",
++										runId: this.id,
++										threadId,
++										agentId: graph.defaultAgentId,
++										messages: stopMessages,
++										stopReason,
++										stopHookActive: stopContinuationCount > 0,
++										continuationCount: stopContinuationCount,
++										continuationBudgetRemaining: 0,
++										continuationPlanned: false,
++										continuationPrevented: true
++									},
++									sessionId: this.id,
++									signal: config.signal
++								}).catch(() => {});
++							}
++							return;
++						}
+ 						const completedSegmentConfig = this.hasCheckpointer ? await resolveCompletedSegmentConfig(graphRunnable, streamConfig, graph.getStopContinuationExecutionId(), graph.getStreamSegment()) : streamConfig;
+ 						const nextContinuationCount = stopContinuationCount + 1;
+ 						graph.setStopContinuationCount(nextContinuationCount);

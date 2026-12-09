@@ -1,0 +1,20 @@
+--- a/node_modules/@librechat/agents/dist/types/types/run.d.ts
++++ b/node_modules/@librechat/agents/dist/types/types/run.d.ts
+@@ -305,6 +305,17 @@
+      */
+     maxStopContinuations?: number;
+     /**
++     * [cowork-patch] Policy applied when a Stop (or merged StopFinalize) hook
++     * returns `decision: 'block'` with injectable content at or beyond
++     * `maxStopContinuations`. Default `'finalize'`: the current segment is
++     * kept, the run halts cleanly with
++     * `getHaltReason() === 'continuation_budget_exhausted'`, and a
++     * `StopFinalize` hook (if registered) receives one final dispatch with
++     * `continuationPrevented: true`. `'throw'` restores stock 4.2.7 behavior
++     * (hard Error, StopFailure dispatch, rethrow).
++     */
++    onStopBudgetExhausted?: 'finalize' | 'throw';
++    /**
+      * Opt-in cooperative preemption for this run. Requires a `hooks` registry
+      * with a `PreemptBoundary` matcher — the seal only stops the stream, the
+      * hook is what supplies the messages to resume with. Omit to keep the

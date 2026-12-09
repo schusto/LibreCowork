@@ -6,7 +6,7 @@ FROM docker.io/library/node:24.22.3-alpine AS node
 RUN apk upgrade --no-cache
 # Git — required for desktop-commander agents version control
 RUN apk add --no-cache git
-RUN apk add --no-cache bash jemalloc
+RUN apk add --no-cache bash jemalloc patch   # [cowork] patch: needed by postinstall patches/apply.js (2026-12-08)
 RUN apk add --no-cache python3 py3-pip uv
 
 # Set environment variable to use jemalloc
@@ -37,6 +37,10 @@ COPY --chown=node:node packages/data-provider/package.json ./packages/data-provi
 COPY --chown=node:node packages/data-schemas/package.json ./packages/data-schemas/package.json
 COPY --chown=node:node packages/api/package.json ./packages/api/package.json
 COPY --chown=node:node vendor/code ./vendor/code
+# [cowork] postinstall (patches/apply.js) runs during the npm ci below, but
+# patches/ only arrived with the later COPY . . — postinstall then died with
+# MODULE_NOT_FOUND and the whole build failed (2026-12-08). Copy it early.
+COPY --chown=node:node patches ./patches
 COPY --chown=node:node packages/chat/package.json ./packages/chat/package.json
 
 RUN \
