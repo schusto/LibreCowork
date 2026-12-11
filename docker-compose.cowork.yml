@@ -53,7 +53,6 @@ services:
       - "80:80"
       - "443:443"
       - "8443:8443"   # HTTPS bundler proxy (sandpack)
-      - "127.0.0.1:8933:8933"   # playwright-mcp proxy (Host-header rewrite)
     depends_on:
       - sandpack-bundler
       - librecowork
@@ -66,10 +65,6 @@ services:
       - type: bind
         source: ./nginx/bundler-tls.conf
         target: /etc/nginx/conf.d/bundler-tls.conf
-      - type: bind
-        source: ./nginx/playwright-proxy.conf
-        target: /etc/nginx/conf.d/playwright-proxy.conf
-        read_only: true
       - type: bind
         source: /etc/letsencrypt
         target: /etc/letsencrypt
@@ -233,35 +228,12 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
-  # ── Playwright MCP ────────────────────────────────────────────────────────
-  # Microsoft's official @playwright/mcp server. Gives agents headless Chromium
-  # automation via ~34 MCP tools (navigate, click, fill, screenshot, a11y tree…).
-  # Uses the browser's accessibility tree — no vision model required.
-  # Exposed on host port 8931 so both LibreChat and LibreCowork can reach it
-  # via host.docker.internal:8931.
-  # LibreChat wiring: mcpServers.playwright_mcp in both librechat.yaml files.
-  playwright_mcp:
-    image: mcr.microsoft.com/playwright/mcp
-    container_name: playwright-mcp
-    init: true
-    pull_policy: always
-    entrypoint: ["node", "/app/cli.js"]
-    # --isolated: per-connection in-memory profile (stops shared-page about:blank cross-talk).
-    # --timeout-*: real ceilings so a slow/blocked site fails fast instead of hanging the session.
-    command: ["--headless", "--browser", "chromium", "--no-sandbox", "--isolated",
-              "--timeout-navigation", "45000", "--timeout-action", "15000",
-              "--port", "8931", "--host", "0.0.0.0"]
-    ports:
-      - "127.0.0.1:8931:8931"
-    networks:
-      - cowork_default
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"require('net').createConnection(8931,'localhost').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\""]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
+  # ── Playwright MCP (retired 2026-12-09) ───────────────────────────────────
+  # Service removed: headless browsing now via crawl4ai (execute_js) and the
+  # scraper skill's smart tier chain. Image mcr.microsoft.com/playwright/mcp
+  # kept locally (not deleted). Rollback: restore the service block from
+  # docker-compose.cowork.yml.bak-20261209 + nginx/playwright-proxy.conf mount
+  # + 8933 port publish, and uncomment playwright_mcp in librechat.yaml.
 
   # ── Code Interpreter ──────────────────────────────────────────────────────
   # martvaha/code-interpreter: LibreChat-compatible sandboxed code execution.
@@ -407,7 +379,7 @@ services:
     # TODO: Check ARM64 manifest availability for this image (if not available, remove or comment out)
 
   # ── MCP sidecars (moved 2026-09-04 from config/LibreChat/docker-compose.override.yml) ──
-  # markitdown_mcp / mcp_office_documents are reached by LibreCowork via
+  # markitdown_mcp is reached by LibreCowork via
   # host.docker.internal:<port> (see librechat.yaml mcpServers), so publishing the
   # port is all that's required — no cowork_infra membership needed.
   markitdown_mcp:
@@ -428,19 +400,9 @@ services:
       retries: 5
       start_period: 10s
 
-  mcp_office_documents:
-    build:
-      context: ../mcp/mcp-ms-office-documents
-    container_name: librechat-mcp_office_documents-1
-    ports:
-      - '8958:8958'
-    volumes:
-      - ../mcp/mcp-ms-office-documents:/app
-      - ../uploads:/app/uploads
-      - ../uploads:/app/output
-    restart: unless-stopped
-    networks:
-      - cowork_default
+  # mcp_office_documents retired 2026-12-09: superseded by genoffice (config
+  # removal 2026-10-19); source moved to retired/mcp/mcp-ms-office-documents.
+  # Rollback: restore block from docker-compose.cowork.yml.bak-20261209.
 
   # Nightly memory/work-graph consolidation. Needs MongoDB (cowork_infra) and the
   # host MLX proxy. Its old `depends_on: [api, mongodb]` is gone — `api` is the
