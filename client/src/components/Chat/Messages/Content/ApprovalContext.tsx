@@ -1,10 +1,17 @@
 import { useContext, useMemo, useRef } from 'react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { Constants } from 'librechat-data-provider';
-import { activeGenerationCreatedAtByConvoId } from '@librechat/chat/react';
+import {
+  activeGenerationCreatedAtByConvoId,
+  pendingApprovalActionFamily,
+} from '@librechat/chat/react';
 import { useResumeSubmit as resumeWithHost } from '@librechat/chat/components';
 import type { ApprovalResumeHost } from '@librechat/chat/react';
-import { useSubmitAskAnswerMutation, useSubmitToolApprovalMutation } from '~/data-provider';
+import {
+  fetchStreamStatus,
+  useSubmitAskAnswerMutation,
+  useSubmitToolApprovalMutation,
+} from '~/data-provider';
 import { useChatSettings } from '~/Providers/ChatSettingsContext';
 import { ChatContext } from '~/Providers/ChatContext';
 
@@ -28,6 +35,7 @@ export function useChatApprovalHost(): ApprovalResumeHost {
   const { getEphemeralAgent } = useChatSettings();
   const approvalMutation = useSubmitToolApprovalMutation();
   const askMutation = useSubmitAskAnswerMutation();
+  const jotaiStore = useStore();
   const conversationId = chatContext?.conversation?.conversationId ?? Constants.NEW_CONVO;
   const activeGenerationCreatedAt = useAtomValue(
     activeGenerationCreatedAtByConvoId(conversationId),
@@ -38,6 +46,7 @@ export function useChatApprovalHost(): ApprovalResumeHost {
     approvalMutation,
     askMutation,
     activeGenerationCreatedAt,
+    jotaiStore,
   });
   latest.current = {
     chatContext,
@@ -45,6 +54,7 @@ export function useChatApprovalHost(): ApprovalResumeHost {
     approvalMutation,
     askMutation,
     activeGenerationCreatedAt,
+    jotaiStore,
   };
 
   return useMemo<ApprovalResumeHost>(
@@ -85,6 +95,36 @@ export function useChatApprovalHost(): ApprovalResumeHost {
           return null;
         }
         return { messages, setMessages: chat.setMessages };
+      },
+      /** COW-65 self-heal: a 409 "stale action" can mean this surface held an old
+       *  actionId while the server moved on to a LIVE one (a concurrent re-pause, or
+       *  a background conversation that paused before this one was mounted). Re-read
+       *  the authoritative status; when a live action remains, repoint this
+       *  conversation's approval atom at it so the composer review panel renders the
+       *  fresh, approvable action instead of leaving a dead card. Returns the adopted
+       *  action, or null when nothing live remains (truly expired/resolved). */
+      resyncAfterStale: async (staleActionId) => {
+        const id = latest.current.chatContext?.conversation?.conversationId;
+        if (!id || id === Constants.NEW_CONVO) {
+          return null;
+        }
+        try {
+          const status = await fetchStreamStatus(id);
+          const live = status.pendingAction ?? status.resumeState?.pendingAction ?? null;
+          if (live != null && live.actionId !== staleActionId) {
+            latest.current.jotaiStore.set(pendingApprovalActionFamily(id), live);
+            return live;
+          }
+          /** Nothing live (or the same action): clear the atom so no stale card lingers. */
+          if (live == null) {
+            latest.current.jotaiStore.set(pendingApprovalActionFamily(id), null);
+          }
+          return null;
+        } catch {
+          /** A failed status read is not proof the action is gone; leave the atom as-is
+           *  and let the caller fall back to the expired state. */
+          return null;
+        }
       },
     }),
     [],

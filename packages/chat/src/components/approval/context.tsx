@@ -475,7 +475,34 @@ export function useResumeSubmit(host: ApprovalResumeHost | null = null): {
         onError: (error: unknown) => {
           const expired = isExpiredError(error);
           if (!expired) endToolSubmission(actionId);
-          setStatus(actionId, expired ? 'expired' : 'error');
+          if (!expired) {
+            setStatus(actionId, 'error');
+            return;
+          }
+          /** COW-65: a 409 "stale action" does not always mean the pause is gone.
+           *  A concurrent re-pause (or a surface holding an old actionId) can leave
+           *  the server with a LIVE action while this card submitted a stale id.
+           *  Ask the host to re-read the authoritative status and repoint at the
+           *  live action when one remains; only mark terminal when nothing live is
+           *  left, so a recoverable stale id never strands the user on a dead card. */
+          const resync = resumeHost?.resyncAfterStale;
+          if (resync == null) {
+            setStatus(actionId, 'expired');
+            return;
+          }
+          setStatus(actionId, 'submitting');
+          void resync(actionId).then(
+            (live) => {
+              if (live != null) {
+                /** A live action was adopted; this stale surface is spent. */
+                endToolSubmission(actionId);
+                setStatus(actionId, 'submitted');
+              } else {
+                setStatus(actionId, 'expired');
+              }
+            },
+            () => setStatus(actionId, 'expired'),
+          );
         },
       };
       if (transport) {

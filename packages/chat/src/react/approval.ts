@@ -95,6 +95,16 @@ export interface ApprovalResumeHost {
     messages: TMessage[];
     setMessages: (messages: TMessage[]) => void;
   } | null;
+  /**
+   * COW-65 self-heal: called when a resume submit comes back 409 "stale action"
+   * (the actionId this surface submitted is no longer the one the server holds).
+   * The host re-reads the authoritative stream status and, when the server still
+   * holds a LIVE pending action, repoints this conversation's approval surface at
+   * it so the user can approve again instead of facing a dead card. Returns the
+   * live action it adopted (so the caller can reset the stale surface), or null
+   * when nothing live remains (the action truly expired/was resolved).
+   */
+  resyncAfterStale?: (staleActionId: string) => Promise<Agents.PendingAction | null>;
 }
 
 const ApprovalResumeHostContext = createContext<ApprovalResumeHost | null>(null);

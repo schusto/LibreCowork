@@ -306,6 +306,84 @@ describe('useResumeSubmit', () => {
     },
   );
 
+  test('COW-65: a 409 with a live action the host adopts spends the stale surface instead of stranding it', async () => {
+    const liveAction: import('librechat-data-provider').Agents.PendingAction = {
+      actionId: 'action-2',
+      streamId: 'stream-1',
+      payload: {
+        type: 'tool_approval',
+        action_requests: [{ name: 'bash_tool', arguments: {}, tool_call_id: 'call-2' }],
+        review_configs: [
+          { action_name: 'bash_tool', tool_call_id: 'call-2', allowed_decisions: ['approve'] },
+        ],
+      },
+      createdAt: 2000,
+    };
+    const resyncAfterStale = jest.fn(async () => liveAction);
+    const host: ApprovalResumeHost = {
+      readFields: () => ({ conversationId: 'conversation-1', endpoint: 'agents', agent_id: 'agent-1' }),
+      submitToolApproval: (body, callbacks) =>
+        callbacks.onError({ response: { status: 409 } }),
+      submitAskAnswer: () => undefined,
+      readMessages: () => null,
+      resyncAfterStale,
+    };
+    const hostWrapper = ({ children }: { children: React.ReactNode }) => (
+      <JotaiProvider>
+        <ApprovalResumeHostProvider host={host}>
+          <ApprovalProvider>{children}</ApprovalProvider>
+        </ApprovalResumeHostProvider>
+      </JotaiProvider>
+    );
+    const { result } = renderHook(
+      () => ({ approval: useApprovalContext(), submit: useResumeSubmit() }),
+      { wrapper: hostWrapper },
+    );
+    act(() => {
+      result.current.approval.registerToolCall('action-1', 'call-1');
+      result.current.approval.setDecision('action-1', 'call-1', {
+        tool_call_id: 'call-1',
+        decision: 'approve',
+      });
+    });
+    await act(async () => result.current.submit.submitToolApproval('action-1'));
+    /** The host adopted a live action: the stale surface is spent (not a dead 'expired'
+     *  card), and the resync was asked exactly once with the stale id. */
+    expect(resyncAfterStale).toHaveBeenCalledWith('action-1');
+    expect(result.current.approval.getStatus('action-1')).toBe('submitted');
+  });
+
+  test('COW-65: a 409 with nothing live stays terminal (expired)', async () => {
+    const host: ApprovalResumeHost = {
+      readFields: () => ({ conversationId: 'conversation-1', endpoint: 'agents', agent_id: 'agent-1' }),
+      submitToolApproval: (body, callbacks) =>
+        callbacks.onError({ response: { status: 409 } }),
+      submitAskAnswer: () => undefined,
+      readMessages: () => null,
+      resyncAfterStale: jest.fn(async () => null),
+    };
+    const hostWrapper = ({ children }: { children: React.ReactNode }) => (
+      <JotaiProvider>
+        <ApprovalResumeHostProvider host={host}>
+          <ApprovalProvider>{children}</ApprovalProvider>
+        </ApprovalResumeHostProvider>
+      </JotaiProvider>
+    );
+    const { result } = renderHook(
+      () => ({ approval: useApprovalContext(), submit: useResumeSubmit() }),
+      { wrapper: hostWrapper },
+    );
+    act(() => {
+      result.current.approval.registerToolCall('action-1', 'call-1');
+      result.current.approval.setDecision('action-1', 'call-1', {
+        tool_call_id: 'call-1',
+        decision: 'approve',
+      });
+    });
+    await act(async () => result.current.submit.submitToolApproval('action-1'));
+    expect(result.current.approval.getStatus('action-1')).toBe('expired');
+  });
+
   test('accepts only action identity and payload without requiring chat stream metadata', () => {
     const hostWrapper = ({ children }: { children: React.ReactNode }) => (
       <JotaiProvider>
