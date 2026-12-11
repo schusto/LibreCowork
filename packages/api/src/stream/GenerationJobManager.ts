@@ -9968,6 +9968,18 @@ class GenerationJobManagerClass {
     return this.jobStore.getActiveJobIdsByUser(userId, tenantId, isListedChatJob);
   }
 
+  /**
+   * COW-75: the subset of the user's active chats paused on a live human input
+   * (`ask_user_question` or tool approval). A store without the method (a
+   * third-party store predating it) simply reports none.
+   */
+  async getWaitingInputJobIdsForUser(userId: string, tenantId?: string): Promise<string[]> {
+    if (typeof this.jobStore.getWaitingInputJobIdsByUser !== 'function') {
+      return [];
+    }
+    return this.jobStore.getWaitingInputJobIdsByUser(userId, tenantId, isListedChatJob);
+  }
+
   /** Returns every generation whose provider can still mutate user-owned data,
    * including a terminal generation whose controller is finishing trailing writes. */
   async getCleanupBlockingJobIdsForUser(userId: string, tenantId?: string): Promise<string[]> {

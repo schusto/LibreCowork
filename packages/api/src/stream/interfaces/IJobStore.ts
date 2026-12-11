@@ -1096,6 +1096,19 @@ export interface IJobStore {
     accept?: ActiveJobFilter,
   ): Promise<string[]>;
 
+  /**
+   * Narrow the active listing to the jobs paused on a live human input
+   * (`requires_action` with a non-stale `pendingAction`), so a client can
+   * render a distinct "waiting for user input" state (COW-75). Stale pauses
+   * (missing or past-`expiresAt` `pendingAction`) are excluded exactly as the
+   * active listing excludes them.
+   */
+  getWaitingInputJobIdsByUser(
+    userId: string,
+    tenantId?: string,
+    accept?: ActiveJobFilter,
+  ): Promise<string[]>;
+
   /** Complete owner cleanup query, including terminal host work and legacy-index recovery.
    * Managers retain the global-index fallback for older third-party stores. */
   getCleanupJobIdsByUser?(userId: string, tenantId?: string): Promise<string[]>;

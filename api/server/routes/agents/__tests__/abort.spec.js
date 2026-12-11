@@ -21,6 +21,7 @@ const mockGenerationJobManager = {
   getJob: jest.fn(),
   abortJob: jest.fn(),
   getActiveJobIdsForUser: jest.fn(),
+  getWaitingInputJobIdsForUser: jest.fn(),
 };
 
 const mockSaveMessage = jest.fn();
@@ -113,6 +114,8 @@ describe('Agent Abort Endpoint', () => {
     mockGenerationJobManager.getJob.mockReset();
     mockGenerationJobManager.abortJob.mockReset();
     mockGenerationJobManager.getActiveJobIdsForUser.mockReset();
+    mockGenerationJobManager.getWaitingInputJobIdsForUser.mockReset();
+    mockGenerationJobManager.getWaitingInputJobIdsForUser.mockResolvedValue([]);
     mockSaveMessage.mockReset();
     mockSaveMessage.mockImplementation(async (_context, message) => message);
     mockHasPersistedPrivateText.mockReset();
@@ -1406,6 +1409,36 @@ describe('Agent Abort Endpoint', () => {
         expect(mockBeginScheduledStop).not.toHaveBeenCalled();
         expect(mockAcknowledgeScheduledStopPersistence).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('GET /chat/active', () => {
+    it('returns active job IDs alongside the waiting-input subset (COW-75)', async () => {
+      mockGenerationJobManager.getActiveJobIdsForUser.mockResolvedValue(['a']);
+      mockGenerationJobManager.getWaitingInputJobIdsForUser.mockResolvedValue(['b']);
+
+      const response = await request(app).get('/api/agents/chat/active');
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ activeJobIds: ['a'], waitingInputIds: ['b'] });
+      expect(mockGenerationJobManager.getActiveJobIdsForUser).toHaveBeenCalledWith(
+        'test-user-123',
+        undefined,
+      );
+      expect(mockGenerationJobManager.getWaitingInputJobIdsForUser).toHaveBeenCalledWith(
+        'test-user-123',
+        undefined,
+      );
+    });
+
+    it('reports no waiting-input jobs when none are paused', async () => {
+      mockGenerationJobManager.getActiveJobIdsForUser.mockResolvedValue(['a']);
+      mockGenerationJobManager.getWaitingInputJobIdsForUser.mockResolvedValue([]);
+
+      const response = await request(app).get('/api/agents/chat/active');
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ activeJobIds: ['a'], waitingInputIds: [] });
     });
   });
 });

@@ -2215,6 +2215,9 @@ export function getGraphApiToken(params: q.GraphTokenParams): Promise<q.GraphTok
 /* Active Jobs */
 export interface ActiveJobsResponse {
   activeJobIds: string[];
+  /** Subset of `activeJobIds` paused on a live human input (COW-75). Optional:
+   *  older servers omit it, and clients treat a missing list as "none waiting". */
+  waitingInputIds?: string[];
 }
 
 export const getActiveJobs = (): Promise<ActiveJobsResponse> => {

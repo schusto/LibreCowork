@@ -38,6 +38,10 @@ interface ConversationProps {
   retainView: () => void;
   toggleNav: (afterSlide?: () => void) => void;
   isGenerating?: boolean;
+  /** The chat is paused on a live human input (COW-75). Only meaningful while
+   *  the job is not generating; the row shows an amber pulsing ring, a bold
+   *  title and a small question badge. */
+  isWaiting?: boolean;
   /** Sidebar rows double as drag sources for filing the chat into a project;
    *  other surfaces leave this off. */
   draggable?: boolean;
@@ -56,6 +60,7 @@ function Conversation({
   retainView,
   toggleNav,
   isGenerating = false,
+  isWaiting = false,
   draggable = false,
   onRenamingChange,
   keyShortcuts,
@@ -424,6 +429,7 @@ function Conversation({
           isSharedBadgeVisible={isSharedBadgeVisible}
           isUnseen={isUnseen}
           isGenerating={isGenerating}
+          isWaiting={isWaiting}
           title={title}
           onRename={handleRename}
           isSmallScreen={isSmallScreen}
@@ -443,13 +449,35 @@ function Conversation({
               difference. Both are rem so the ring follows the icon box at any UI scale. */}
           <span className="relative flex size-5 shrink-0 items-center justify-center">
             <ConversationEndpointIcon conversation={conversation} size={20} context="menu-item" />
-            {isGenerating && (
+            {isGenerating && !isWaiting && (
               <Spinner
                 size={34}
                 strokeWidth={1.9}
                 bgOpacity={0.14}
                 className="pointer-events-none absolute -inset-s-[0.4375rem] -top-[0.4375rem] size-[2.125rem]"
               />
+            )}
+            {isWaiting && (
+              /* COW-75: the run is paused on this user. Amber, pulsing, so it
+                 never reads as the neutral running ring. Waiting wins over the
+                 running ring: the active listing includes requires_action jobs
+                 (a paused chat still occupies the chat slot), so a paused row
+                 arrives with BOTH flags set. */
+              <Spinner
+                size={34}
+                strokeWidth={1.9}
+                bgOpacity={0.14}
+                className="pointer-events-none absolute -inset-s-[0.4375rem] -top-[0.4375rem] size-[2.125rem] animate-pulse text-status-warning"
+              />
+            )}
+            {isWaiting && (
+              <span
+                aria-hidden="true"
+                data-testid="convo-waiting"
+                className="bg-status-warning text-surface-primary pointer-events-none absolute -bottom-0.5 -end-0.5 flex size-3 items-center justify-center rounded-full text-[8px] leading-none font-bold"
+              >
+                ?
+              </span>
             )}
             {isUnseen && !isGenerating && (
               /* `ConvoLink`'s aria-label carries the text equivalent of the ring and the dot. */

@@ -41,6 +41,9 @@ export const genTitleQueryKey = (conversationId: string) => ['genTitle', convers
 /** Response type for active jobs query */
 export interface ActiveJobsResponse {
   activeJobIds: string[];
+  /** Subset of `activeJobIds` paused on a live human input (COW-75). Optional:
+   *  older servers omit it, and clients treat a missing list as "none waiting". */
+  waitingInputIds?: string[];
 }
 
 /** Module-level queue for title generation (survives re-renders).

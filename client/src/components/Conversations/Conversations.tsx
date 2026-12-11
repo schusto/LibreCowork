@@ -326,6 +326,21 @@ const Conversations: FC<ConversationsProps> = ({
     return next;
   }, [activeJobsData?.activeJobIds]);
 
+  /** COW-75: the subset of active chats paused on a live human input. Same
+   *  referential-stability pattern as `activeJobIds` so rows do not re-render
+   *  on every poll while the sets are unchanged. */
+  const waitingInputIdsRef = useRef<Set<string> | null>(null);
+  const waitingInputIds = useMemo(() => {
+    const ids = activeJobsData?.waitingInputIds ?? [];
+    const next = new Set(ids);
+    const previous = waitingInputIdsRef.current;
+    if (previous && next.size === previous.size && ids.every((id) => previous.has(id))) {
+      return previous;
+    }
+    waitingInputIdsRef.current = next;
+    return next;
+  }, [activeJobsData?.waitingInputIds]);
+
   const filteredConversations = useMemo(
     () => rawConversations.filter(Boolean) as TConversation[],
     [rawConversations],
@@ -536,6 +551,7 @@ const Conversations: FC<ConversationsProps> = ({
 
       if (item.type === 'convo') {
         const isGenerating = activeJobIds.has(item.convo.conversationId ?? '');
+        const isWaiting = waitingInputIds.has(item.convo.conversationId ?? '');
         /** Keyed by chat, not by the row index react-virtualized passes: an index key
          *  keeps a row's local state (an open delete dialog, a rename field) in its slot
          *  while a different chat moves into it. */
@@ -547,6 +563,7 @@ const Conversations: FC<ConversationsProps> = ({
               retainView={moveToTop}
               toggleNav={toggleNav}
               isGenerating={isGenerating}
+              isWaiting={isWaiting}
               showProjectBadge
               draggable
             />
@@ -556,7 +573,7 @@ const Conversations: FC<ConversationsProps> = ({
 
       return null;
     },
-    [cache, flattenedItems, moveToTop, toggleNav, activeJobIds, sort.field],
+    [cache, flattenedItems, moveToTop, toggleNav, activeJobIds, waitingInputIds, sort.field],
   );
 
   const getRowHeight = useCallback(

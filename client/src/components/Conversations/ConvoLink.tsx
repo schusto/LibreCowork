@@ -11,6 +11,8 @@ interface ConvoLinkProps {
   isUnseen: boolean;
   /** The avatar's ring is decorative, so the label carries the running state. */
   isGenerating?: boolean;
+  /** The chat is paused on a live human input (COW-75); the title goes bold. */
+  isWaiting?: boolean;
   title: string | null;
   onRename: () => void;
   isSmallScreen: boolean;
@@ -45,6 +47,7 @@ const ConvoLink: React.FC<ConvoLinkProps> = ({
   isSharedBadgeVisible,
   isUnseen,
   isGenerating = false,
+  isWaiting = false,
   title,
   onRename,
   isSmallScreen,
@@ -150,14 +153,15 @@ const ConvoLink: React.FC<ConvoLinkProps> = ({
               title: title || localize('com_ui_untitled'),
             })) +
         (isGenerating ? `, ${localize('com_ui_generating')}` : '') +
-        (isUnseen && !isGenerating ? `, ${localize('com_ui_unread')}` : '')
+        (isWaiting ? ', com_ui_waiting_for_input' : '') +
+        (isUnseen && !isGenerating && !isWaiting ? `, ${localize('com_ui_unread')}` : '')
       }
     >
       {children}
       <span
         ref={titleRef}
         className={cn(
-          isUnseen && !isGenerating && 'font-semibold',
+          (isUnseen || isWaiting) && !(isGenerating && !isWaiting) && 'font-semibold',
           'min-w-0 flex-1 overflow-hidden [mask-size:100%_100%] [mask-position:left] [mask-repeat:no-repeat] [text-align:start] whitespace-nowrap [transition-property:mask-size] duration-0 ease-linear [--convo-title-fade-width:24px] [--convo-title-reveal-duration:800ms] [&:dir(rtl)]:[mask-position:right]',
           isOverflowing &&
             '[mask-image:linear-gradient(to_right,currentColor_calc(100%_-_var(--convo-title-fade-width)),transparent)] [&:dir(rtl)]:[mask-image:linear-gradient(to_left,currentColor_calc(100%_-_var(--convo-title-fade-width)),transparent)]',

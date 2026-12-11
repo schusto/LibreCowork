@@ -4061,6 +4061,39 @@ export class RedisJobStore implements IJobStoreV2 {
     return this.getJobIdsByUser(userId, tenantId, true);
   }
 
+  /**
+   * COW-75: the user's jobs paused on a live human input. Same membership and
+   * user-scope logic as the active listing; a `requires_action` job qualifies
+   * only while its `pendingAction` is live (not stale).
+   */
+  async getWaitingInputJobIdsByUser(
+    userId: string,
+    tenantId?: string,
+    accept?: ActiveJobFilter,
+  ): Promise<string[]> {
+    const userJobsKey = KEYS.userJobs(userId, tenantId);
+    const trackedIds = await this.redis.smembers(userJobsKey);
+    if (trackedIds.length === 0) {
+      return [];
+    }
+
+    const trackedJobs = await Promise.all(trackedIds.map((streamId) => this.getJob(streamId)));
+    const waitingIds: string[] = [];
+    for (const [index, streamId] of trackedIds.entries()) {
+      const job = trackedJobs[index];
+      if (
+        job?.userId === userId &&
+        (job.tenantId ?? undefined) === (tenantId ?? undefined) &&
+        job.status === 'requires_action' &&
+        !isPendingActionStale(job) &&
+        (accept == null || accept(job))
+      ) {
+        waitingIds.push(streamId);
+      }
+    }
+    return waitingIds;
+  }
+
   async getCleanupJobIdsByUser(userId: string, tenantId?: string): Promise<string[]> {
     await this.ensureCleanupMembership();
     return this.getJobIdsByUser(userId, tenantId, true);

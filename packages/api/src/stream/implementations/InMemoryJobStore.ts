@@ -1516,6 +1516,57 @@ export class InMemoryJobStore implements IJobStoreV2 {
     return this.getJobIdsByUser(userId, tenantId, true);
   }
 
+  /**
+   * COW-75: the user's jobs paused on a live human input. Same membership and
+   * user-scope logic as the active listing; a `requires_action` job qualifies
+   * only while its `pendingAction` is live (not stale).
+   */
+  async getWaitingInputJobIdsByUser(
+    userId: string,
+    tenantId?: string,
+    accept?: ActiveJobFilter,
+  ): Promise<string[]> {
+    return this.getWaitingInputJobIds(userId, tenantId, accept);
+  }
+
+  private getWaitingInputJobIds(
+    userId: string,
+    tenantId: string | undefined,
+    accept?: ActiveJobFilter,
+  ): string[] {
+    const userKey = tenantId ? `${tenantId}:${userId}` : userId;
+    const trackedIds = this.userJobMap.get(userKey);
+    if (!trackedIds || trackedIds.size === 0) {
+      return [];
+    }
+
+    const waitingIds: string[] = [];
+
+    for (const streamId of trackedIds) {
+      const job = this.jobs.get(streamId);
+      const jobUserKey = job?.tenantId ? `${job.tenantId}:${job.userId}` : job?.userId;
+      if (job == null || jobUserKey !== userKey) {
+        // Same stale-predecessor rule as the active listing: never expose a
+        // replacement through a predecessor's membership.
+        trackedIds.delete(streamId);
+        continue;
+      }
+      if (
+        job.status === 'requires_action' &&
+        !isPendingActionStale(job) &&
+        (accept == null || accept(job))
+      ) {
+        waitingIds.push(streamId);
+      }
+    }
+
+    if (trackedIds.size === 0) {
+      this.userJobMap.delete(userKey);
+    }
+
+    return waitingIds;
+  }
+
   async getCleanupJobIdsByUser(userId: string, tenantId?: string): Promise<string[]> {
     return this.getJobIdsByUser(userId, tenantId, true);
   }

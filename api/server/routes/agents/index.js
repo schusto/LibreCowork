@@ -478,16 +478,17 @@ router.get('/chat/stream/:streamId', async (req, res) => {
 
 /**
  * @route GET /chat/active
- * @desc Get all active generation job IDs for the current user
+ * @desc Get all active generation job IDs for the current user, plus the
+ *       subset paused on a live human input (COW-75)
  * @access Private
- * @returns { activeJobIds: string[] }
+ * @returns { activeJobIds: string[], waitingInputIds: string[] }
  */
 router.get('/chat/active', async (req, res) => {
-  const activeJobIds = await GenerationJobManager.getActiveJobIdsForUser(
-    req.user.id,
-    req.user.tenantId,
-  );
-  res.json({ activeJobIds });
+  const [activeJobIds, waitingInputIds] = await Promise.all([
+    GenerationJobManager.getActiveJobIdsForUser(req.user.id, req.user.tenantId),
+    GenerationJobManager.getWaitingInputJobIdsForUser(req.user.id, req.user.tenantId),
+  ]);
+  res.json({ activeJobIds, waitingInputIds });
 });
 
 /**
