@@ -34,6 +34,23 @@ const { requireJwtAuth, configMiddleware } = require('~/server/middleware');
 
 const router = express.Router();
 
+// MM coexistence freeze (opt-in). When appConfig.memory.mm.enabled is true, the
+// MM store is the source of truth and upstream memory WRITES are frozen: the
+// request is rejected with 409 MM_ACTIVE while upstream reads stay allowed, so
+// there is no drift and no contradiction window. Silent coexistence of two
+// active memory systems is the failure class this prevents. See
+// mm-memory/product-b/FREEZE-SEMANTICS.md for the migration story.
+function mmFreezeGuard(req, res, next) {
+  const mm = req.config && req.config.memory && req.config.memory.mm;
+  if (mm && mm.enabled) {
+    return res.status(409).json({
+      error: 'MM_ACTIVE',
+      message: 'Upstream memory writes are frozen: the MM memory store is the source of truth while the MM module is enabled. Existing memories remain readable.',
+    });
+  }
+  next();
+}
+
 const memoryPayloadLimit = express.json({ limit: '100kb' });
 
 const checkMemoryRead = generateCheckAccess({
@@ -177,7 +194,7 @@ router.get('/', checkMemoryRead, configMiddleware, async (req, res) => {
  * Body: { key: string, value: string }
  * Returns 201 and { created: true, memory: <createdDoc> } when successful.
  */
-router.post('/', createMemoryMiddleware, async (req, res) => {
+router.post('/', mmFreezeGuard, createMemoryMiddleware, async (req, res) => {
   const { key, value } = req.body;
   const agentId = getMemoryAgentIdParam(req.body.agentId);
 
@@ -295,6 +312,7 @@ router.patch('/preferences', checkMemoryOptOut, async (req, res) => {
 router.patch(
   '/id/:id',
   memoryPayloadLimit,
+  mmFreezeGuard,
   checkMemoryUpdate,
   validateQueryAgentPartition,
   configMiddleware,
@@ -302,6 +320,7 @@ router.patch(
 );
 router.delete(
   '/id/:id',
+  mmFreezeGuard,
   checkMemoryDelete,
   validateDeletedAgentPartition,
   opaqueMemoryHandlers.deleteById,
@@ -313,7 +332,7 @@ router.delete(
  * Body: { key?: string, value: string }
  * Returns 200 and { updated: true, memory: <updatedDoc> } when successful.
  */
-router.patch('/:key', updateMemoryMiddleware, async (req, res) => {
+router.patch('/:key', mmFreezeGuard, updateMemoryMiddleware, async (req, res) => {
   const { key: urlKey } = req.params;
   const { key: bodyKey, value } = req.body || {};
   const agentId = getMemoryAgentIdParam(req.query.agentId);
@@ -414,7 +433,7 @@ router.patch('/:key', updateMemoryMiddleware, async (req, res) => {
  * Deletes a memory entry for the authenticated user.
  * Returns 200 and { deleted: true } when successful.
  */
-router.delete('/:key', checkMemoryDelete, validateDeletedAgentPartition, async (req, res) => {
+router.delete('/:key', mmFreezeGuard, checkMemoryDelete, validateDeletedAgentPartition, async (req, res) => {
   const { key } = req.params;
   const agentId = getMemoryAgentIdParam(req.query.agentId);
 

@@ -1,0 +1,15 @@
+{
+  "slug": "export-pipeline-refactor",
+  "name": "Export Pipeline Refactor",
+  "type": "task-type",
+  "scope": "collaboration",
+  "lifecycle": "confirmed",
+  "attested": true,
+  "attested_from": "Local User (verbatim)",
+  "sources": 2,
+  "applies_when": "refactoring a batch export or transformation pipeline",
+  "keywords": ["export", "pipeline", "refactor"],
+  "summary": "Verify written artifacts by re-reading them from disk before reporting success.",
+  "matched_via": "semantic+keyword",
+  "score": 0.0328
+}

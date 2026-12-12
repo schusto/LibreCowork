@@ -1719,6 +1719,14 @@ endpoints:
 # memory:
 #   # (optional) Disable memory functionality
 #   disabled: false
+#   # (optional) MM memory module (opt-in). When enabled, the MM store becomes
+#   # the source of truth and upstream memory writes are frozen (reads stay open).
+#   # See api/server/mm-memory/FREEZE-SEMANTICS.md for the migration story.
+#   mm:
+#     enabled: false
+#     # (optional) Mongo database name for the MM store (default: mm_memory)
+#     dbName: "mm_memory"
+#     # (optional) Mongo connection string (defaults to the app's MONGO_URI)
 #   # (optional) Restrict memory keys to specific values to limit memory storage and improve consistency
 #   validKeys: ["preferences", "work_info", "personal_info", "skills", "interests", "context"]
 #   # (optional) Maximum token limit for stored memory values

@@ -1,0 +1,6 @@
+{
+  "query": "preparing a quarterly review",
+  "limit": 6,
+  "filters": { "userId": "user-b-0007", "tags": ["concrete"] },
+  "conversation_id": "conv-2026-0042"
+}

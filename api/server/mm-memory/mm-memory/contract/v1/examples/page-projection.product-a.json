@@ -1,0 +1,36 @@
+{
+  "slug": "export-pipeline-refactor",
+  "name": "Export Pipeline Refactor",
+  "type": "task-type",
+  "scope": "collaboration",
+  "status": "active",
+  "lifecycle": "confirmed",
+  "attested": true,
+  "attested_from": "Local User (verbatim)",
+  "facts": [
+    {
+      "text": "Verify written artifacts by re-reading them from disk before reporting success.",
+      "provenance": { "type": "attested", "name": "Local User" },
+      "quote": "Always re-read the file after writing it, trust nothing else.",
+      "quote_provenance": "Refactoring the export pipeline, 2026-11-03",
+      "lifecycle": "confirmed",
+      "valid_from": "2026-11-03T09:15:00Z"
+    }
+  ],
+  "see_also": [
+    { "type": "related", "to": "batch-job-diagnostics", "why": "same failure class: silent partial writes" }
+  ],
+  "sources": 2,
+  "fact_count": 1,
+  "front_matter": {
+    "title": "Export Pipeline Refactor",
+    "type": "task-type",
+    "scope": "collaboration",
+    "status": "confirmed",
+    "attested": "Local User (verbatim)",
+    "sources": 2,
+    "links": [
+      { "type": "related", "to": "batch-job-diagnostics", "why": "same failure class: silent partial writes" }
+    ]
+  }
+}

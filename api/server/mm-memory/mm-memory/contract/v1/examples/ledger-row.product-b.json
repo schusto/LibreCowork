@@ -1,0 +1,24 @@
+{
+  "id": "b2c3d4e5f6a1",
+  "conv": "conv-2026-0042",
+  "title": "Planning the quarterly review",
+  "date": "2026-11-20",
+  "entity": {
+    "name": "quarterly-review-prep",
+    "type": "task-type",
+    "slug": "quarterly-review-prep",
+    "scope": "collaboration",
+    "applies_when": "preparing a quarterly review deck",
+    "keywords": ["review", "quarterly"],
+    "key_files": [],
+    "see_also": [],
+    "supersedes": []
+  },
+  "lesson": "Pull the metrics table straight from the reporting system, never retype numbers.",
+  "provenance": { "type": "inferred" },
+  "who": "agent",
+  "tag": "concrete",
+  "lifecycle": "assumption",
+  "valid_from": "2026-11-20T14:00:00Z",
+  "userId": "user-b-0007"
+}

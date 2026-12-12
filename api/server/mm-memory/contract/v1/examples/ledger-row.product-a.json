@@ -1,0 +1,28 @@
+{
+  "id": "a1b2c3d4e5f6",
+  "conv": "conv-2026-0001",
+  "title": "Refactoring the export pipeline",
+  "date": "2026-11-03",
+  "strong": true,
+  "entity": {
+    "name": "export-pipeline-refactor",
+    "type": "task-type",
+    "slug": "export-pipeline-refactor",
+    "scope": "collaboration",
+    "applies_when": "refactoring a batch export or transformation pipeline",
+    "keywords": ["export", "pipeline", "refactor"],
+    "key_files": [],
+    "see_also": [],
+    "supersedes": []
+  },
+  "lesson": "Verify written artifacts by re-reading them from disk before reporting success.",
+  "quote": "Always re-read the file after writing it, trust nothing else.",
+  "provenance": { "type": "attested", "name": "Local User" },
+  "attested": true,
+  "attested_from": "Local User (verbatim)",
+  "who": "user",
+  "context": "U: Always re-read the file after writing it, trust nothing else.",
+  "tag": "concrete",
+  "lifecycle": "confirmed",
+  "valid_from": "2026-11-03T09:15:00Z"
+}

@@ -1,0 +1,16 @@
+{
+  "slug": "legacy-import-tool",
+  "name": "Legacy Import Tool",
+  "type": "tool",
+  "scope": "collaboration",
+  "lifecycle": "superseded",
+  "sources": 1,
+  "summary": "Superseded by the batch importer; kept for history.",
+  "matched_via": "keyword",
+  "score": 0.0164,
+  "shadow": {
+    "loser_slug": "legacy-import-tool",
+    "winner_slug": "batch-importer",
+    "validity": "(state valid 2026-05-01 - present)"
+  }
+}

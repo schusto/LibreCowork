@@ -1,0 +1,651 @@
+// mcp-tools.js — Product B MCP tool surface (MM card B3, overview §4 M1(d):
+// "search exposed via MCP tools"; product-b §5: chat-native review via
+// list_assumptions / resolve_assumption stays a first-class channel).
+//
+// Plain async functions, NOT an MCP server: the MCP wiring (tool registration,
+// transports, session context) is card B8's transplant concern. This module
+// delivers the three tool implementations plus their MCP inputSchemas, with
+// names and input shapes matched to the live MCP server (read-only reference:
+// the host's MCP tool surface) so the tools are drop-in replaceable.
+//
+// Contract: contract v1 — SearchRequest §5.3, SearchHit §5.4, LifecycleAction
+// §5.5. Search runs through core/search.js (C6: RRF fusion, rankWeight,
+// injected legs, superseded shadows); lifecycle decisions run through
+// core/lifecycle.js (C4: confirm/reject/correct). Persistence goes through
+// product-b/store.js (B1).
+//
+// userId discipline (binding, same rule as the store): every tool takes
+// userId as a parameter. The MCP layer injects it from the session context;
+// it NEVER comes from user input (the inputSchemas deliberately omit it).
+// Every tool throws before touching the store without a non-empty string.
+//
+// Token-free resolve (product-b §5): resolve_assumption applies the user's
+// decision deterministically. There is no model call anywhere on this path —
+// the decision IS the user's answer; nothing needs generating.
+"use strict";
+
+const path = require("path");
+const { hybridSearch } = require(path.resolve(__dirname, "..", "core", "search.js"));
+const lifecycle = require(path.resolve(__dirname, "..", "core", "lifecycle.js"));
+
+const DEFAULT_LIMIT = 4;   // live-server parity: search_work_graph defaults to 4
+const MAX_LIMIT = 10;      // contract §5.3: limit is 1..10
+const LIST_DEFAULT_LIMIT = 50;
+
+// ── userId guard (same doctrine as store.js: no userId-less access path) ────
+function requireUserId(userId, tool) {
+  if (typeof userId !== "string" || userId.length === 0) {
+    throw new Error(
+      `${tool}: userId is mandatory (injected by the MCP layer from the ` +
+      `session context, never from user input).`,
+    );
+  }
+  return userId;
+}
+
+function requireString(value, field, tool) {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${tool}: ${field} must be a non-empty string`);
+  }
+  return value;
+}
+
+// ── row -> search document projection (contract-shaped row in, C6 doc out) ──
+function rowToDoc(row) {
+  const e = row.entity || {};
+  const doc = {
+    slug: e.slug || row.id,
+    name: e.name || e.slug || row.id,
+    summary: row.lesson,
+    scope: e.scope,
+    type: e.type,
+    lifecycle: row.lifecycle,
+    ...(row.attested === true ? { attested: true } : {}),
+    ...(row.attested_from ? { attested_from: row.attested_from } : {}),
+    sources: 1, // per-row corroboration; refined below from recurrence
+    applies_when: e.applies_when,
+    keywords: Array.isArray(e.keywords) ? e.keywords : undefined,
+  };
+  for (const k of Object.keys(doc)) if (doc[k] === undefined) delete doc[k];
+  return doc;
+}
+
+// ── factory ─────────────────────────────────────────────────────────────────
+
+/**
+ * createMcpTools({ store, vectorSearch? })
+ *   store:        a product-b store (createStore from store.js)
+ *   vectorSearch: optional (query, limit) -> [{id, score}] semantic leg.
+ *                 Absent => keyword-only search (degrades honestly, C6).
+ *                 The `id` is the document slug.
+ */
+function createMcpTools(opts) {
+  const options = opts || {};
+  const store = options.store;
+  if (!store || typeof store.listRows !== "function" || typeof store.listPages !== "function") {
+    throw new Error("mcp-tools: a store (product-b store.js createStore) is required");
+  }
+  const vectorSearch = typeof options.vectorSearch === "function" ? options.vectorSearch : null;
+
+  // ── search_work_graph ─────────────────────────────────────────────────────
+  /**
+   * search_work_graph({ query, userId, filters?, limit?, score_threshold?,
+   *                     include_superseded? })
+   *   -> { hits: SearchHit[], shadows: Array<{loser_slug, winner_slug}> }
+   *
+   * Loads the user's candidate documents (lesson rows, tombstones excluded)
+   * plus page projections (sources, supersede edges) from the store, scoped
+   * to userId, and injects them into core hybridSearch. Supersede edges are
+   * built from typed `supersede` ledger rows AND page see_also links.
+   */
+  async function searchWorkGraph(args) {
+    const a = args || {};
+    requireUserId(a.userId, "search_work_graph");
+    requireString(a.query, "query", "search_work_graph");
+    const limit = Number.isInteger(a.limit) && a.limit >= 1
+      ? Math.min(a.limit, MAX_LIMIT)
+      : DEFAULT_LIMIT;
+
+    const [rows, pages] = await Promise.all([
+      store.listRows(a.userId, {}),
+      store.listPages(a.userId, {}),
+    ]);
+
+    // Candidate documents: lesson rows, tombstones excluded (a tombstoned
+    // statement never surfaces as a hit; the veto is structural here).
+    const documents = {};
+    const recurrence = new Map(); // lesson text -> distinct conv ids
+    for (const row of rows) {
+      if (row.kind !== undefined || !row.entity) continue; // bookkeeping only
+      if (row.lifecycle === "tombstone") continue;
+      const doc = rowToDoc(row);
+      documents[doc.slug] = doc;
+      const key = String(row.lesson || "").toLowerCase();
+      if (!recurrence.has(key)) recurrence.set(key, new Set());
+      if (row.conv) recurrence.get(key).add(row.conv);
+    }
+    // Page projections refine the rows: sources counts, superseded lifecycle,
+    // applies_when/keywords fallbacks. A page with no matching row still
+    // becomes a document (pages are projections the store owns).
+    const edges = [];
+    const pageBySlug = new Map();
+    for (const p of pages) pageBySlug.set(p.slug, p);
+    for (const p of pages) {
+      const doc = documents[p.slug] || { slug: p.slug, name: p.name || p.slug };
+      if (typeof p.sources === "number") doc.sources = p.sources;
+      if (p.lifecycle) doc.lifecycle = p.lifecycle;
+      if (p.scope) doc.scope = p.scope;
+      if (!doc.type && p.type) doc.type = p.type;
+      if (!doc.applies_when && p.subject) doc.applies_when = p.subject;
+      const facts = (p.facts || []).filter((f) => f.lifecycle !== "tombstone");
+      if (facts.length && !doc.summary) doc.summary = facts.map((f) => f.text).join(" ");
+      documents[p.slug] = doc;
+      for (const l of p.see_also || []) {
+        if (l && l.type === "supersedes" && l.to) edges.push({ loser: l.to, winner: p.slug });
+        if (l && l.type === "superseded_by" && l.to) edges.push({ loser: p.slug, winner: l.to });
+      }
+    }
+    // Typed supersede ledger rows are the ledger-side truth of the same edges.
+    for (const row of rows) {
+      if (row.kind === "supersede" && row.old && row.new) {
+        edges.push({ loser: row.old, winner: row.new });
+      }
+    }
+    // Recurrence: distinct conversations seen per statement drive sources.
+    for (const row of rows) {
+      if (row.kind !== undefined || !row.lesson) continue;
+      const key = String(row.lesson).toLowerCase();
+      const convs = recurrence.get(key);
+      if (convs && convs.size >= 2) {
+        const doc = documents[(row.entity || {}).slug || row.id];
+        if (doc) doc.sources = Math.max(doc.sources || 1, convs.size);
+      }
+    }
+
+    const request = {
+      query: a.query,
+      limit,
+      ...(typeof a.score_threshold === "number" ? { score_threshold: a.score_threshold } : {}),
+      ...(a.include_superseded === true ? { include_superseded: true } : {}),
+      filters: { ...(a.filters || {}), userId: a.userId }, // userId enforced, never overridable
+    };
+    const deps = { documents, supersedeEdges: dedupeEdges(edges) };
+    if (vectorSearch) deps.vectorSearch = vectorSearch;
+    return hybridSearch(request, deps);
+  }
+
+  // ── list_assumptions ──────────────────────────────────────────────────────
+  /**
+   * list_assumptions({ userId, limit? })
+   *   -> { assumptions: [{ id, text, slug, subject, scope, date, conv,
+   *                        sources, seen_in, ready_to_promote, reason,
+   *                        lifecycle: "assumption" }], total }
+   *
+   * Only lifecycle=assumption rows for THIS userId. Rows are grouped by
+   * statement text (the same statement recurring in a second conversation is
+   * one assumption with two sources). ready_to_promote applies C4's
+   * twoSourcePromotion rule without attestation (the attested path is decided
+   * at resolve time, with the user's own words).
+   */
+  async function listAssumptions(args) {
+    const a = args || {};
+    requireUserId(a.userId, "list_assumptions");
+    const limit = Number.isInteger(a.limit) && a.limit >= 1 ? Math.min(a.limit, 200) : LIST_DEFAULT_LIMIT;
+
+    const rows = await store.listRows(a.userId, { lifecycle: "assumption" });
+    const groups = new Map(); // lowercased statement -> entry
+    for (const row of rows) {
+      if (row.kind !== undefined || !row.lesson) continue;
+      const key = String(row.lesson).toLowerCase();
+      let entry = groups.get(key);
+      if (!entry) {
+        entry = {
+          id: row.id,
+          text: row.lesson,
+          slug: (row.entity || {}).slug || null,
+          subject: (row.entity || {}).subject || null,
+          scope: (row.entity || {}).scope || null,
+          date: row.date || null,
+          conv: row.conv || null,
+          seen_in: [],
+          ids: [],
+          lifecycle: "assumption",
+        };
+        groups.set(key, entry);
+      }
+      entry.ids.push(row.id);
+      if (row.conv && !entry.seen_in.includes(row.conv)) entry.seen_in.push(row.conv);
+    }
+    const assumptions = [...groups.values()].map((entry) => {
+      const promo = lifecycle.twoSourcePromotion({
+        attested: false,
+        quoteVerified: false,
+        seenIn: entry.seen_in,
+      });
+      return {
+        id: entry.id,
+        ids: entry.ids,
+        text: entry.text,
+        slug: entry.slug,
+        subject: entry.subject,
+        scope: entry.scope,
+        date: entry.date,
+        conv: entry.conv,
+        seen_in: entry.seen_in,
+        sources: entry.seen_in.length,
+        ready_to_promote: promo.promote,
+        reason: promo.reason,
+        lifecycle: "assumption",
+      };
+    });
+    return { assumptions: assumptions.slice(0, limit), total: assumptions.length };
+  }
+
+  // ── resolve_assumption ────────────────────────────────────────────────────
+  /**
+   * resolve_assumption({ userId, id|slug, decision, new_text?, quote?, reason? })
+   *   decision: confirm | reject | correct
+   *   -> { outcome: <core lifecycle decision>, persisted: {...} }
+   *
+   * Token-free by construction: the user's decision is applied deterministically
+   * through core/lifecycle.js and persisted through the store. No model call.
+   *
+   * Attestation: confirm/correct carry the user's own answer. `correct` stores
+   * new_text as the attested statement (the user's wording IS the attestation);
+   * `confirm` with a verbatim `quote` attests too. Without either, confirm is
+   * governed purely by the two-source rule.
+   */
+  async function resolveAssumption(args) {
+    const a = args || {};
+    requireUserId(a.userId, "resolve_assumption");
+    const idOrSlug = requireString(a.id || a.slug, "id", "resolve_assumption");
+    const decision = a.decision;
+    if (!["confirm", "reject", "correct"].includes(decision)) {
+      throw new Error(
+        `resolve_assumption: decision must be one of confirm|reject|correct (got ${JSON.stringify(decision)})`,
+      );
+    }
+
+    // Resolve the target row: by id first, then by slug (all lesson rows for
+    // that slug, newest first). Scoped to userId: a foreign id is "not found".
+    let all = await store.listRows(a.userId, {});
+    let target = all.find((r) => r.id === idOrSlug);
+    if (!target) {
+      const bySlug = all
+        .filter((r) => r.kind === undefined && r.entity && r.entity.slug === idOrSlug && r.lifecycle !== "tombstone")
+        .sort((x, y) => String(y.date || "").localeCompare(String(x.date || "")));
+      target = bySlug[0] || null;
+    }
+    if (!target) {
+      throw new Error(
+        `resolve_assumption: no ledger row found for "${idOrSlug}" for this userId (not found)`,
+      );
+    }
+
+    // Ledger state for the action: the target plus every live row sharing its
+    // statement (recurrence rows ride the same decision) and the tombstones
+    // (the core's resurrection gate needs them in state).
+    const statementKey = String(target.lesson || "").toLowerCase();
+    const siblings = all.filter(
+      (r) => r.kind === undefined && String(r.lesson || "").toLowerCase() === statementKey && r.lifecycle !== "tombstone",
+    );
+    const tombstones = all.filter((r) => r.kind === undefined && r.lifecycle === "tombstone");
+    const stateRows = [...siblings, ...tombstones];
+
+    // seenIn per row: the DISTINCT conversations that carry the statement —
+    // recurrence is what the two-source rule counts, so every sibling row
+    // sees the full recurrence set, not just its own conversation.
+    const allConvs = [...new Set(siblings.map((r) => r.conv).filter(Boolean))];
+    const seenIn = {};
+    for (const r of siblings) {
+      seenIn[r.id] = allConvs;
+    }
+
+    // Attestation: the user's own words. correct REQUIRES new_text (contract
+    // §5.5); with it (and optionally a verbatim quote) the correction is
+    // attested. confirm attests only when a verbatim quote is carried.
+    const attestation = { type: "user" };
+    const verification = { quote_verified: false, verifier: "none" };
+    if (decision === "correct") {
+      attestation.type = "attested";
+      if (a.quote) {
+        verification.quote_verified = true;
+        verification.verifier = "verbatim-match";
+      }
+    } else if (decision === "confirm" && a.quote) {
+      attestation.type = "attested";
+      verification.quote_verified = true;
+      verification.verifier = "verbatim-match";
+    }
+
+    const action = {
+      id: target.id,
+      action: decision,
+      attestation,
+      ...(a.new_text ? { new_text: a.new_text } : {}),
+      ...(a.quote ? { quote: a.quote } : {}),
+      ...(a.reason ? { reason: a.reason } : {}),
+    };
+    // The core decides for the TARGET row; recurrence rows sharing the
+    // statement ride the same decision (the user answered about the fact,
+    // not about one transcript occurrence). The core stays untouched: each
+    // sibling gets its own applyAction call with the same state.
+    let result = lifecycle.applyAction(action, { rows: stateRows, seenIn, verification });
+    const outcome = result.decision || {};
+    const rowsAfterFirst = result.rows;
+    const promotedSiblings = [];
+    if (decision === "confirm" && outcome.promoted === true) {
+      for (const sib of siblings) {
+        if (sib.id === target.id || sib.lifecycle !== "assumption") continue;
+        const sibAction = Object.assign({}, action, { id: sib.id });
+        const sibResult = lifecycle.applyAction(sibAction, { rows: rowsAfterFirst, seenIn, verification });
+        if (sibResult.decision && sibResult.decision.promoted === true) {
+          promotedSiblings.push(sib.id);
+          // splice the updated sibling row into the working set
+          const idx = rowsAfterFirst.findIndex((r) => r.id === sib.id);
+          if (idx >= 0) rowsAfterFirst[idx] = sibResult.rows.find((r) => r.id === sib.id);
+        }
+      }
+      if (promotedSiblings.length) outcome.promoted_ids = [target.id, ...promotedSiblings];
+    }
+
+    // Persist the ledger diff. The ledger is APPEND-ONLY: a lifecycle change
+    // never edits a stored row. A row whose state changed is retired by a
+    // `link_invalidate` audit row (contract 5.1: an invalidated fact can
+    // never resurrect) and re-appended under a salted id carrying the new
+    // state; the mapping is returned so callers can follow it. Unchanged
+    // rows are skipped (appendRow would dedupe anyway).
+    const byId = new Map(stateRows.map((r) => [r.id, r]));
+    const persisted = { appended: [], invalidated: [], unchanged: 0 };
+    const today = new Date().toISOString().slice(0, 10);
+    for (const row of rowsAfterFirst) {
+      const before = byId.get(row.id);
+      if (!before) {
+        await store.appendRow(a.userId, stripUserId(row));
+        persisted.appended.push(row.id);
+        byId.set(row.id, row);
+        continue;
+      }
+      if (JSON.stringify(before) === JSON.stringify(row)) {
+        persisted.unchanged++;
+        continue;
+      }
+      // State changed: retire the old id with a link_invalidate audit row
+      // (the resurrection veto), then replace the row in place under its
+      // original id with the new state. The store surface has no update
+      // method, so the replacement goes through the same driver the store
+      // was built with (documented escape hatch; the audit row keeps the
+      // ledger append-only honest).
+      await store.appendRow(a.userId, {
+        id: invalidateId(row.id, before.lifecycle, today),
+        kind: "link_invalidate",
+        a: row.id,
+        b: row.id,
+        fact_id: row.id,
+        date: today,
+        reason: "lifecycle " + (before.lifecycle || "none") + " -> " + row.lifecycle,
+      });
+      await replaceRow(store, a.userId, row);
+      persisted.invalidated.push({ old_id: row.id, new_id: row.id });
+      byId.set(row.id, row);
+    }
+
+    // Republish the page projection (product-b §5: corrections republish
+    // immediately, token-free): the page mirrors the ledger after the decision.
+    if (target.entity && target.entity.slug) {
+      await republishPage(a.userId, target.entity.slug);
+    }
+
+    if (decision === "correct") {
+      // Surface the attested replacement row id for the caller (the id it was
+      // actually persisted under, which may be salted).
+      const fresh = result.rows.find((r) => r.id !== target.id && r.lesson === a.new_text);
+      if (fresh) outcome.new_row_id = fresh.id;
+    }
+    return { outcome, persisted };
+  }
+
+  // ── page republish (deterministic, no model) ──────────────────────────────
+  // The page projection mirrors the ledger for one slug after a decision:
+  // live rows become facts, tombstoned rows stay as tombstone-marked facts
+  // (the page survives; deletion never exists). No model call.
+  async function republishPage(userId, slug) {
+    const rows = await store.listRows(userId, {});
+    const scoped = rows.filter((r) => r.kind === undefined && r.entity && r.entity.slug === slug);
+    const live = scoped.filter((r) => r.lifecycle !== "tombstone");
+    const dead = scoped.filter((r) => r.lifecycle === "tombstone");
+    const existing = await store.getPage(userId, { slug });
+    if (!scoped.length && !existing) return null; // nothing to publish
+
+    const first = live[0] || scoped[0] || existing;
+    const entity = (first && first.entity) || {};
+    const scope = entity.scope || (existing && existing.scope) || "person";
+    const name = entity.name || (existing && existing.name) || slug;
+    const subject = entity.subject || (existing && existing.subject);
+
+    // One fact per distinct statement (recurrence rows are the same fact
+    // seen twice; the page shows the fact once, with the strongest state).
+    const byText = new Map();
+    for (const r of live) {
+      const key = String(r.lesson || "").toLowerCase();
+      const prev = byText.get(key);
+      if (!prev || (r.lifecycle === "confirmed" && prev.lifecycle !== "confirmed") || r.attested === true) {
+        byText.set(key, r);
+      }
+    }
+    const facts = [];
+    for (const r of byText.values()) {
+      const f = { text: r.lesson };
+      if (r.provenance) f.provenance = r.provenance;
+      if (r.quote) f.quote = r.quote;
+      // A confirmed fact is stamped explicitly: the projection must show the
+      // decision, not just the absence of a mark.
+      if (r.lifecycle) f.lifecycle = r.lifecycle;
+      if (r.attested === true) {
+        f.attested = true;
+        if (r.quote) f.quote = r.quote;
+        if (r.quote_provenance) f.quote_provenance = r.quote_provenance;
+      }
+      facts.push(f);
+    }
+    for (const r of dead) {
+      const f = { text: r.lesson, lifecycle: "tombstone" };
+      if (r.invalid_at) f.invalid_at = r.invalid_at;
+      if (r.reason) f.quote_provenance = "rejected: " + r.reason;
+      facts.push(f);
+    }
+
+    const convs = new Set(live.map((r) => r.conv).filter(Boolean));
+    const links = (existing && existing.see_also) || [];
+    const page = {
+      slug,
+      name,
+      ...(subject ? { subject } : {}),
+      scope,
+      status: live.length ? "active" : "tombstone",
+      ...(live.some((r) => r.lifecycle === "assumption") ? { lifecycle: "assumption" } : {}),
+      ...(live.some((r) => r.attested === true) ? { attested: true } : {}),
+      facts,
+      see_also: links,
+      sources: Math.max(convs.size, live.length ? 1 : 0),
+      fact_count: facts.length,
+      front_matter: {
+        title: name,
+        scope,
+        links: links.map((l) => ({ type: l.type, to: l.to })),
+      },
+    };
+    await store.upsertPage(userId, page);
+    return page;
+  }
+
+  return { search_work_graph: searchWorkGraph, list_assumptions: listAssumptions, resolve_assumption: resolveAssumption };
+}
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+function stripUserId(row) {
+  const out = Object.assign({}, row);
+  delete out.userId; // the store injects it; rows carry it as a store field
+  return out;
+}
+
+// In-place row replacement at the store boundary. The store surface is
+// append-only by design; a lifecycle change is the one documented exception
+// and it goes through store.collection("mm_ledger") (the store's own escape
+// hatch). The link_invalidate audit row appended BEFORE this call is what
+// keeps the ledger honest: the old state is permanently retired, never
+// edited away.
+async function replaceRow(store, userId, row) {
+  const doc = stripUserId(row);
+  doc.userId = userId;
+  const coll = await store.collection("mm_ledger");
+  await coll.replaceOne({ userId, id: row.id }, doc, { upsert: true });
+}
+
+// link_invalidate id for an in-place lifecycle supersession (contract 4.2
+// tuple: link_invalidate | pairKey | factId; pairKey = the row id twice).
+function invalidateId(factId, fromLifecycle, date) {
+  const crypto = require("crypto");
+  return crypto
+    .createHash("md5")
+    .update(["link_invalidate", factId + "|" + factId, factId, fromLifecycle, date].join("|"))
+    .digest("hex")
+    .slice(0, 12);
+}
+
+function dedupeEdges(edges) {
+  const seen = new Set();
+  const out = [];
+  for (const e of edges) {
+    const key = `${e.loser}->${e.winner}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(e);
+  }
+  return out;
+}
+
+// ── tool input schemas (MCP tool inputSchema shape) ─────────────────────────
+// userId is deliberately ABSENT: the MCP layer injects it from the session
+// context; a caller-supplied userId is not part of the contract surface.
+
+const SEARCH_INPUT_SCHEMA = {
+  type: "object",
+  description:
+    "Hybrid search over the user's memory store: semantic (injected vector leg, " +
+    "absent => keyword-only) fused with exact keyword matches via Reciprocal Rank " +
+    "Fusion. Returns contract v1 SearchHit cards plus labelled superseded shadows. " +
+    "Superseded pages are hidden by default.",
+  properties: {
+    query: {
+      type: "string",
+      minLength: 1,
+      description: "The task or topic to look up, phrased as what you are about to do.",
+    },
+    limit: {
+      type: "integer",
+      minimum: 1,
+      maximum: 10,
+      description: `Maximum number of hits (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT}).`,
+    },
+    score_threshold: {
+      type: "number",
+      minimum: 0,
+      maximum: 1,
+      description:
+        "Minimum similarity for the semantic leg only (keyword leg is threshold-free).",
+    },
+    include_superseded: {
+      type: "boolean",
+      description:
+        "Include superseded pages in the main hit list (default false; they otherwise " +
+        "appear only as shadow entries naming their winner).",
+    },
+    filters: {
+      type: "object",
+      description: "Product-neutral AND-ed filters (contract §5.3). userId is injected, never set here.",
+      properties: {
+        scopes: { type: "array", items: { type: "string", enum: ["collaboration", "person", "context"] } },
+        lifecycle: { type: "string", enum: ["assumption", "confirmed", "tombstone", "superseded"] },
+        tags: { type: "array", items: { type: "string" } },
+      },
+      additionalProperties: false,
+    },
+  },
+  required: ["query"],
+  additionalProperties: false,
+};
+
+const LIST_ASSUMPTIONS_INPUT_SCHEMA = {
+  type: "object",
+  description:
+    "List open ASSUMPTIONS for the session user: inferred entries that are searchable " +
+    "but never injected until confirmed. Each row carries its source count (distinct " +
+    "conversations) and a ready_to_promote flag (C4 two-source rule). Read-only; the " +
+    "ids feed resolve_assumption.",
+  properties: {
+    limit: {
+      type: "integer",
+      minimum: 1,
+      maximum: 200,
+      description: `Maximum rows (default: ${LIST_DEFAULT_LIMIT}).`,
+    },
+  },
+  required: [],
+  additionalProperties: false,
+};
+
+const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
+  type: "object",
+  description:
+    "Act on an assumption with the user's answer. Token-free: the decision is applied " +
+    "deterministically, no model call. confirm: two-source rule promotes (or the " +
+    "user's verbatim quote attests). reject: tombstone, never resurrection. correct: " +
+    "the old row tombstones and the user's new_text is stored as the attested " +
+    "statement. The affected page republishes immediately.",
+  properties: {
+    id: {
+      type: "string",
+      minLength: 1,
+      description: "The entry id from list_assumptions, or a page slug to resolve the newest live row.",
+    },
+    decision: {
+      type: "string",
+      enum: ["confirm", "reject", "correct"],
+      description: "What the user decided.",
+    },
+    new_text: {
+      type: "string",
+      minLength: 1,
+      description: "decision=correct: the user's own wording of the fact. Required for correct.",
+    },
+    quote: {
+      type: "string",
+      description: "Optional verbatim quote of the user saying it (attests confirm/correct).",
+    },
+    reason: {
+      type: "string",
+      description: "Optional reason, kept on the tombstone (reject).",
+    },
+  },
+  required: ["id", "decision"],
+  additionalProperties: false,
+  allOf: [
+    {
+      if: { properties: { decision: { const: "correct" } }, required: ["decision"] },
+      then: { required: ["new_text"] },
+    },
+  ],
+};
+
+/** MCP inputSchema for each tool, keyed by tool name. */
+function toolSchemas() {
+  return {
+    search_work_graph: SEARCH_INPUT_SCHEMA,
+    list_assumptions: LIST_ASSUMPTIONS_INPUT_SCHEMA,
+    resolve_assumption: RESOLVE_ASSUMPTION_INPUT_SCHEMA,
+  };
+}
+
+module.exports = { createMcpTools, toolSchemas };

@@ -16,6 +16,7 @@ const endpoints = require('./endpoints');
 const staticRoute = require('./static');
 const messages = require('./messages');
 const memories = require('./memories');
+const mmMemory = require('./mm-memory');
 const presets = require('./presets');
 const projects = require('./projects');
 const prompts = require('./prompts');
@@ -91,6 +92,7 @@ module.exports = {
   balance,
   messages,
   memories,
+  mmMemory,
   endpoints,
   assistants,
   categories,

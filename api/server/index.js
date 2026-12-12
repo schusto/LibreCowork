@@ -499,6 +499,7 @@ const startServer = async () => {
   app.use('/api/channels', routes.channels);
   app.use('/api/banner', routes.banner);
   app.use('/api/memories', routes.memories);
+  app.use('/api/mm-memory', routes.mmMemory);
   app.use('/api/schedules', rejectScheduleWritesUntilReady, routes.schedules);
   app.use('/api/permissions', routes.accessPermissions);
 

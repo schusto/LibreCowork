@@ -1,0 +1,29 @@
+{
+  "slug": "quarterly-review-prep",
+  "name": "Quarterly Review Prep",
+  "subject": "Q4 review cycle",
+  "type": "task-type",
+  "scope": "collaboration",
+  "status": "active",
+  "lifecycle": "assumption",
+  "facts": [
+    {
+      "text": "Pull the metrics table straight from the reporting system, never retype numbers.",
+      "provenance": { "type": "inferred" },
+      "lifecycle": "assumption",
+      "valid_from": "2026-11-20T14:00:00Z"
+    }
+  ],
+  "see_also": [],
+  "sources": 1,
+  "fact_count": 1,
+  "front_matter": {
+    "title": "Quarterly Review Prep",
+    "type": "task-type",
+    "scope": "collaboration",
+    "status": "assumption",
+    "subject": "Q4 review cycle",
+    "sources": 1,
+    "links": []
+  }
+}

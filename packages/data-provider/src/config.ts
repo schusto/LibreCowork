@@ -4365,6 +4365,15 @@ export const DEFAULT_MEMORY_MAX_INPUT_TOKENS = 12000;
 
 export const memorySchema = z.object({
   disabled: z.boolean().optional(),
+  // MM memory module (opt-in). When mm.enabled is true, the MM store is the
+  // source of truth and upstream memory writes are frozen (see mm-memory).
+  mm: z
+    .object({
+      enabled: z.boolean().default(false),
+      dbName: z.string().optional(),
+      connectionString: z.string().optional(),
+    })
+    .optional(),
   validKeys: z.array(z.string()).optional(),
   tokenLimit: z.number().optional(),
   charLimit: z.number().optional().default(10000),

@@ -1,0 +1,9 @@
+{
+  "id": "b2c3d4e5f6a1",
+  "action": "correct",
+  "new_text": "Pull the metrics table from the reporting system and link it, rather than embedding a copy.",
+  "quote": "Better wording: link the table, do not embed a copy.",
+  "attestation": { "type": "attested" },
+  "date": "2026-11-21",
+  "userId": "user-b-0007"
+}

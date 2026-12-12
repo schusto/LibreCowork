@@ -1,0 +1,406 @@
+// store.js — Product B state store: Mongo-backed ledger + page projections
+// with userId scoping enforced in code (MM card B1).
+//
+// Spec: docs/design/mm-product-b-memory-pr.md §4 (one state store; rows carry
+// userId so scoping is enforceable in code; markdown is a GENERATED read-only
+// export, the ledger is the source of truth) and docs/design/mm-overview.md §4
+// M1(a). Row/page shapes: contract v1 (contract/v1/mm-contract-v1.md §5.1/§5.2).
+//
+// This file is a PRODUCT-B surface and deliberately lives OUTSIDE core/: the
+// core stays product-neutral (no Mongo specifics). It imports no core module;
+// it persists contract-shaped rows and nothing else.
+//
+// userId discipline (binding): every public method takes userId as its
+// mandatory first argument. Any operation without a non-empty string userId
+// throws before touching the database. There is no userId-less access path.
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+
+const LEDGER_COLLECTION = "mm_ledger";
+const PAGE_COLLECTION = "mm_pages";
+
+// ── driver resolution (no npm installs; reuse an existing mongodb install) ──
+
+function resolveDriverPath() {
+  if (process.env.MM_MONGO_DRIVER_PATH) return process.env.MM_MONGO_DRIVER_PATH;
+  const repoRoot = path.resolve(__dirname, "..", "..");
+  const candidates = [
+    "mongodb", // container: /app/node_modules via NODE_PATH
+    "/app/node_modules/mongodb",
+  ];
+  let lastErr;
+  for (const c of candidates) {
+    try {
+      require.resolve(c);
+      return c;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw new Error(
+    "mongodb driver not found. Set MM_MONGO_DRIVER_PATH to the mongodb package path.\n" +
+    `Last error: ${lastErr && lastErr.message}`,
+  );
+}
+
+// ── contract validation on write (the store is the enforcement point) ──────
+//
+// Reuses the C1 stdlib structural validator (contract/v1/validate.js) which
+// implements the subset of draft 2020-12 the v1 schemas use. The schemas are
+// the normative artifact; this is validation, not a second schema.
+
+const CONTRACT_DIR = path.resolve(__dirname, "..", "contract", "v1");
+
+let validatorMod = null;
+let ledgerSchema = null;
+let pageSchema = null;
+
+// validate.js is a CLI script with NO module.exports: its `validate`
+// function is file-local and its example-suite runs at require time. Load
+// the source through vm, append an explicit export line, and stub
+// process.exit so the suite never runs and the CLI never exits the host.
+// (The suite stays owned by `node contract/v1/validate.js`.)
+function loadValidator() {
+  if (validatorMod) return;
+  const vm = require("vm");
+  const file = path.join(CONTRACT_DIR, "validate.js");
+  const code = fs.readFileSync(file, "utf8") + "\nmodule.exports = { validate };\n";
+  const sandboxModule = { exports: {} };
+  const sandbox = {
+    module: sandboxModule,
+    exports: sandboxModule.exports,
+    require: (id) => {
+      if (id === "fs") return fs;
+      if (id === "path") return path;
+      return require(id);
+    },
+    __dirname: CONTRACT_DIR,
+    __filename: file,
+    process: { argv: [], env: process.env, exit: () => {}, exitCode: 0 },
+    console: Object.assign(Object.create(console), { log: () => {} }), // quiet the suite
+  };
+  vm.runInNewContext(code, sandbox, { filename: file });
+  validatorMod = sandboxModule.exports;
+  if (typeof validatorMod.validate !== "function") {
+    throw new Error("store: contract/v1/validate.js does not expose `validate`; the validator API changed");
+  }
+  ledgerSchema = JSON.parse(
+    fs.readFileSync(path.join(CONTRACT_DIR, "schemas", "ledger-row.schema.json"), "utf8"),
+  );
+  pageSchema = JSON.parse(
+    fs.readFileSync(path.join(CONTRACT_DIR, "schemas", "page-projection.schema.json"), "utf8"),
+  );
+}
+
+function schemaErrors(schema, value) {
+  const errors = [];
+  validatorMod.validate(schema, value, schema, "", errors);
+  return errors;
+}
+
+/**
+ * Contract check for a ledger row (mm-contract-v1.md §5.1). Beyond the schema:
+ * the two row classes are disjoint (a row with `kind` MUST NOT carry
+ * `lesson`), and a tombstone row must carry `invalid_at`.
+ */
+function checkLedgerRow(row) {
+  loadValidator();
+  const errors = schemaErrors(ledgerSchema, row);
+  if (row && row.kind !== undefined && row.lesson !== undefined) {
+    errors.push("/kind: a row with `kind` MUST NOT carry `lesson` (disjoint classes, §5.1)");
+  }
+  if (row && row.lifecycle === "tombstone" && !row.invalid_at) {
+    errors.push("/lifecycle: tombstone rows carry `invalid_at` (§5.1)");
+  }
+  return errors;
+}
+
+/** Contract check for a page projection (mm-contract-v1.md §5.2). */
+function checkPage(page) {
+  loadValidator();
+  return schemaErrors(pageSchema, page);
+}
+
+// ── scoping guard ───────────────────────────────────────────────────────────
+
+function requireUserId(userId) {
+  if (typeof userId !== "string" || userId.length === 0) {
+    throw new Error(
+      "store: userId is mandatory as the first argument; " +
+      "a query without userId must never reach the database (mm-product-b §4).",
+    );
+  }
+  return userId;
+}
+
+// ── store factory ───────────────────────────────────────────────────────────
+
+/**
+ * createStore({ mongoClient?, connectionString?, dbName?, strict? })
+ *   - mongoClient: an already-constructed driver MongoClient (tests inject
+ *     their own client; products inject their own client).
+ *   - connectionString: used only when no mongoClient is given; the store then
+ *     owns the connection (see connect()).
+ *   - dbName: database to operate on.
+ *   - strict: reserved for a future lenient mode; validation on write is
+ *     always on (the store is the contract enforcement point).
+ */
+function createStore(opts) {
+  const options = opts || {};
+  const dbName = options.dbName;
+  if (typeof dbName !== "string" || dbName.length === 0) {
+    throw new Error("store: dbName is required");
+  }
+  const strict = options.strict !== false; // default true
+  const injectedClient = options.mongoClient || null;
+  let ownedClient = null;
+
+  function client() {
+    if (injectedClient) return injectedClient;
+    if (!ownedClient) {
+      const { MongoClient } = require(resolveDriverPath());
+      ownedClient = new MongoClient(
+        options.connectionString || "mongodb://127.0.0.1:27017",
+      );
+    }
+    return ownedClient;
+  }
+
+  function db() {
+    return client().db(dbName);
+  }
+
+  function ledger() {
+    return db().collection(LEDGER_COLLECTION);
+  }
+
+  function pages() {
+    return db().collection(PAGE_COLLECTION);
+  }
+
+  async function connect() {
+    const c = client();
+    if (!injectedClient && typeof c.connect === "function") await c.connect();
+    return c;
+  }
+
+  async function close() {
+    if (ownedClient && typeof ownedClient.close === "function") {
+      await ownedClient.close();
+      ownedClient = null;
+    }
+  }
+
+  /** Create compound + query indexes. Idempotent; call once at startup. */
+  async function init() {
+    await connect();
+    await ledger().createIndexes([
+      { key: { userId: 1, id: 1 }, name: "userId_id_unique", unique: true },
+      { key: { userId: 1, kind: 1 }, name: "userId_kind" },
+      { key: { userId: 1, lifecycle: 1 }, name: "userId_lifecycle" },
+    ]);
+    await pages().createIndexes([
+      { key: { userId: 1, slug: 1 }, name: "userId_slug_unique", unique: true },
+      { key: { userId: 1, status: 1 }, name: "userId_status" },
+      { key: { userId: 1, lifecycle: 1 }, name: "userId_lifecycle_pages" },
+    ]);
+  }
+
+  // ── ledger operations ─────────────────────────────────────────────────────
+
+  /**
+   * appendRow(userId, row) — append-only, idempotent by (userId, id).
+   * A duplicate append is a no-op returning the existing row (replay is
+   * free, contract §4.2). Validates against the contract before writing.
+   */
+  async function appendRow(userId, row) {
+    requireUserId(userId);
+    if (!row || typeof row !== "object") {
+      throw new Error("store: appendRow requires a row object");
+    }
+    if (strict) {
+      const errors = checkLedgerRow(row);
+      if (errors.length) {
+        throw new Error(
+          `store: ledger row rejected by contract v1 (id=${row.id}): ${errors.join("; ")}`,
+        );
+      }
+    }
+    const doc = Object.assign({}, row, { userId });
+    try {
+      await ledger().insertOne(doc);
+      return doc;
+    } catch (e) {
+      if (e && (e.code === 11000 || e.code === 11001)) {
+        // Duplicate (userId, id): replay. Return the existing row, no error.
+        const existing = await ledger().findOne({ userId, id: row.id });
+        if (existing) return strip(existing);
+      }
+      throw e;
+    }
+  }
+
+  /** getRow(userId, { id }) — null when absent. */
+  async function getRow(userId, query) {
+    requireUserId(userId);
+    if (!query || typeof query.id !== "string") {
+      throw new Error("store: getRow requires { id }");
+    }
+    const doc = await ledger().findOne({ userId, id: query.id });
+    return doc ? strip(doc) : null;
+  }
+
+  /**
+   * listRows(userId, { kind?, lifecycle?, since? })
+   *   kind: string -> that bookkeeping kind; null -> lesson class only
+   *         (kind absent); omitted -> both classes.
+   *   lifecycle: enum value.
+   *   since: ISO date or RFC 3339; keeps rows whose `date` (or `valid_from`)
+   *         is >= since. Undated rows cannot be proven to be "since" and are
+   *         excluded.
+   */
+  async function listRows(userId, filter) {
+    requireUserId(userId);
+    const f = filter || {};
+    const q = { userId };
+    if (f.kind !== undefined) {
+      q.kind = f.kind === null ? { $exists: false } : f.kind;
+    }
+    if (f.lifecycle !== undefined) q.lifecycle = f.lifecycle;
+    if (f.since !== undefined) {
+      q.$or = [{ date: { $gte: f.since } }, { valid_from: { $gte: f.since } }];
+    }
+    const docs = await ledger().find(q).sort({ date: 1, id: 1 }).toArray();
+    return docs.map(strip);
+  }
+
+  // ── page operations ───────────────────────────────────────────────────────
+
+  /**
+   * upsertPage(userId, page) — full projection replace per (userId, slug).
+   * Validates against the contract before writing.
+   */
+  async function upsertPage(userId, page) {
+    requireUserId(userId);
+    if (!page || typeof page !== "object") {
+      throw new Error("store: upsertPage requires a page object");
+    }
+    if (strict) {
+      const errors = checkPage(page);
+      if (errors.length) {
+        throw new Error(
+          `store: page rejected by contract v1 (slug=${page.slug}): ${errors.join("; ")}`,
+        );
+      }
+    }
+    const doc = Object.assign({}, page, { userId });
+    await pages().replaceOne(
+      { userId, slug: page.slug },
+      doc,
+      { upsert: true },
+    );
+    return doc;
+  }
+
+  /** getPage(userId, { slug }) — null when absent. */
+  async function getPage(userId, query) {
+    requireUserId(userId);
+    if (!query || typeof query.slug !== "string") {
+      throw new Error("store: getPage requires { slug }");
+    }
+    const doc = await pages().findOne({ userId, slug: query.slug });
+    return doc ? strip(doc) : null;
+  }
+
+  /** listPages(userId, { status?, lifecycle? }) */
+  async function listPages(userId, filter) {
+    requireUserId(userId);
+    const f = filter || {};
+    const q = { userId };
+    if (f.status !== undefined) q.status = f.status;
+    if (f.lifecycle !== undefined) q.lifecycle = f.lifecycle;
+    const docs = await pages().find(q).sort({ slug: 1 }).toArray();
+    return docs.map(strip);
+  }
+
+  // ── generated markdown export (read-only artifact, product-b §4) ─────────
+
+  /**
+   * exportMarkdown(userId, { outDir }) — one md file per page for THIS user,
+   * front-matter mirror + facts as bullets. Generated artifact, never the
+   * review surface; the ledger remains the source of truth.
+   */
+  async function exportMarkdown(userId, opts) {
+    requireUserId(userId);
+    const outDir = (opts && opts.outDir) || path.join(process.cwd(), "mm-export");
+    fs.mkdirSync(outDir, { recursive: true });
+    const all = await listPages(userId, {});
+    const written = [];
+    for (const page of all) {
+      const lines = ["---"];
+      const fm = page.front_matter || {};
+      for (const [k, v] of Object.entries(fm)) {
+        if (v === null || v === undefined) continue;
+        lines.push(`${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+      }
+      lines.push("---", "");
+      lines.push(`# ${page.name || page.slug}`, "");
+      for (const fact of page.facts || []) {
+        const mark = fact.lifecycle && fact.lifecycle !== "confirmed"
+          ? ` (${fact.lifecycle})` : "";
+        lines.push(`- ${fact.text}${mark}`);
+      }
+      const links = page.see_also || fm.links || [];
+      if (links.length) {
+        lines.push("", "## Links", "");
+        for (const l of links) lines.push(`- ${l.type}: ${l.to}${l.why ? ` — ${l.why}` : ""}`);
+      }
+      const file = path.join(outDir, `${page.slug}.md`);
+      fs.writeFileSync(file, lines.join("\n") + "\n", "utf8");
+      written.push(file);
+    }
+    return written;
+  }
+
+  /**
+   * collection(name) — documented escape hatch for the ONE operation the
+   * append-only surface cannot express: in-place replacement of a ledger row
+   * whose lifecycle changed (mcp-tools resolve_assumption). Every caller must
+   * append a link_invalidate audit row first (contract §5.1) so the old state
+   * is permanently retired, never edited away. Restricted to the two known
+   * collections; anything else throws.
+   */
+  async function collection(name) {
+    if (name !== LEDGER_COLLECTION && name !== PAGE_COLLECTION) {
+      throw new Error(`store: collection("${name}") is not an MM store collection`);
+    }
+    await connect();
+    return name === LEDGER_COLLECTION ? ledger() : pages();
+  }
+
+  // Mongo's _id must never leak into contract shapes.
+  function strip(doc) {
+    const out = Object.assign({}, doc);
+    delete out._id;
+    return out;
+  }
+
+  return {
+    dbName,
+    connect,
+    close,
+    init,
+    appendRow,
+    getRow,
+    listRows,
+    upsertPage,
+    getPage,
+    listPages,
+    exportMarkdown,
+    collection,
+  };
+}
+
+module.exports = { createStore, resolveDriverPath, checkLedgerRow, checkPage };

@@ -1,0 +1,32 @@
+# MM JSON Contract — Changelog
+
+## Version-pinning rule (binding)
+
+Both products pin a contract version: each declares the version it implements (package
+manifest or config) and CI validates that pinned version's examples with `validate.js`.
+Breaking changes require a version bump and a note here. Breaking = removing a type or
+field, narrowing a type or enum, making an optional field required, changing a field's
+meaning. Additive changes are non-breaking within a major version but still get a note.
+Receivers ignore unknown fields; producers never emit them.
+
+## v1.0.1 — 2026-12-12 (schema fix, non-breaking)
+
+- ledger-row.schema.json: top-level `required` narrowed from ["id","conv","date"] to
+  ["id"]. The old top-level requirement applied to BOTH oneOf branches, making typed
+  bookkeeping rows (kind present, no conv/date) impossible to validate — contradicting
+  spec §5.1b, which the branch definitions ($defs/lessonRow, $defs/bookkeepingRow)
+  already express correctly. Found by C4 lifecycle contract-conformance tests.
+  Examples and branch requirements unchanged; no type, field or enum changed.
+
+## v1.0.0 — 2026-12-12
+
+- Initial contract, scope pinned by `docs/design/mm-epic-core.md` §4.
+- Types: LedgerRow (lesson class + 7 typed bookkeeping kinds: supersede, cooccur, link,
+  link_reject, fact_reject, link_invalidate, status-decision), PageProjection,
+  SearchRequest, SearchHit, LifecycleAction, IngestionBatch.
+- Normative id-derivation input tuples (hash algorithm left to implementations).
+- Provenance `{ type, name? }`; Product A defaults `name` via config, Product B carries
+  `userId` as a separate first-class field.
+- Bi-temporal `valid_from` / `invalid_at`; tombstones stamp `invalid_at`, deletion never
+  exists.
+- 12 synthetic worked examples (one per type per product).
