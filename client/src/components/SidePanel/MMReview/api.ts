@@ -1,0 +1,108 @@
+import { request } from 'librechat-data-provider';
+
+/**
+ * MM memory module API client (self-contained).
+ *
+ * Uses the shared `request` helper from librechat-data-provider so the
+ * Authorization header is attached exactly like every other API call (the
+ * token is set once at login via setTokenHeader). No shared package files
+ * are modified; this module is the only MM-specific data access on the client.
+ *
+ * userId is NEVER sent from the client: every /api/mm-memory endpoint takes
+ * it from the authenticated session (req.user.id) server-side.
+ */
+
+export interface MMPage {
+  slug: string;
+  subject?: string;
+  status?: string;
+  lifecycle?: string;
+  facts?: Array<Record<string, unknown>>;
+  seeAlso?: string[];
+  [key: string]: unknown;
+}
+
+export interface MMRow {
+  id: string;
+  kind?: string;
+  lesson?: string;
+  statement?: string;
+  lifecycle?: string;
+  attested?: boolean;
+  provenance?: { type?: string; name?: string };
+  valid_from?: string;
+  invalid_at?: string;
+  [key: string]: unknown;
+}
+
+export interface MMState {
+  mmEnabled: boolean;
+  frozenAt?: string;
+  upstreamReadable: boolean;
+}
+
+export interface MMSearchHit {
+  id: string;
+  slug?: string;
+  name?: string;
+  summary?: string;
+  score?: number;
+  matched_via?: string[];
+  [key: string]: unknown;
+}
+
+export interface MMAssumption {
+  id?: string;
+  slug?: string;
+  text?: string;
+  statement?: string;
+  sources?: number;
+  seen_in?: string[];
+  ready_to_promote?: boolean;
+  [key: string]: unknown;
+}
+
+function qs(params: Record<string, string | number | boolean | undefined>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+export const mmState = (): Promise<MMState> => request.get('/api/mm-memory/state');
+
+export const mmPages = (params: {
+  status?: string;
+  lifecycle?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ pages: MMPage[]; total: number }> =>
+  request.get(`/api/mm-memory/pages${qs(params)}`);
+
+export const mmPage = (slug: string): Promise<{ page: MMPage; rows: MMRow[] }> =>
+  request.get(`/api/mm-memory/page${qs({ slug })}`);
+
+export const mmSearch = (body: {
+  query: string;
+  limit?: number;
+  score_threshold?: number;
+  include_superseded?: boolean;
+}): Promise<{ hits: MMSearchHit[]; shadows?: unknown[] }> =>
+  request.post('/api/mm-memory/search', body);
+
+export const mmAssumptions = (body: {
+  limit?: number;
+}): Promise<{ assumptions: MMAssumption[]; total: number }> =>
+  request.post('/api/mm-memory/assumptions', body);
+
+export const mmResolve = (body: {
+  id?: string;
+  slug?: string;
+  decision: 'confirm' | 'reject' | 'correct';
+  new_text?: string;
+  quote?: string;
+  reason?: string;
+}): Promise<{ outcome: unknown; persisted: boolean }> =>
+  request.post('/api/mm-memory/resolve', body);

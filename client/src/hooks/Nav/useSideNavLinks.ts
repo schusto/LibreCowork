@@ -46,6 +46,9 @@ const SchedulePanel = lazyWithRecovery(
 );
 const Parameters = lazyWithRecovery(() => import('~/components/SidePanel/Parameters/Panel'));
 const MemoryPanel = lazyWithRecovery(() => import('~/components/SidePanel/Memories/MemoryPanel'));
+const MMReviewPanel = lazyWithRecovery(
+  () => import('~/components/SidePanel/MMReview/MMReviewPanel'),
+);
 
 export default function useSideNavLinks({
   hidePanel,
@@ -195,6 +198,17 @@ export default function useSideNavLinks({
         Component: MemoryPanel,
       });
     }
+
+    // MM memory module review panel. Visible whenever the module is present;
+    // it is self-contained (its own endpoints under /api/mm-memory) and does
+    // not depend on the built-in memory feature's permissions.
+    links.push({
+      title: 'com_ui_mm_review',
+      label: '',
+      icon: Brain,
+      id: 'mm-review',
+      Component: MMReviewPanel,
+    });
 
     if (hasAccessToBookmarks) {
       links.push({
