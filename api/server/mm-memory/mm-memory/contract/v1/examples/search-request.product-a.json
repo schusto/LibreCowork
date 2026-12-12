@@ -1,7 +1,0 @@
-{
-  "query": "refactoring a batch export pipeline",
-  "limit": 4,
-  "score_threshold": 0.45,
-  "include_superseded": false,
-  "filters": { "scopes": ["collaboration"], "lifecycle": "confirmed" }
-}
