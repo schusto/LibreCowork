@@ -16,6 +16,7 @@ const { requireJwtAuth } = (() => {
 const { createMcpTools } = require('../mm-memory/product-b/mcp-tools');
 const { createStore } = require('../mm-memory/product-b/store');
 const { createCoexistenceSwitch } = require('../mm-memory/product-b/coexistence');
+const { toLedgerRow, toPageProjection, loadLedger } = require('../mm-memory/import/import-live-state');
 
 // MM memory module (opt-in). Enabled via appConfig.memory.mmEnabled.
 // userId is taken from the authenticated session (req.user.id), never from input.
@@ -162,6 +163,71 @@ router.get('/state', requireJwtAuth, async (req, res) => {
     ensureReady(req);
     const state = await (await ensureCoexistence()).readCoexistenceState();
     res.json(state);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// POST /ingest — manual ingestion trigger. Replays the live work-graph state
+// (ledger jsonl + page tree) into the MM store for the authenticated user.
+// Paths come from appConfig.memory.mm.ingest (never from the request body);
+// the body may only narrow the run ({ ledgerOnly?, pagesOnly?, dryRun? }).
+// Idempotent: ledger appendRow is idempotent by (userId,id), pages upsert by
+// (userId,slug). This is the manual half of the nightly; the nightly agent
+// calls the same code path on a schedule.
+router.post('/ingest', requireJwtAuth, async (req, res) => {
+  try {
+    ensureReady(req);
+    const appConfig = req.config;
+    const mm = appConfig && appConfig.memory && appConfig.memory.mm;
+    const ingest = (mm && mm.ingest) || {};
+    const ledgerPath = ingest.ledger || process.env.MM_INGEST_LEDGER;
+    const pagesDir = ingest.pages || process.env.MM_INGEST_PAGES;
+    const opts = req.body || {};
+    if (!ledgerPath && !pagesDir) {
+      return res.status(400).json({ error: 'no ingest source configured (memory.mm.ingest.ledger / .pages)' });
+    }
+
+    const fs = require('fs');
+    const path = require('path');
+    const result = { ledger: { ok: 0, skipped: 0 }, pages: { ok: 0, skipped: 0 }, dryRun: !!opts.dryRun };
+
+    if (ledgerPath && !opts.pagesOnly) {
+      const rows = loadLedger(ledgerPath);
+      if (opts.dryRun) {
+        let lesson = 0, typed = 0, skipped = 0;
+        for (const r of rows) {
+          const m = toLedgerRow(r);
+          if (!m) { skipped++; continue; }
+          if (m.kind) typed++; else lesson++;
+        }
+        result.ledger = { ok: lesson + typed, skipped, dryRun: true, lesson, typed };
+      } else {
+        for (const r of rows) {
+          const m = toLedgerRow(r);
+          if (!m) { result.ledger.skipped++; continue; }
+          try { await store.appendRow(req.user.id, m); result.ledger.ok++; }
+          catch (e) { result.ledger.skipped++; }
+        }
+      }
+    }
+
+    if (pagesDir && !opts.ledgerOnly && !opts.dryRun) {
+      const wiki = require('../mm-memory/core/wiki-format');
+      const files = fs.readdirSync(pagesDir).filter((f) => f.endsWith('.md'));
+      for (const f of files) {
+        const slug = f.replace(/\.md$/, '');
+        try {
+          const parsed = wiki.parsePage(fs.readFileSync(path.join(pagesDir, f), 'utf8'));
+          await store.upsertPage(req.user.id, toPageProjection(slug, parsed));
+          result.pages.ok++;
+        } catch (e) { result.pages.skipped++; }
+      }
+    } else if (pagesDir && opts.dryRun) {
+      result.pages = { ok: 0, skipped: 0, dryRun: true, note: 'page dry-run counts ledger only' };
+    }
+
+    res.json(result);
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }

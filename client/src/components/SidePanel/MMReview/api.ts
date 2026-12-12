@@ -97,6 +97,16 @@ export const mmAssumptions = (body: {
 }): Promise<{ assumptions: MMAssumption[]; total: number }> =>
   request.post('/api/mm-memory/assumptions', body);
 
+export const mmIngest = (body: {
+  ledgerOnly?: boolean;
+  pagesOnly?: boolean;
+  dryRun?: boolean;
+}): Promise<{
+  ledger: { ok: number; skipped: number; dryRun?: boolean; lesson?: number; typed?: number };
+  pages: { ok: number; skipped: number };
+  dryRun: boolean;
+}> => request.post('/api/mm-memory/ingest', body);
+
 export const mmResolve = (body: {
   id?: string;
   slug?: string;

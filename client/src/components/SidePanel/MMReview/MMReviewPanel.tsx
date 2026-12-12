@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, useId } from 'react';
-import { Search, RefreshCw } from 'lucide-react';
+import { Search, RefreshCw, Download } from 'lucide-react';
 import {
   Button,
   FilterInput,
@@ -13,6 +13,7 @@ import {
   mmState,
   mmPages,
   mmSearch,
+  mmIngest,
   MMPage,
   MMSearchHit,
   MMState,
@@ -104,6 +105,22 @@ export default function MMReviewPanel() {
       });
   };
 
+  const [ingesting, setIngesting] = useState(false);
+  const handleIngest = () => {
+    setIngesting(true);
+    mmIngest({})
+      .then((res) => {
+        showToast({
+          message: `Imported ${res.ledger.ok} ledger rows, ${res.pages.ok} pages (${res.ledger.skipped + res.pages.skipped} skipped)`,
+          status: 'success',
+        });
+        loadState();
+        loadPages();
+      })
+      .catch((e) => showToast({ message: `Import failed: ${e?.message ?? e}`, status: 'error' }))
+      .finally(() => setIngesting(false));
+  };
+
   const displayed = useMemo(() => {
     if (searchHits) {
       const bySlug = new Map(pages.map((p) => [p.slug, p]));
@@ -126,6 +143,22 @@ export default function MMReviewPanel() {
         action={
           <div className="flex items-center gap-1">
             <StateChip state={state} />
+            <TooltipAnchor
+              description="Import live work-graph state"
+              side="bottom"
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 shrink-0"
+                  aria-label="Import live work-graph state"
+                  disabled={ingesting}
+                  onClick={handleIngest}
+                >
+                  <Download className="size-4" aria-hidden="true" />
+                </Button>
+              }
+            />
             <TooltipAnchor
               description="Reload"
               side="bottom"
