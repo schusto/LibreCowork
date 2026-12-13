@@ -24,6 +24,7 @@ const { createExtractionTransport } = require('../mm-memory/product-b/transport'
 const { createIngestionLoop } = require('../mm-memory/product-b/ingest-loop');
 const { startIngestionScheduler } = require('../mm-memory/product-b/scheduler');
 const { createPromptStore } = require('../mm-memory/product-b/prompt-store');
+const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../mm-memory/product-b/ingest-passes');
 
 // MM memory module (opt-in). Enabled via appConfig.memory.mmEnabled.
 // userId is taken from the authenticated session (req.user.id), never from input.
@@ -327,7 +328,27 @@ function ensureIngestion(mmCfg) {
   });
   ingestAdapter.initState().catch((e) =>
     console.error('[mm-memory] ingest pointer index init failed:', e.message));
-  ingestLoop = createIngestionLoop({ store, modelLayer, ingestAdapter });
+  // MM-39 (BE-2): the two new passes need the per-user prompt store (prompt
+  // slots + prompt hashes). Same connection discipline as the prompt-store
+  // routes; the loop reads the per-pass toggles from memory.mm.ingest.passes.
+  const promptsCfg = (mmCfg && mmCfg.prompts) || {};
+  const ingestionPromptStore = createPromptStore({
+    connectionString: (mmCfg && mmCfg.connectionString) || process.env.MM_MONGO_URI || process.env.MONGO_URI,
+    dbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
+    adminEditable: promptsCfg.adminEditable === true,
+  });
+  ingestionPromptStore.init().catch((e) =>
+    console.error('[mm-memory] prompt store init failed:', e.message));
+  ingestLoop = createIngestionLoop({
+    store, modelLayer, ingestAdapter,
+    config: { memory: { mm: mmCfg || {} } },
+    promptStore: ingestionPromptStore,
+    passes: {
+      agentImprovementPass: createAgentImprovementPass({ promptStore: ingestionPromptStore }),
+      personalLearningPass: createPersonalLearningPass({ promptStore: ingestionPromptStore }),
+      runDistillSubPass,
+    },
+  });
 
   // Nightly schedule: in-process timer, started once per process.
   if (!schedulerState) {
