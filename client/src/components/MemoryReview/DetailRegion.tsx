@@ -22,11 +22,13 @@ import { mmAssumptions, mmPage, mmResolve, MMAssumption, MMPage, MMRow } from '.
  * table.
  *
  * Honest-gap notes (do NOT "fix" in the UI):
- *   - refile: the core lifecycle has a refile action but the resolve endpoint
- *     only accepts confirm|reject|correct over HTTP; the refile submit is
- *     therefore disabled and the gap is stated in the UI.
  *   - quote: list_assumptions does not return quotes; mm-quote-missing is
  *     rendered explicitly, never a fabricated quote.
+ *
+ * MM-42 (BE-4): the refile action is live. POST /resolve accepts
+ * decision=refile with a title (the target subject); the submit wires through
+ * the same act() plumbing as confirm/correct. The former permanent
+ * mm-refile-unavailable notice is gone because the gap it described is gone.
  */
 
 type LoadPhase = 'loading' | 'ready' | 'error';
@@ -141,7 +143,7 @@ export default function DetailRegion({
   /** Run a resolve call; on success refresh this region and the center list. */
   const act = (
     a: MMAssumption,
-    decision: 'confirm' | 'reject' | 'correct',
+    decision: 'confirm' | 'reject' | 'correct' | 'refile',
     extra?: Record<string, string>,
   ) => {
     const id = a.id ?? a.slug;
@@ -452,7 +454,7 @@ export default function DetailRegion({
                     </div>
                   )}
 
-                  {/* refile: documented API gap; submit stays disabled */}
+                  {/* refile: MM-42 (BE-4) — live; submit needs a target subject */}
                   {cardUi.refileOpen && (
                     <div
                       data-testid={`mm-refile-panel-${key}`}
@@ -461,6 +463,9 @@ export default function DetailRegion({
                       <label className="text-text-primary block text-xs font-medium">
                         {localize('com_ui_mm_review_detail_refile_subject_label')}
                       </label>
+                      <p className="text-text-secondary mt-0.5 text-xs">
+                        {localize('com_ui_mm_review_detail_refile_helper')}
+                      </p>
                       <select
                         className="mt-1 h-7 w-full rounded-md border border-border bg-background px-1.5 text-xs"
                         value={cardUi.refileSubject ?? ''}
@@ -479,14 +484,17 @@ export default function DetailRegion({
                         value={cardUi.refileNote ?? ''}
                         onChange={(e) => patchUi(key, { refileNote: e.target.value })}
                       />
-                      <p data-testid="mm-refile-unavailable" className="text-text-secondary mt-1 text-xs">
-                        {localize('com_ui_mm_review_detail_refile_unavailable')}
-                      </p>
                       <Button
                         size="sm"
                         className="mt-1"
-                        disabled
+                        disabled={busy || !(cardUi.refileSubject ?? '').trim()}
                         data-testid={`mm-refile-submit-${key}`}
+                        onClick={() =>
+                          act(a, 'refile', {
+                            title: (cardUi.refileSubject ?? '').trim(),
+                            ...(cardUi.refileNote?.trim() ? { reason: cardUi.refileNote.trim() } : {}),
+                          })
+                        }
                       >
                         {localize('com_ui_mm_review_detail_refile')}
                       </Button>

@@ -25,7 +25,7 @@ const SCHEMA_TYPES = {
   'page-projection': 'page-projection.product-a.json,page-projection.product-b.json',
   'search-request': 'search-request.product-a.json,search-request.product-b.json',
   'search-hit': 'search-hit.product-a.json,search-hit.product-b.json',
-  'lifecycle-action': 'lifecycle-action.product-a.json,lifecycle-action.product-b.json',
+  'lifecycle-action': 'lifecycle-action.product-a.json,lifecycle-action.product-b.json,lifecycle-action.product-b.refile.json',
   'ingestion-batch': 'ingestion-batch.product-a.json,ingestion-batch.product-b.json',
   // MM-38 (BE-1): prompt revisions are a Product-B store surface (userId is
   // first-class there); Product A has no per-user prompt store, so one

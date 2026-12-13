@@ -9,6 +9,17 @@ field, narrowing a type or enum, making an optional field required, changing a f
 meaning. Additive changes are non-breaking within a major version but still get a note.
 Receivers ignore unknown fields; producers never emit them.
 
+## v1.3.0 — 2026-12-13 (additive, non-breaking)
+
+- New example `examples/lifecycle-action.product-b.refile.json`: a LifecycleAction
+  with `action: "refile"` and `title` (the target subject). The schema and §5.5
+  already enumerated `refile` since v1.0.0 (title conditional-required, moved
+  WITHOUT the rejection veto); no type, field or enum changed. Product B now
+  exposes the action over its resolve surface (MM-42 / card BE-4): the
+  product-side decision union grew from confirm|reject|correct to
+  confirm|reject|correct|refile. Additive: existing actions and payloads are
+  unaffected; the version pin stays within major v1.
+
 ## v1.2.0 — 2026-12-14 (additive, non-breaking)
 
 - page-projection.schema.json: two optional additive fields. `updated` (RFC 3339):

@@ -4153,7 +4153,7 @@
   "com_ui_mm_review_detail_refile": "Refile",
   "com_ui_mm_review_detail_refile_subject_label": "Refile to subject",
   "com_ui_mm_review_detail_refile_note_placeholder": "Optional note",
-  "com_ui_mm_review_detail_refile_unavailable": "The refile action is not yet exposed by the API; this submit is disabled.",
+  "com_ui_mm_review_detail_refile_helper": "The fact stays true; it is moved to the selected subject without a rejection veto.",
   "com_ui_mm_review_detail_rows_title": "Ledger rows",
   "com_ui_mm_review_detail_show_superseded": "Show superseded ({{count}})"
 }

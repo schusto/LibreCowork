@@ -124,7 +124,9 @@ export const mmIngest = (body: {
 export const mmResolve = (body: {
   id?: string;
   slug?: string;
-  decision: 'confirm' | 'reject' | 'correct';
+  decision: 'confirm' | 'reject' | 'correct' | 'refile';
+  /** decision=refile: the target subject (MM-42 / BE-4). Required for refile. */
+  title?: string;
   new_text?: string;
   quote?: string;
   reason?: string;

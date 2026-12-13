@@ -158,15 +158,31 @@ describe('DetailRegion', () => {
     );
   });
 
-  /** Refile documents the API gap: notice shown, submit disabled. */
-  it('documents the refile API gap with a disabled submit', async () => {
-    render(<DetailRegion page={page} onClose={jest.fn()} />);
+  /** Refile is live (MM-42 / BE-4): submit needs a subject, then resolves. */
+  it('submits refile with the selected subject through mmResolve', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    render(<DetailRegion page={page} onClose={jest.fn()} onResolved={jest.fn()} />);
     await screen.findByTestId('mm-assumption-card-a1');
 
     await userEvent.click(screen.getByTestId('mm-refile-a1'));
-    expect(screen.getByTestId('mm-refile-unavailable')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-refile-panel-a1')).toBeInTheDocument();
+    expect(screen.queryByTestId('mm-refile-unavailable')).not.toBeInTheDocument();
+    // No subject selected yet: the submit stays disabled.
     expect(screen.getByTestId('mm-refile-submit-a1')).toBeDisabled();
-    expect(mockMmResolve).not.toHaveBeenCalled();
+
+    // The subject select offers the assumption subject plus the page subject.
+    const select = screen.getByRole('combobox') as HTMLSelectElement;
+    const options = Array.from(select.options).map((o) => o.value);
+    expect(options).toContain('Alpha');
+    await userEvent.selectOptions(select, 'Alpha');
+    const submit = screen.getByTestId('mm-refile-submit-a1');
+    expect(submit).not.toBeDisabled();
+    await userEvent.click(submit);
+    await waitFor(() =>
+      expect(mockMmResolve).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'a1', decision: 'refile', title: 'Alpha' }),
+      ),
+    );
   });
 
   /** Superseded rows are hidden behind the labelled toggle. */

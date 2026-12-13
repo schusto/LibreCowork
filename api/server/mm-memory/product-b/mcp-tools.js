@@ -257,8 +257,8 @@ function createMcpTools(opts) {
 
   // ── resolve_assumption ────────────────────────────────────────────────────
   /**
-   * resolve_assumption({ userId, id|slug, decision, new_text?, quote?, reason? })
-   *   decision: confirm | reject | correct
+   * resolve_assumption({ userId, id|slug, decision, new_text?, quote?, reason?, title? })
+   *   decision: confirm | reject | correct | refile (MM-42 / BE-4)
    *   -> { outcome: <core lifecycle decision>, persisted: {...} }
    *
    * Token-free by construction: the user's decision is applied deterministically
@@ -274,9 +274,9 @@ function createMcpTools(opts) {
     requireUserId(a.userId, "resolve_assumption");
     const idOrSlug = requireString(a.id || a.slug, "id", "resolve_assumption");
     const decision = a.decision;
-    if (!["confirm", "reject", "correct"].includes(decision)) {
+    if (!["confirm", "reject", "correct", "refile"].includes(decision)) {
       throw new Error(
-        `resolve_assumption: decision must be one of confirm|reject|correct (got ${JSON.stringify(decision)})`,
+        `resolve_assumption: decision must be one of confirm|reject|correct|refile (got ${JSON.stringify(decision)})`,
       );
     }
 
@@ -331,12 +331,15 @@ function createMcpTools(opts) {
       verification.quote_verified = true;
       verification.verifier = "verbatim-match";
     }
+    // refile (MM-42 / BE-4): no quote obligation. A move preserves the row's
+    // own attestation state; the core carries it over to the moved row.
 
     const action = {
       id: target.id,
       action: decision,
       attestation,
       ...(a.new_text ? { new_text: a.new_text } : {}),
+      ...(a.title ? { title: a.title } : {}),
       ...(a.quote ? { quote: a.quote } : {}),
       ...(a.reason ? { reason: a.reason } : {}),
     };
@@ -654,8 +657,13 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
     },
     decision: {
       type: "string",
-      enum: ["confirm", "reject", "correct"],
+      enum: ["confirm", "reject", "correct", "refile"],
       description: "What the user decided.",
+    },
+    title: {
+      type: "string",
+      minLength: 1,
+      description: "decision=refile: the target subject. Required for refile.",
     },
     new_text: {
       type: "string",
@@ -678,6 +686,12 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
       if: { properties: { decision: { const: "correct" } }, required: ["decision"] },
       then: { required: ["new_text"] },
     },
+    {
+      // MM-42 (BE-4): refile requires title, same conditional shape as
+      // correct/new_text and the contract's lifecycle-action schema.
+      if: { properties: { decision: { const: "refile" } }, required: ["decision"] },
+      then: { required: ["title"] },
+    },
   ],
 };
 
@@ -690,4 +704,70 @@ function toolSchemas() {
   };
 }
 
-module.exports = { createMcpTools, toolSchemas };
+module.exports = { createMcpTools, createResolveTools, toolSchemas };
+
+// ── MM-42 (BE-4): refile over the resolve surface ───────────────────────────
+//
+// The contract's LifecycleAction already enumerates "refile" (title required,
+// moved WITHOUT the rejection veto). resolve_assumption previously accepted
+// only confirm|reject|correct, leaving core doRefile unreachable over HTTP.
+// This wrapper extends the decision union additively and maps the sibling
+// validation errors onto the same status codes the route produces for
+// confirm/reject/correct (400 validation, 404 not found). userId stays
+// session-injected; the attestation discipline is unchanged (a refile carries
+// no quote obligation: the move preserves the row's own attestation state).
+function createResolveTools({ store }) {
+  const base = createMcpTools({ store });
+
+  async function resolveAssumption(args) {
+    const a = args || {};
+    if (a && a.decision === 'refile') {
+      // Same validation order as the siblings: userId, id, title. All three
+      // validation errors carry status 400 explicitly (the route maps
+      // e.status; an un-stamped throw would surface as 500).
+      requireUserId(a.userId, 'resolve_assumption');
+      try {
+        requireString(a.id || a.slug, 'id', 'resolve_assumption');
+      } catch (e) {
+        e.status = 400;
+        throw e;
+      }
+      const title = a.title;
+      if (typeof title !== 'string' || title.trim().length === 0) {
+        const err = new Error(
+          'resolve_assumption: decision=refile requires title (the target subject, contract v1 §5.5)',
+        );
+        err.status = 400;
+        throw err;
+      }
+      // Both branches share one status mapping (400 validation, 404 not
+      // found); the union check inside base is unreachable for refile but
+      // stays covered by the same handler.
+      try {
+        return await base.resolve_assumption({
+          userId: a.userId,
+          id: a.id || a.slug,
+          decision: 'refile',
+          title: title.trim(),
+        });
+      } catch (e) {
+        if (/must be one of|must be a non-empty string|is mandatory/.test(e.message)) { e.status = 400; throw e; }
+        if (/not found|no ledger row/i.test(e.message)) { e.status = 404; throw e; }
+        throw e;
+      }
+    }
+    // Siblings: map the not-found error onto 404 (previously a generic 500 at
+    // the route boundary; the code is unchanged, only the status is honest).
+    try {
+      return await base.resolve_assumption(a);
+    } catch (e) {
+      // Validation errors (bad decision, missing id) are 400s; a foreign or
+      // missing row is 404. Everything else stays a 500.
+      if (/must be one of|must be a non-empty string|is mandatory/.test(e.message)) { e.status = 400; throw e; }
+      if (/not found|no ledger row/i.test(e.message)) { e.status = 404; throw e; }
+      throw e;
+    }
+  }
+
+  return { resolve_assumption: resolveAssumption };
+}

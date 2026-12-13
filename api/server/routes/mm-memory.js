@@ -15,7 +15,7 @@ const { requireJwtAuth, configMiddleware } = require('~/server/middleware');
 // module reads memory.mm from it. Applied after auth on every route (the
 // memories route uses the same per-route pattern).
 const authed = [requireJwtAuth, configMiddleware];
-const { createMcpTools } = require('../mm-memory/product-b/mcp-tools');
+const { createResolveTools } = require('../mm-memory/product-b/mcp-tools');
 const { createStore } = require('../mm-memory/product-b/store');
 const { createCoexistenceSwitch } = require('../mm-memory/product-b/coexistence');
 const { toLedgerRow, toPageProjection, loadLedger } = require('../mm-memory/import/import-live-state');
@@ -59,7 +59,9 @@ function ensureReady(req) {
       connectionString: conn,
       dbName: mm.dbName || 'mm_memory',
     });
-    tools = createMcpTools({ store });
+    // createResolveTools wraps createMcpTools and adds the refile decision
+    // (MM-42 / BE-4) with sibling-consistent status mapping.
+    tools = createResolveTools({ store });
     if (!modelLayer) {
       // Transport resolution (handover 2026-12 Part A): memory.mm.extractionBaseUrl
       // / .extractionModel / .extractionApiKey win; when the base URL is unset,
@@ -178,6 +180,7 @@ router.post('/resolve', ...authed, async (req, res) => {
       slug: req.body.slug,
       decision: req.body.decision,
       new_text: req.body.new_text,
+      title: req.body.title, // MM-42 (BE-4): refile target subject
       quote: req.body.quote,
       reason: req.body.reason,
     });
