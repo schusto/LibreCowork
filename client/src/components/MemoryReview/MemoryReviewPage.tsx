@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
-import { mmState, MMPage } from './api';
+import { useDocumentTitle, useLocalize } from '~/hooks';
 import MMReviewPanel from './MMReviewPanel';
 import DetailRegion from './DetailRegion';
-import { useDocumentTitle, useLocalize } from '~/hooks';
+import { mmState, MMPage } from './api';
 
 /**
  * The routed MM review surface (/memory-review): a three-region shell.
@@ -28,7 +28,7 @@ function RegionPlaceholder({ title, body }: { title: string; body: string }) {
   return (
     <div
       data-testid="mm-region-placeholder"
-      className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/60 p-6 text-center"
+      className="border-border-light flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center"
     >
       <h3 className="text-text-primary text-sm font-medium">{title}</h3>
       <p className="text-text-secondary text-xs">{body}</p>
@@ -111,10 +111,7 @@ export default function MemoryReviewPage() {
 
       {/* Right: detail / lifecycle (MM-37). onResolved refreshes the center
           table via refreshKey. */}
-      <section
-        aria-label={localize('com_ui_mm_review_detail_title')}
-        className="min-h-0"
-      >
+      <section aria-label={localize('com_ui_mm_review_detail_title')} className="min-h-0">
         {selectedPage ? (
           <DetailRegion
             page={selectedPage}

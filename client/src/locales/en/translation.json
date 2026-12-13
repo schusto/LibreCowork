@@ -4155,5 +4155,17 @@
   "com_ui_mm_review_detail_refile_note_placeholder": "Optional note",
   "com_ui_mm_review_detail_refile_helper": "The fact stays true; it is moved to the selected subject without a rejection veto.",
   "com_ui_mm_review_detail_rows_title": "Ledger rows",
-  "com_ui_mm_review_detail_show_superseded": "Show superseded ({{count}})"
+  "com_ui_mm_review_detail_show_superseded": "Show superseded ({{count}})",
+  "com_ui_mm_review_drawer_loading": "Loading…",
+  "com_ui_mm_review_drawer_not_found": "Page not found.",
+  "com_ui_mm_review_drawer_status_label": "status: {{value}}",
+  "com_ui_mm_review_drawer_lifecycle_label": "lifecycle: {{value}}",
+  "com_ui_mm_review_drawer_facts_title": "Facts",
+  "com_ui_mm_review_drawer_facts_empty": "No facts.",
+  "com_ui_mm_review_drawer_ledger_title": "Ledger rows ({{count}})",
+  "com_ui_mm_review_drawer_ledger_empty": "No ledger rows.",
+  "com_ui_mm_review_drawer_attested": "attested",
+  "com_ui_mm_review_drawer_inferred": "inferred",
+  "com_ui_mm_review_detail_row_valid_from": "valid_from: {{date}}",
+  "com_ui_mm_review_detail_row_invalid_at": "invalid_at: {{date}}"
 }

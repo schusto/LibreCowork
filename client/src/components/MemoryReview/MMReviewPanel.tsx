@@ -1,25 +1,14 @@
 import { useMemo, useState, useEffect, useId, useCallback, useRef } from 'react';
+import { Button, FilterInput, TooltipAnchor, useToastContext } from '@librechat/client';
 import { Search, RefreshCw, Download, AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
-import {
-  Button,
-  FilterInput,
-  TooltipAnchor,
-  useToastContext,
-} from '@librechat/client';
+import type { ReactNode } from 'react';
+import type { TranslationKeys } from '~/hooks';
+import { mmState, mmPages, mmSearch, mmIngest, MMPage, MMSearchHit, MMState } from './api';
 import { PanelHeader, PanelContent } from '~/components/ui';
+import AssumptionsQueue from './AssumptionsQueue';
+import MMDetailDrawer from './MMDetailDrawer';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
-import {
-  mmState,
-  mmPages,
-  mmSearch,
-  mmIngest,
-  MMPage,
-  MMSearchHit,
-  MMState,
-} from './api';
-import MMDetailDrawer from './MMDetailDrawer';
-import AssumptionsQueue from './AssumptionsQueue';
 
 const LIFECYCLES = ['', 'assumption', 'confirmed', 'tombstone', 'superseded'];
 const STATUSES = ['', 'active', 'confirmed', 'draft', 'archived'];
@@ -85,7 +74,7 @@ function StateChip({ state }: { state?: MMState }) {
       className={cn(
         'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
         active
-          ? 'bg-success/15 text-success'
+          ? 'bg-status-success-subtle text-status-success'
           : 'bg-surface-hover text-text-secondary',
       )}
       title={
@@ -97,7 +86,7 @@ function StateChip({ state }: { state?: MMState }) {
       }
     >
       <span
-        className={cn('size-1.5 rounded-full', active ? 'bg-success' : 'bg-text-secondary')}
+        className={cn('size-1.5 rounded-full', active ? 'bg-status-success' : 'bg-text-secondary')}
       />
       {active ? localize('com_ui_mm_review_state_active') : localize('com_ui_mm_review_state_off')}
     </span>
@@ -125,14 +114,56 @@ function LifecycleChip({
       className={cn(
         'rounded-full border px-2 py-0.5 text-xs',
         active
-          ? 'border-border bg-surface-hover text-text-primary'
-          : 'border-border/60 text-text-secondary hover:bg-surface-hover',
+          ? 'border-border-light bg-surface-hover text-text-primary'
+          : 'border-border-light text-text-secondary hover:bg-surface-hover',
       )}
       onClick={() => onToggle(value)}
     >
-      {localize(`com_ui_mm_review_lifecycle_${value}`)} ({count})
+      {localize(`com_ui_mm_review_lifecycle_${value}` as TranslationKeys)} ({count})
     </button>
   );
+}
+
+/** Error / empty / table body of the pages panel; flat early returns instead
+ *  of a nested ternary (no-nested-ternary). */
+function PagesBody({
+  loadError,
+  isEmpty,
+  emptyKey,
+  onRetry,
+  children,
+}: {
+  loadError: string | null;
+  isEmpty: boolean;
+  emptyKey: TranslationKeys;
+  onRetry: () => void;
+  children: ReactNode;
+}) {
+  const localize = useLocalize();
+  if (loadError) {
+    return (
+      <div
+        data-testid="mm-pages-error"
+        role="alert"
+        className="border-border-light bg-surface-secondary m-2 rounded-md border p-3 text-center"
+      >
+        <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
+        <p className="text-text-primary text-sm">{localize('com_ui_mm_review_load_failed')}</p>
+        <p className="text-text-secondary mt-1 text-xs">{loadError}</p>
+        <Button size="sm" variant="outline" className="mt-2" onClick={onRetry}>
+          {localize('com_ui_mm_review_retry')}
+        </Button>
+      </div>
+    );
+  }
+  if (isEmpty) {
+    return (
+      <div className="flex h-full items-center justify-center p-4 text-center">
+        <p className="text-text-secondary text-sm">{localize(emptyKey)}</p>
+      </div>
+    );
+  }
+  return <>{children}</>;
 }
 
 export default function MMReviewPanel({
@@ -168,12 +199,18 @@ export default function MMReviewPanel({
   const [queueCount, setQueueCount] = useState(0);
 
   const loadState = () => {
-    mmState().then(setState).catch(() => setState(undefined));
+    mmState()
+      .then(setState)
+      .catch(() => setState(undefined));
   };
 
   const loadPages = useCallback(() => {
     setLoading(true);
-    mmPages({ lifecycle: lifecycleFilter || undefined, status: statusFilter || undefined, limit: 200 })
+    mmPages({
+      lifecycle: lifecycleFilter || undefined,
+      status: statusFilter || undefined,
+      limit: 200,
+    })
       .then((res) => {
         setPages(res.pages ?? []);
         setTotal(res.total ?? 0);
@@ -192,9 +229,8 @@ export default function MMReviewPanel({
   }, []);
 
   useEffect(() => {
-    loadPages();
     // refreshKey is an external reload trigger; its value is not read here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    loadPages();
   }, [loadPages, refreshKey]);
 
   const handleSearch = () => {
@@ -250,7 +286,9 @@ export default function MMReviewPanel({
     if (searchHits) {
       const bySlug = new Map(allPages.map((p) => [p.slug, p]));
       base = searchHits
-        .map((h) => bySlug.get(h.slug ?? '') ?? ({ slug: h.slug ?? h.id, subject: h.name } as MMPage))
+        .map(
+          (h) => bySlug.get(h.slug ?? '') ?? ({ slug: h.slug ?? h.id, subject: h.name } as MMPage),
+        )
         .filter((p) => p.slug);
     } else {
       base = pages;
@@ -370,7 +408,7 @@ export default function MMReviewPanel({
             </Button>
           )}
           <select
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs"
+            className="border-border-light bg-surface-secondary h-8 rounded-md border px-2 text-xs"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             aria-label={localize('com_ui_mm_review_status_filter')}
@@ -378,13 +416,13 @@ export default function MMReviewPanel({
             {STATUSES.map((s) => (
               <option key={s} value={s}>
                 {s
-                  ? localize(`com_ui_mm_review_status_${s}`)
+                  ? localize(`com_ui_mm_review_status_${s}` as TranslationKeys)
                   : localize('com_ui_mm_review_status_any')}
               </option>
             ))}
           </select>
           <select
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs"
+            className="border-border-light bg-surface-secondary h-8 rounded-md border px-2 text-xs"
             value={lifecycleFilter}
             onChange={(e) => setLifecycleFilter(e.target.value)}
             aria-label={localize('com_ui_mm_review_lifecycle_filter')}
@@ -392,13 +430,13 @@ export default function MMReviewPanel({
             {LIFECYCLES.map((l) => (
               <option key={l} value={l}>
                 {l
-                  ? localize(`com_ui_mm_review_lifecycle_${l}`)
+                  ? localize(`com_ui_mm_review_lifecycle_${l}` as TranslationKeys)
                   : localize('com_ui_mm_review_lifecycle_any')}
               </option>
             ))}
           </select>
           <select
-            className="h-8 rounded-md border border-border bg-surface px-2 text-xs"
+            className="border-border-light bg-surface-secondary h-8 rounded-md border px-2 text-xs"
             value={stalenessFilter}
             onChange={(e) => setStalenessFilter(e.target.value as StalenessFilter)}
             aria-label={localize('com_ui_mm_review_staleness_filter')}
@@ -409,10 +447,10 @@ export default function MMReviewPanel({
               </option>
             ))}
           </select>
-          <span className="ms-auto text-xs text-text-secondary">
+          <span className="text-text-secondary ms-auto text-xs">
             {searchHits
-              ? localize('com_ui_mm_review_hits', { count: String(displayed.length) })
-              : localize('com_ui_mm_review_pages_count', { count: String(total) })}
+              ? localize('com_ui_mm_review_hits', { count: displayed.length })
+              : localize('com_ui_mm_review_pages_count', { count: total })}
           </span>
         </div>
         {/* Legend chips: toggle the lifecycle filter, with per-lifecycle counts. */}
@@ -434,10 +472,10 @@ export default function MMReviewPanel({
       </PanelHeader>
 
       {/* Assumptions queue (m4): above the table, collapsible. */}
-      <div className="border-b border-border/50">
+      <div className="border-border-light border-b">
         <button
           type="button"
-          className="text-text-secondary flex w-full items-center gap-1 px-3 py-1.5 text-xs font-medium hover:text-text-primary"
+          className="text-text-secondary hover:text-text-primary flex w-full items-center gap-1 px-3 py-1.5 text-xs font-medium"
           aria-expanded={!queueCollapsed}
           onClick={() => setQueueCollapsed((v) => !v)}
         >
@@ -446,7 +484,7 @@ export default function MMReviewPanel({
           ) : (
             <ChevronDown className="size-3.5" aria-hidden="true" />
           )}
-          {localize('com_ui_mm_review_assumptions_title', { count: String(queueCount) })}
+          {localize('com_ui_mm_review_assumptions_title', { count: queueCount })}
         </button>
         {!queueCollapsed && (
           <div className="max-h-48 overflow-y-auto">
@@ -455,44 +493,41 @@ export default function MMReviewPanel({
         )}
       </div>
 
-      <PanelContent isLoading={loading} className="px-3 pb-3">
-        {loadError ? (
-          <div
-            data-testid="mm-pages-error"
-            role="alert"
-            className="m-2 rounded-md border border-border bg-surface p-3 text-center"
-          >
-            <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
-            <p className="text-text-primary text-sm">{localize('com_ui_mm_review_load_failed')}</p>
-            <p className="text-text-secondary mt-1 text-xs">{loadError}</p>
-            <Button
-              size="sm"
-              variant="outline"
-              className="mt-2"
-              onClick={() => {
-                loadState();
-                loadPages();
-              }}
-            >
-              {localize('com_ui_mm_review_retry')}
-            </Button>
+      <PanelContent
+        isLoading={loading}
+        skeleton={
+          <div className="space-y-2 p-3" aria-hidden="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="bg-surface-tertiary h-10 animate-pulse rounded-md" />
+            ))}
           </div>
-        ) : displayed.length === 0 ? (
-          <div className="flex h-full items-center justify-center p-4 text-center">
-            <p className="text-text-secondary text-sm">
-              {searchHits
-                ? localize('com_ui_mm_review_no_matches')
-                : localize('com_ui_mm_review_no_pages')}
-            </p>
-          </div>
-        ) : (
+        }
+        className="px-3 pb-3"
+      >
+        <PagesBody
+          loadError={loadError}
+          isEmpty={displayed.length === 0}
+          emptyKey={searchHits ? 'com_ui_mm_review_no_matches' : 'com_ui_mm_review_no_pages'}
+          onRetry={() => {
+            loadState();
+            loadPages();
+          }}
+        >
           <table className="w-full text-left text-sm">
             <thead className="text-text-secondary text-xs">
               <tr>
-                <th className="py-1.5 pe-2 font-medium">{localize('com_ui_mm_review_col_subject')}</th>
-                <th className="py-1.5 pe-2 font-medium">{localize('com_ui_mm_review_col_status')}</th>
-                <th className="py-1.5 pe-2 font-medium">{localize('com_ui_mm_review_col_lifecycle')}</th>
-                <th className="py-1.5 pe-2 font-medium">{localize('com_ui_mm_review_col_facts')}</th>
+                <th className="py-1.5 pe-2 font-medium">
+                  {localize('com_ui_mm_review_col_subject')}
+                </th>
+                <th className="py-1.5 pe-2 font-medium">
+                  {localize('com_ui_mm_review_col_status')}
+                </th>
+                <th className="py-1.5 pe-2 font-medium">
+                  {localize('com_ui_mm_review_col_lifecycle')}
+                </th>
+                <th className="py-1.5 pe-2 font-medium">
+                  {localize('com_ui_mm_review_col_facts')}
+                </th>
                 <th className="py-1.5 font-medium">{localize('com_ui_mm_review_col_staleness')}</th>
               </tr>
             </thead>
@@ -501,7 +536,7 @@ export default function MMReviewPanel({
                 <tr
                   key={p.slug}
                   data-testid={`mm-page-row-${p.slug}`}
-                  className="cursor-pointer border-t border-border/50 hover:bg-surface-hover"
+                  className="border-border-light hover:bg-surface-hover cursor-pointer border-t"
                   onClick={() => handleRowClick(p)}
                 >
                   <td className="py-1.5 pe-2">
@@ -510,7 +545,9 @@ export default function MMReviewPanel({
                   </td>
                   <td className="py-1.5 pe-2 text-xs">{(p.status as string) || '—'}</td>
                   <td className="py-1.5 pe-2 text-xs">{(p.lifecycle as string) || '—'}</td>
-                  <td className="py-1.5 pe-2 text-xs">{Array.isArray(p.facts) ? p.facts.length : 0}</td>
+                  <td className="py-1.5 pe-2 text-xs">
+                    {Array.isArray(p.facts) ? p.facts.length : 0}
+                  </td>
                   <td className="py-1.5 text-xs">
                     {localize(`com_ui_mm_review_staleness_${stalenessOf(p)}`)}
                   </td>
@@ -518,7 +555,7 @@ export default function MMReviewPanel({
               ))}
             </tbody>
           </table>
-        )}
+        </PagesBody>
       </PanelContent>
 
       {/* Fallback drawer: only when the routed page provides no onSelectRow. */}

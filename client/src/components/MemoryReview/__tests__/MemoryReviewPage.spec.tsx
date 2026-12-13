@@ -1,6 +1,7 @@
+/* eslint-disable i18next/no-literal-string -- Test harness controls are not product UI. */
 import React from 'react';
-import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { render, screen } from '@testing-library/react';
 import MemoryReviewPage from '../MemoryReviewPage';
 import { mmState, MMPage } from '../api';
 
@@ -122,9 +123,7 @@ describe('MemoryReviewPage shell', () => {
 
   it('re-probes when Retry is pressed from the disabled state', async () => {
     mockMmState
-      .mockRejectedValueOnce(
-        Object.assign(new Error('Not Found'), { response: { status: 404 } }),
-      )
+      .mockRejectedValueOnce(Object.assign(new Error('Not Found'), { response: { status: 404 } }))
       .mockResolvedValueOnce({ mmEnabled: true, upstreamReadable: true });
     render(<MemoryReviewPage />);
 

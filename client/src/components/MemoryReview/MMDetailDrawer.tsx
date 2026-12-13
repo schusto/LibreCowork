@@ -1,21 +1,32 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button, useToastContext } from '@librechat/client';
-import { useLocalize } from '~/hooks';
 import { mmPage, mmResolve, MMPage, MMRow } from './api';
+import { useLocalize } from '~/hooks';
 
 /**
  * Detail drawer for one page: its facts, its ledger rows, and the lifecycle
  * actions (confirm / reject / correct). Correct opens an inline editor that
  * submits the user's own wording as the attested replacement (new_text).
  */
-export default function MMDetailDrawer({
-  slug,
-  onClose,
-}: {
-  slug: string;
-  onClose: () => void;
-}) {
+/** Loading / not-found states as flat early returns; keeps the drawer body's
+ *  single condition free of nesting. */
+function DrawerState({ loading, notFound }: { loading: boolean; notFound: boolean }) {
+  const localize = useLocalize();
+  if (loading) {
+    return (
+      <p className="text-text-secondary text-sm">{localize('com_ui_mm_review_drawer_loading')}</p>
+    );
+  }
+  if (notFound) {
+    return (
+      <p className="text-text-secondary text-sm">{localize('com_ui_mm_review_drawer_not_found')}</p>
+    );
+  }
+  return null;
+}
+
+export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClose: () => void }) {
   const localize = useLocalize();
   const { showToast } = useToastContext();
   const [page, setPage] = useState<MMPage | null>(null);
@@ -43,7 +54,10 @@ export default function MMDetailDrawer({
     setBusy(true);
     mmResolve({ slug, decision, ...extra })
       .then(() => {
-        showToast({ message: `${decision} applied`, status: 'success' });
+        showToast({
+          message: localize('com_ui_mm_review_assumption_applied', { decision }),
+          status: 'success',
+        });
         setCorrecting(false);
         setNewText('');
         // reload the drawer
@@ -52,50 +66,68 @@ export default function MMDetailDrawer({
           setRows(res.rows ?? []);
         });
       })
-      .catch((e) => showToast({ message: `${decision} failed: ${e?.message ?? e}`, status: 'error' }))
+      .catch((e) =>
+        showToast({
+          message: localize('com_ui_mm_review_assumption_failed', {
+            decision,
+            error: (e?.message as string) ?? String(e),
+          }),
+          status: 'error',
+        }),
+      )
       .finally(() => setBusy(false));
   };
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
       <div
-        className="h-full w-full max-w-md overflow-y-auto bg-surface p-4 shadow-xl"
+        className="bg-surface-secondary h-full w-full max-w-md overflow-y-auto p-4 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-start justify-between">
           <div>
-            <h2 className="text-base font-semibold">
-              {(page?.subject as string) || slug}
-            </h2>
+            <h2 className="text-base font-semibold">{(page?.subject as string) || slug}</h2>
             <p className="text-text-secondary text-xs">{slug}</p>
           </div>
-          <Button variant="ghost" size="icon" className="size-8" onClick={onClose} aria-label="Close">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            onClick={onClose}
+            aria-label={localize('com_ui_mm_review_detail_close')}
+          >
             <X className="size-4" />
           </Button>
         </div>
 
-        {loading ? (
-          <p className="text-text-secondary text-sm">Loading…</p>
-        ) : !page ? (
-          <p className="text-text-secondary text-sm">Page not found.</p>
-        ) : (
+        {(loading || !page) && <DrawerState loading={loading} notFound={!page} />}
+        {!loading && page && (
           <>
             <div className="mb-3 flex flex-wrap gap-1 text-xs">
-              <span className="rounded bg-surface-hover px-2 py-0.5">
-                status: {(page.status as string) || '—'}
+              <span className="bg-surface-hover rounded px-2 py-0.5">
+                {localize('com_ui_mm_review_drawer_status_label', {
+                  value: (page.status as string) || '—',
+                })}
               </span>
-              <span className="rounded bg-surface-hover px-2 py-0.5">
-                lifecycle: {(page.lifecycle as string) || '—'}
+              <span className="bg-surface-hover rounded px-2 py-0.5">
+                {localize('com_ui_mm_review_drawer_lifecycle_label', {
+                  value: (page.lifecycle as string) || '—',
+                })}
               </span>
             </div>
 
             {/* Actions */}
             <div className="mb-4 flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => resolve('confirm')}>
-                Confirm
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => resolve('confirm')}
+              >
+                {localize('com_ui_mm_review_assumption_confirm')}
               </Button>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => resolve('reject')}>
-                Reject
+                {localize('com_ui_mm_review_assumption_reject')}
               </Button>
               <Button
                 size="sm"
@@ -103,18 +135,18 @@ export default function MMDetailDrawer({
                 disabled={busy}
                 onClick={() => setCorrecting((v) => !v)}
               >
-                Correct
+                {localize('com_ui_mm_review_assumption_correct')}
               </Button>
             </div>
 
             {correcting && (
               <div className="mb-4">
                 <label className="mb-1 block text-xs font-medium" htmlFor="mm-correct-text">
-                  Corrected wording (your own words, attested)
+                  {localize('com_ui_mm_review_detail_correct_label')}
                 </label>
                 <textarea
                   id="mm-correct-text"
-                  className="h-20 w-full rounded-md border border-border bg-background p-2 text-sm"
+                  className="border-border-light bg-surface-primary h-20 w-full rounded-md border p-2 text-sm"
                   value={newText}
                   onChange={(e) => setNewText(e.target.value)}
                 />
@@ -124,35 +156,41 @@ export default function MMDetailDrawer({
                   disabled={busy || !newText.trim()}
                   onClick={() => resolve('correct', { new_text: newText.trim() })}
                 >
-                  Apply correction
+                  {localize('com_ui_mm_review_assumption_apply_correction')}
                 </Button>
               </div>
             )}
 
             {/* Facts */}
-            <h3 className="mb-1 text-xs font-semibold uppercase text-text-secondary">Facts</h3>
+            <h3 className="text-text-secondary mb-1 text-xs font-semibold uppercase">
+              {localize('com_ui_mm_review_drawer_facts_title')}
+            </h3>
             <ul className="mb-4 space-y-1">
               {(page.facts ?? []).map((f, i) => (
-                <li key={i} className="rounded bg-surface-hover p-2 text-sm">
+                <li key={i} className="bg-surface-hover rounded p-2 text-sm">
                   {(f.statement as string) || (f.lesson as string) || JSON.stringify(f)}
                 </li>
               ))}
               {(page.facts ?? []).length === 0 && (
-                <li className="text-text-secondary text-sm">No facts.</li>
+                <li className="text-text-secondary text-sm">
+                  {localize('com_ui_mm_review_drawer_facts_empty')}
+                </li>
               )}
             </ul>
 
             {/* Ledger rows */}
-            <h3 className="mb-1 text-xs font-semibold uppercase text-text-secondary">
-              Ledger rows ({rows.length})
+            <h3 className="text-text-secondary mb-1 text-xs font-semibold uppercase">
+              {localize('com_ui_mm_review_drawer_ledger_title', { count: rows.length })}
             </h3>
             <ul className="space-y-1">
               {rows.map((r) => (
-                <li key={r.id} className="rounded border border-border/50 p-2 text-xs">
+                <li key={r.id} className="border-border-light rounded border p-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-text-secondary">{r.id.slice(0, 8)}</span>
+                    <span className="text-text-secondary font-mono">{r.id.slice(0, 8)}</span>
                     <span>
-                      {r.attested ? 'attested' : 'inferred'}
+                      {r.attested
+                        ? localize('com_ui_mm_review_drawer_attested')
+                        : localize('com_ui_mm_review_drawer_inferred')}
                       {r.lifecycle ? ` · ${r.lifecycle}` : ''}
                     </span>
                   </div>
@@ -162,7 +200,9 @@ export default function MMDetailDrawer({
                 </li>
               ))}
               {rows.length === 0 && (
-                <li className="text-text-secondary text-sm">No ledger rows.</li>
+                <li className="text-text-secondary text-sm">
+                  {localize('com_ui_mm_review_drawer_ledger_empty')}
+                </li>
               )}
             </ul>
           </>

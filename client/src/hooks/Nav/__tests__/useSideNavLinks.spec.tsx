@@ -1,10 +1,13 @@
 import React from 'react';
-import { renderHook } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { renderHook } from '@testing-library/react';
+import {
+  useHasAccess,
+  useMCPServerManager,
+  useAgentCapabilities,
+  useGetAgentsConfig,
+} from '~/hooks';
 import useSideNavLinks from '../useSideNavLinks';
-import { useHasAccess } from '~/hooks';
-import { useAgentCapabilities, useGetAgentsConfig } from '~/hooks/Agents';
-import { useMCPServerManager } from '~/hooks/MCP';
 
 jest.mock('~/hooks', () => ({
   useHasAccess: jest.fn(),
@@ -30,8 +33,8 @@ const mockUseAgentCapabilities = useAgentCapabilities as jest.Mock;
 function mockAccess(memoriesUse: boolean, memoriesRead: boolean) {
   mockUseHasAccess.mockImplementation(
     ({ permissionType, permission }: { permissionType: string; permission: string }) => {
-      if (permissionType === 'memories') {
-        return permission === 'use' ? memoriesUse : memoriesRead;
+      if (permissionType === 'MEMORIES') {
+        return permission === 'USE' ? memoriesUse : memoriesRead;
       }
       return false;
     },

@@ -1,8 +1,8 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import DetailRegion from '../DetailRegion';
+import { render, screen, waitFor } from '@testing-library/react';
 import { mmPage, mmAssumptions, mmResolve } from '../api';
+import DetailRegion from '../DetailRegion';
 
 jest.mock('../api', () => ({
   mmPage: jest.fn(),
@@ -24,7 +24,13 @@ jest.mock('@librechat/client', () => ({
     'aria-label'?: string;
     'data-testid'?: string;
   }) => (
-    <button type="button" aria-label={ariaLabel} disabled={disabled} data-testid={testId} onClick={onClick}>
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      disabled={disabled}
+      data-testid={testId}
+      onClick={onClick}
+    >
       {children}
     </button>
   ),
@@ -81,7 +87,10 @@ describe('DetailRegion', () => {
   });
 
   it('shows the quote-missing note when no ledger row carries a quote', async () => {
-    mockMmPage.mockResolvedValue({ page, rows: [{ id: 'other', lesson: 'x', lifecycle: 'confirmed' }] });
+    mockMmPage.mockResolvedValue({
+      page,
+      rows: [{ id: 'other', lesson: 'x', lifecycle: 'confirmed' }],
+    });
     render(<DetailRegion page={page} onClose={jest.fn()} />);
     await screen.findByTestId('mm-assumption-card-a1');
     expect(screen.getByTestId('mm-quote-missing')).toBeInTheDocument();
@@ -104,6 +113,7 @@ describe('DetailRegion', () => {
 
   /** Reject must show the tombstone-consequence step BEFORE calling resolve. */
   it('requires confirmation before rejecting', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
     render(<DetailRegion page={page} onClose={jest.fn()} />);
     await screen.findByTestId('mm-assumption-card-a1');
 
@@ -122,6 +132,7 @@ describe('DetailRegion', () => {
 
   /** Correct requires non-empty text and passes new_text (+ quote when present). */
   it('requires non-empty text before applying a correction', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
     render(<DetailRegion page={page} onClose={jest.fn()} />);
     await screen.findByTestId('mm-assumption-card-a1');
 
@@ -129,7 +140,10 @@ describe('DetailRegion', () => {
     const apply = screen.getByTestId('mm-correct-apply-a1');
     expect(apply).toBeDisabled();
 
-    await userEvent.type(screen.getByPlaceholderText('com_ui_mm_review_assumption_correct_placeholder'), 'new wording');
+    await userEvent.type(
+      screen.getByPlaceholderText('com_ui_mm_review_assumption_correct_placeholder'),
+      'new wording',
+    );
     expect(apply).not.toBeDisabled();
     await userEvent.click(apply);
     await waitFor(() =>

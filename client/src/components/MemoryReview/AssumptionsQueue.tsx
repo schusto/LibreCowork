@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, useToastContext } from '@librechat/client';
-import { useLocalize } from '~/hooks';
 import { mmAssumptions, mmResolve, MMAssumption } from './api';
+import { useLocalize } from '~/hooks';
 
 /**
  * Assumptions review queue: every lifecycle=assumption row awaiting
@@ -101,16 +101,16 @@ export default function AssumptionsQueue({
         const k = keyOf(a);
         const text = (a.text as string) || (a.statement as string) || k;
         return (
-          <li key={k} className="rounded-md border border-border/50 p-2">
+          <li key={k} className="border-border-light rounded-md border p-2">
             <div className="text-sm">{text}</div>
-            <div className="mt-1 flex items-center gap-2 text-xs text-text-secondary">
+            <div className="text-text-secondary mt-1 flex items-center gap-2 text-xs">
               <span>
                 {localize('com_ui_mm_review_assumption_sources', {
-                  count: String(a.sources ?? 1),
+                  count: a.sources ?? 1,
                 })}
               </span>
               {a.ready_to_promote && (
-                <span className="rounded bg-success/15 px-1.5 py-0.5 text-success">
+                <span className="bg-status-success-subtle text-status-success rounded px-1.5 py-0.5">
                   {localize('com_ui_mm_review_assumption_two_source_ready')}
                 </span>
               )}
@@ -144,7 +144,7 @@ export default function AssumptionsQueue({
             {correctingId === k && (
               <div className="mt-2">
                 <textarea
-                  className="h-16 w-full rounded-md border border-border bg-background p-2 text-sm"
+                  className="border-border-light bg-surface-primary h-16 w-full rounded-md border p-2 text-sm"
                   placeholder={localize('com_ui_mm_review_assumption_correct_placeholder')}
                   value={newText}
                   onChange={(e) => setNewText(e.target.value)}

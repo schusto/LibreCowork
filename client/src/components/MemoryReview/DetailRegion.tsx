@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { Button, Spinner, useToastContext } from '@librechat/client';
+import { mmAssumptions, mmPage, mmResolve, MMAssumption, MMPage, MMRow } from './api';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
-import { mmAssumptions, mmPage, mmResolve, MMAssumption, MMPage, MMRow } from './api';
 
 /**
  * Right-hand detail / lifecycle region (MM-37 / UI-3).
@@ -180,7 +180,7 @@ export default function DetailRegion({
   return (
     <div
       data-testid="mm-detail-region"
-      className="flex h-full flex-col gap-3 overflow-y-auto rounded-lg border border-border/60 p-4"
+      className="border-border-light flex h-full flex-col gap-3 overflow-y-auto rounded-lg border p-4"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
@@ -216,7 +216,7 @@ export default function DetailRegion({
         <div
           data-testid="mm-detail-error"
           role="alert"
-          className="rounded-md border border-border bg-surface p-3 text-center"
+          className="border-border-light bg-surface-secondary rounded-md border p-3 text-center"
         >
           <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
           <p className="text-text-primary text-sm">
@@ -250,7 +250,7 @@ export default function DetailRegion({
                 <li
                   key={key}
                   data-testid={`mm-assumption-card-${key}`}
-                  className="rounded-md border border-border/50 p-2"
+                  className="border-border-light rounded-md border p-2"
                 >
                   <p className="text-sm">{statement}</p>
 
@@ -259,7 +259,7 @@ export default function DetailRegion({
                     <span className="text-text-secondary">
                       {localize('com_ui_mm_review_detail_kind')}
                     </span>
-                    <span className="rounded-full bg-surface-hover px-1.5 py-0.5">
+                    <span className="bg-surface-hover rounded-full px-1.5 py-0.5">
                       {localize('com_ui_mm_review_detail_kind_assumption')}
                     </span>
                     <span className="text-text-secondary">
@@ -267,7 +267,7 @@ export default function DetailRegion({
                     </span>
                     <span
                       data-testid={`mm-lifecycle-chip-${a.lifecycle ?? 'unknown'}`}
-                      className="rounded-full bg-surface-hover px-1.5 py-0.5"
+                      className="bg-surface-hover rounded-full px-1.5 py-0.5"
                     >
                       {a.lifecycle ?? '—'}
                     </span>
@@ -285,7 +285,7 @@ export default function DetailRegion({
                   {/* provenance: two-source ready vs single-source */}
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                     {a.ready_to_promote ? (
-                      <span className="rounded bg-success/15 px-1.5 py-0.5 text-success">
+                      <span className="bg-status-success-subtle text-status-success rounded px-1.5 py-0.5">
                         {localize('com_ui_mm_review_detail_two_source_ready')}
                       </span>
                     ) : (
@@ -296,7 +296,7 @@ export default function DetailRegion({
                     {a.seen_in && a.seen_in.length > 0 && (
                       <span className="text-text-secondary">
                         {localize('com_ui_mm_review_detail_seen_in', {
-                          count: String(a.seen_in.length),
+                          count: a.seen_in.length,
                         })}
                       </span>
                     )}
@@ -327,7 +327,7 @@ export default function DetailRegion({
                   {quote ? (
                     <blockquote
                       data-testid="mm-source-quote"
-                      className="border-border mt-2 border-s-2 ps-2 text-xs italic"
+                      className="border-border-light mt-2 border-s-2 ps-2 text-xs italic"
                     >
                       {quote}
                     </blockquote>
@@ -381,13 +381,13 @@ export default function DetailRegion({
                   {cardUi.confirmingReject && (
                     <div
                       data-testid={`mm-reject-confirm-${key}`}
-                      className="mt-2 rounded-md border border-border bg-surface p-2"
+                      className="border-border-light bg-surface-secondary mt-2 rounded-md border p-2"
                     >
                       <p className="text-text-primary text-xs">
                         {localize('com_ui_mm_review_detail_reject_confirm')}
                       </p>
                       <textarea
-                        className="mt-1 h-12 w-full rounded-md border border-border bg-background p-1.5 text-xs"
+                        className="border-border-light bg-surface-primary mt-1 h-12 w-full rounded-md border p-1.5 text-xs"
                         placeholder={localize('com_ui_mm_review_detail_reject_reason_placeholder')}
                         value={cardUi.rejectReason ?? ''}
                         onChange={(e) => patchUi(key, { rejectReason: e.target.value })}
@@ -427,7 +427,7 @@ export default function DetailRegion({
                   {cardUi.correcting && (
                     <div
                       data-testid={`mm-correct-editor-${key}`}
-                      className="mt-2 rounded-md border border-border bg-surface p-2"
+                      className="border-border-light bg-surface-secondary mt-2 rounded-md border p-2"
                     >
                       <label className="text-text-primary block text-xs font-medium">
                         {localize('com_ui_mm_review_detail_correct_label')}
@@ -436,7 +436,7 @@ export default function DetailRegion({
                         {localize('com_ui_mm_review_detail_correct_helper')}
                       </p>
                       <textarea
-                        className="mt-1 h-16 w-full rounded-md border border-border bg-background p-1.5 text-xs"
+                        className="border-border-light bg-surface-primary mt-1 h-16 w-full rounded-md border p-1.5 text-xs"
                         placeholder={localize('com_ui_mm_review_assumption_correct_placeholder')}
                         value={cardUi.newText ?? ''}
                         onChange={(e) => patchUi(key, { newText: e.target.value })}
@@ -462,7 +462,7 @@ export default function DetailRegion({
                   {cardUi.refileOpen && (
                     <div
                       data-testid={`mm-refile-panel-${key}`}
-                      className="mt-2 rounded-md border border-border bg-surface p-2"
+                      className="border-border-light bg-surface-secondary mt-2 rounded-md border p-2"
                     >
                       <label className="text-text-primary block text-xs font-medium">
                         {localize('com_ui_mm_review_detail_refile_subject_label')}
@@ -471,7 +471,7 @@ export default function DetailRegion({
                         {localize('com_ui_mm_review_detail_refile_helper')}
                       </p>
                       <select
-                        className="mt-1 h-7 w-full rounded-md border border-border bg-background px-1.5 text-xs"
+                        className="border-border-light bg-surface-primary mt-1 h-7 w-full rounded-md border px-1.5 text-xs"
                         value={cardUi.refileSubject ?? ''}
                         onChange={(e) => patchUi(key, { refileSubject: e.target.value })}
                       >
@@ -483,7 +483,7 @@ export default function DetailRegion({
                         ))}
                       </select>
                       <input
-                        className="mt-1 h-7 w-full rounded-md border border-border bg-background px-1.5 text-xs"
+                        className="border-border-light bg-surface-primary mt-1 h-7 w-full rounded-md border px-1.5 text-xs"
                         placeholder={localize('com_ui_mm_review_detail_refile_note_placeholder')}
                         value={cardUi.refileNote ?? ''}
                         onChange={(e) => patchUi(key, { refileNote: e.target.value })}
@@ -496,7 +496,9 @@ export default function DetailRegion({
                         onClick={() =>
                           act(a, 'refile', {
                             title: (cardUi.refileSubject ?? '').trim(),
-                            ...(cardUi.refileNote?.trim() ? { reason: cardUi.refileNote.trim() } : {}),
+                            ...(cardUi.refileNote?.trim()
+                              ? { reason: cardUi.refileNote.trim() }
+                              : {}),
                           })
                         }
                       >
@@ -511,7 +513,7 @@ export default function DetailRegion({
 
           {/* ledger rows, superseded hidden behind a labelled toggle */}
           {pageRows.length > 0 && (
-            <div className="border-t border-border/50 pt-2">
+            <div className="border-border-light border-t pt-2">
               <h4 className="text-text-secondary text-xs font-medium">
                 {localize('com_ui_mm_review_detail_rows_title')}
               </h4>
@@ -523,7 +525,7 @@ export default function DetailRegion({
                       key={r.id}
                       data-testid={`mm-row-${r.id}`}
                       className={cn(
-                        'rounded-md border border-border/40 p-1.5 text-xs',
+                        'border-border-light rounded-md border p-1.5 text-xs',
                         superseded && 'opacity-50',
                       )}
                     >
@@ -537,8 +539,20 @@ export default function DetailRegion({
                           </span>
                         )}
                         {r.date && <span>{r.date}</span>}
-                        {r.valid_from && <span>valid_from: {r.valid_from}</span>}
-                        {r.invalid_at && <span>invalid_at: {r.invalid_at}</span>}
+                        {r.valid_from && (
+                          <span>
+                            {localize('com_ui_mm_review_detail_row_valid_from', {
+                              date: r.valid_from,
+                            })}
+                          </span>
+                        )}
+                        {r.invalid_at && (
+                          <span>
+                            {localize('com_ui_mm_review_detail_row_invalid_at', {
+                              date: r.invalid_at,
+                            })}
+                          </span>
+                        )}
                       </div>
                     </li>
                   );
@@ -549,11 +563,11 @@ export default function DetailRegion({
                   type="button"
                   data-testid="mm-superseded-toggle"
                   aria-pressed={showSuperseded}
-                  className="text-text-secondary mt-2 text-xs underline hover:text-text-primary"
+                  className="text-text-secondary hover:text-text-primary mt-2 text-xs underline"
                   onClick={() => setShowSuperseded((v) => !v)}
                 >
                   {localize('com_ui_mm_review_detail_show_superseded', {
-                    count: String(supersededCount),
+                    count: supersededCount,
                   })}
                 </button>
               )}

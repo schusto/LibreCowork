@@ -97,8 +97,7 @@ export const mmPages = (params: {
   lifecycle?: string;
   limit?: number;
   offset?: number;
-}): Promise<{ pages: MMPage[]; total: number }> =>
-  request.get(`/api/mm-memory/pages${qs(params)}`);
+}): Promise<{ pages: MMPage[]; total: number }> => request.get(`/api/mm-memory/pages${qs(params)}`);
 
 export const mmPage = (slug: string): Promise<{ page: MMPage; rows: MMRow[] }> =>
   request.get(`/api/mm-memory/page${qs({ slug })}`);
