@@ -32,8 +32,9 @@ export interface MMRow {
   provenance?: { type?: string; name?: string };
   valid_from?: string;
   invalid_at?: string;
-  /** Source quote carried by the ledger row, when the row has one. The
-   *  assumptions endpoint does NOT return this field; it only arrives here. */
+  /** Source quote carried by the ledger row, when the row has one.
+   *  (Since MM-43 / BE-5 the assumptions endpoint also carries it on
+   *  MMAssumption when the ledger row has one.) */
   quote?: string;
   /** Row date stamp (ledger rows carry `date`; MMRow leaves it open). */
   date?: string;
@@ -73,6 +74,10 @@ export interface MMAssumption {
   sources?: number;
   seen_in?: string[];
   ready_to_promote?: boolean;
+  /** Source quote from the ledger row, carried by the endpoint when the row
+   *  has one (MM-43 / BE-5). Absent when no row in the group carries a
+   *  quote: absent means never observed, never fabricated. */
+  quote?: string;
   [key: string]: unknown;
 }
 

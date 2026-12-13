@@ -13,17 +13,21 @@ import { mmAssumptions, mmPage, mmResolve, MMAssumption, MMPage, MMRow } from '.
  *   - GET /api/mm-memory/page?slug=...  -> the page's ledger rows (bi-temporal
  *     fields, the source quote, superseded shadows)
  *   - POST /api/mm-memory/assumptions   -> assumption entries whose slug
- *     matches the selected page (the endpoint returns no per-row quote, so a
- *     quote is only ever shown when the ledger row carries it; otherwise the
- *     UI says so instead of inventing one)
+ *     matches the selected page (since MM-43 / BE-5 the endpoint carries the
+ *     source quote when the ledger row has one; this component still sources
+ *     the quote from the /page ledger rows, unchanged, and says so instead of
+ *     inventing one when no row carries it)
  *
  * Selection contract from MM-36 is preserved: { page, onClose }; onResolved
  * fires after every successful resolve so the host can refresh the center
  * table.
  *
  * Honest-gap notes (do NOT "fix" in the UI):
- *   - quote: list_assumptions does not return quotes; mm-quote-missing is
- *     rendered explicitly, never a fabricated quote.
+ *   - quote: mm-quote-missing is rendered explicitly, never a fabricated
+ *     quote. (MM-43 / BE-5: list_assumptions now carries the quote when the
+ *     ledger row has one; rewiring this component to read it from the
+ *     assumptions payload was deliberately NOT done here, the card only
+ *     required the payload to carry it.)
  *
  * MM-42 (BE-4): the refile action is live. POST /resolve accepts
  * decision=refile with a title (the target subject); the submit wires through

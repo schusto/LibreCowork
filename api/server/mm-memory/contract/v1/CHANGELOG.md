@@ -9,6 +9,18 @@ field, narrowing a type or enum, making an optional field required, changing a f
 meaning. Additive changes are non-breaking within a major version but still get a note.
 Receivers ignore unknown fields; producers never emit them.
 
+## v1.3.1 — 2026-12-14 (additive, non-breaking; note-only)
+
+- No schema change: the assumptions payload is a Product-B tool output, not a
+  contract schema (the contract types LedgerRow/PageProjection/SearchHit/... are
+  untouched). MM-43 / card BE-5 adds an optional `quote` string to the rows
+  returned by `list_assumptions`, carried verbatim from the ledger row when the
+  row has one and OMITTED (never null, never fabricated) when it does not.
+  Precedent for the patch number: v1.0.1 set it for a non-schema,
+  behaviour-level fix; v1.1.0/v1.2.0/v1.3.0 carried schema or type changes.
+  This is a payload addition with no schema or type movement, so it takes the
+  patch slot. Consumers ignore unknown fields per the version-pinning rule.
+
 ## v1.3.0 — 2026-12-13 (additive, non-breaking)
 
 - New example `examples/lifecycle-action.product-b.refile.json`: a LifecycleAction

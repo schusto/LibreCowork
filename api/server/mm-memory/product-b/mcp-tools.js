@@ -224,8 +224,16 @@ function createMcpTools(opts) {
           seen_in: [],
           ids: [],
           lifecycle: "assumption",
+          // MM-43 (BE-5): the source quote rides the payload when the ledger
+          // row carries one (first carrier wins within a recurrence group).
+          // Omitted entirely when no row has one: absent means never observed,
+          // never fabricated (same convention as the page projection facts).
+          ...(typeof row.quote === "string" && row.quote ? { quote: row.quote } : {}),
         };
         groups.set(key, entry);
+      }
+      if (entry.quote === undefined && typeof row.quote === "string" && row.quote) {
+        entry.quote = row.quote;
       }
       entry.ids.push(row.id);
       if (row.conv && !entry.seen_in.includes(row.conv)) entry.seen_in.push(row.conv);
@@ -240,6 +248,10 @@ function createMcpTools(opts) {
         id: entry.id,
         ids: entry.ids,
         text: entry.text,
+        // MM-43 (BE-5): present only when a ledger row in the group carries a
+        // quote; omitted otherwise (the client renders mm-quote-missing, never
+        // a fabricated quote).
+        ...(entry.quote !== undefined ? { quote: entry.quote } : {}),
         slug: entry.slug,
         subject: entry.subject,
         scope: entry.scope,
@@ -769,5 +781,10 @@ function createResolveTools({ store }) {
     }
   }
 
-  return { resolve_assumption: resolveAssumption };
+  // MM-43 (BE-5): the wrapper extends the resolve surface, it does not
+  // replace the tool surface. The route calls t.search_work_graph (POST
+  // /search) and t.list_assumptions (POST /assumptions) on this object;
+  // returning only resolve_assumption broke both endpoints (500: not a
+  // function) since MM-42. Spread the base tools through unchanged.
+  return { ...base, resolve_assumption: resolveAssumption };
 }
