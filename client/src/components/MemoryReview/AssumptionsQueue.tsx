@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, useToastContext } from '@librechat/client';
+import { useLocalize } from '~/hooks';
 import { mmAssumptions, mmResolve, MMAssumption } from './api';
 
 /**
@@ -7,8 +8,19 @@ import { mmAssumptions, mmResolve, MMAssumption } from './api';
  * confirmation, with its source count and the two-source ready flag.
  * confirm / reject act directly; correct opens an inline wording editor.
  * Token-free: resolve makes no model call server-side.
+ *
+ * onResolved fires after every successful resolve so the host (MMReviewPanel)
+ * can refresh its page table; onCount reports the current queue size so the
+ * host can render the collapsed-header count and default its open/closed state.
  */
-export default function AssumptionsQueue() {
+export default function AssumptionsQueue({
+  onResolved,
+  onCount,
+}: {
+  onResolved?: () => void;
+  onCount?: (count: number) => void;
+} = {}) {
+  const localize = useLocalize();
   const { showToast } = useToastContext();
   const [items, setItems] = useState<MMAssumption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -19,13 +31,21 @@ export default function AssumptionsQueue() {
   const load = () => {
     setLoading(true);
     mmAssumptions({ limit: 100 })
-      .then((res) => setItems(res.assumptions ?? []))
-      .catch(() => setItems([]))
+      .then((res) => {
+        const list = res.assumptions ?? [];
+        setItems(list);
+        onCount?.(list.length);
+      })
+      .catch(() => {
+        setItems([]);
+        onCount?.(0);
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const keyOf = (a: MMAssumption) => a.id ?? a.slug ?? a.text ?? '';
@@ -39,20 +59,40 @@ export default function AssumptionsQueue() {
     setBusyId(keyOf(a));
     mmResolve({ id, decision, ...extra })
       .then(() => {
-        showToast({ message: `${decision} applied`, status: 'success' });
+        showToast({
+          message: localize('com_ui_mm_review_assumption_applied', { decision }),
+          status: 'success',
+        });
         setCorrectingId(null);
         setNewText('');
         load();
+        onResolved?.();
       })
-      .catch((e) => showToast({ message: `${decision} failed: ${e?.message ?? e}`, status: 'error' }))
+      .catch((e) =>
+        showToast({
+          message: localize('com_ui_mm_review_assumption_failed', {
+            decision,
+            error: (e?.message as string) ?? String(e),
+          }),
+          status: 'error',
+        }),
+      )
       .finally(() => setBusyId(null));
   };
 
   if (loading) {
-    return <p className="p-3 text-sm text-text-secondary">Loading assumptions…</p>;
+    return (
+      <p className="text-text-secondary p-3 text-sm">
+        {localize('com_ui_mm_review_assumptions_loading')}
+      </p>
+    );
   }
   if (items.length === 0) {
-    return <p className="p-3 text-sm text-text-secondary">No assumptions awaiting review.</p>;
+    return (
+      <p className="text-text-secondary p-3 text-sm">
+        {localize('com_ui_mm_review_assumptions_empty')}
+      </p>
+    );
   }
 
   return (
@@ -64,10 +104,14 @@ export default function AssumptionsQueue() {
           <li key={k} className="rounded-md border border-border/50 p-2">
             <div className="text-sm">{text}</div>
             <div className="mt-1 flex items-center gap-2 text-xs text-text-secondary">
-              <span>{a.sources ?? 1} source{(a.sources ?? 1) === 1 ? '' : 's'}</span>
+              <span>
+                {localize('com_ui_mm_review_assumption_sources', {
+                  count: String(a.sources ?? 1),
+                })}
+              </span>
               {a.ready_to_promote && (
                 <span className="rounded bg-success/15 px-1.5 py-0.5 text-success">
-                  two-source ready
+                  {localize('com_ui_mm_review_assumption_two_source_ready')}
                 </span>
               )}
             </div>
@@ -78,7 +122,7 @@ export default function AssumptionsQueue() {
                 disabled={busyId === k}
                 onClick={() => act(a, 'confirm')}
               >
-                Confirm
+                {localize('com_ui_mm_review_assumption_confirm')}
               </Button>
               <Button
                 size="sm"
@@ -86,7 +130,7 @@ export default function AssumptionsQueue() {
                 disabled={busyId === k}
                 onClick={() => act(a, 'reject')}
               >
-                Reject
+                {localize('com_ui_mm_review_assumption_reject')}
               </Button>
               <Button
                 size="sm"
@@ -94,14 +138,14 @@ export default function AssumptionsQueue() {
                 disabled={busyId === k}
                 onClick={() => setCorrectingId(correctingId === k ? null : k)}
               >
-                Correct
+                {localize('com_ui_mm_review_assumption_correct')}
               </Button>
             </div>
             {correctingId === k && (
               <div className="mt-2">
                 <textarea
                   className="h-16 w-full rounded-md border border-border bg-background p-2 text-sm"
-                  placeholder="Your own wording (attested)"
+                  placeholder={localize('com_ui_mm_review_assumption_correct_placeholder')}
                   value={newText}
                   onChange={(e) => setNewText(e.target.value)}
                 />
@@ -111,7 +155,7 @@ export default function AssumptionsQueue() {
                   disabled={busyId === k || !newText.trim()}
                   onClick={() => act(a, 'correct', { new_text: newText.trim() })}
                 >
-                  Apply correction
+                  {localize('com_ui_mm_review_assumption_apply_correction')}
                 </Button>
               </div>
             )}

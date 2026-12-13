@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
-import { mmState } from './api';
+import { mmState, MMPage } from './api';
 import MMReviewPanel from './MMReviewPanel';
+import DetailRegionPlaceholder from './DetailRegionPlaceholder';
 import { useDocumentTitle, useLocalize } from '~/hooks';
 
 /**
  * The routed MM review surface (/memory-review): a three-region shell.
  *
- * The left (prompts/config), right (detail/lifecycle) regions are placeholders
- * until the follow-up cards land; the center hosts the moved MM review panel
- * unchanged. The shell owns the module-level states the panel does not: while
- * /api/mm-memory/state is in flight it shows a loader, and when the endpoint
- * errors (the module 404s when MM is disabled server-side) it shows a
- * "module disabled" state instead of mounting the panel, so a disabled module
- * reads as disabled rather than as a broken page.
+ * The left (prompts/config) region is a placeholder until MM-40 lands. The
+ * right region renders the selection contract: clicking a table row in the
+ * center panel sets the selected page and the right region shows
+ * DetailRegionPlaceholder (slug + subject + close) until MM-37 swaps it for
+ * the real detail view. The shell owns the module-level states the panel does
+ * not: while /api/mm-memory/state is in flight it shows a loader, and when
+ * the endpoint errors (the module 404s when MM is disabled server-side) it
+ * shows a "module disabled" state instead of mounting the panel, so a disabled
+ * module reads as disabled rather than as a broken page.
  */
 
 type ShellPhase = 'loading' | 'disabled' | 'ready';
@@ -37,6 +40,8 @@ export default function MemoryReviewPage() {
   useDocumentTitle(`${localize('com_ui_mm_review')} | LibreChat`);
 
   const [phase, setPhase] = useState<ShellPhase>('loading');
+  /** Row selection from the center panel; null renders the right-region placeholder. */
+  const [selectedPage, setSelectedPage] = useState<MMPage | null>(null);
 
   /** The state probe is the module's own availability signal: the endpoint
    *  404s whenever the MM module is not enabled, which is exactly the
@@ -88,7 +93,7 @@ export default function MemoryReviewPage() {
       data-testid="memory-review-page"
       className="bg-surface-canvas grid h-full w-full grid-cols-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(220px,1fr)_minmax(0,2.5fr)_minmax(220px,1fr)]"
     >
-      {/* Left: prompts / configuration (placeholder until UI-2) */}
+      {/* Left: prompts / configuration (placeholder until MM-40) */}
       <section aria-label={localize('com_ui_mm_review_prompts_title')} className="min-h-0">
         <RegionPlaceholder
           title={localize('com_ui_mm_review_prompts_title')}
@@ -96,20 +101,25 @@ export default function MemoryReviewPage() {
         />
       </section>
 
-      {/* Center: the moved review panel, unchanged */}
+      {/* Center: the review panel; row clicks drive the right region */}
       <section aria-label={localize('com_ui_mm_review')} className="min-h-0 overflow-hidden">
-        <MMReviewPanel />
+        <MMReviewPanel onSelectRow={setSelectedPage} />
       </section>
 
-      {/* Right: detail / lifecycle (placeholder until UI-3) */}
+      {/* Right: detail / lifecycle. Placeholder until MM-37 lands; it takes
+          { page, onClose } so the swap needs no change here. */}
       <section
         aria-label={localize('com_ui_mm_review_detail_title')}
         className="min-h-0"
       >
-        <RegionPlaceholder
-          title={localize('com_ui_mm_review_detail_title')}
-          body={localize('com_ui_mm_review_detail_body')}
-        />
+        {selectedPage ? (
+          <DetailRegionPlaceholder page={selectedPage} onClose={() => setSelectedPage(null)} />
+        ) : (
+          <RegionPlaceholder
+            title={localize('com_ui_mm_review_detail_title')}
+            body={localize('com_ui_mm_review_detail_body')}
+          />
+        )}
       </section>
     </div>
   );
