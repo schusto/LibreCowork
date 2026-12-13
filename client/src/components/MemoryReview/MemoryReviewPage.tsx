@@ -3,7 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
 import { mmState, MMPage } from './api';
 import MMReviewPanel from './MMReviewPanel';
-import DetailRegionPlaceholder from './DetailRegionPlaceholder';
+import DetailRegion from './DetailRegion';
 import { useDocumentTitle, useLocalize } from '~/hooks';
 
 /**
@@ -12,8 +12,9 @@ import { useDocumentTitle, useLocalize } from '~/hooks';
  * The left (prompts/config) region is a placeholder until MM-40 lands. The
  * right region renders the selection contract: clicking a table row in the
  * center panel sets the selected page and the right region shows
- * DetailRegionPlaceholder (slug + subject + close) until MM-37 swaps it for
- * the real detail view. The shell owns the module-level states the panel does
+ * DetailRegion (MM-37): assumption cards, lifecycle actions, ledger rows.
+ * After any resolve inside DetailRegion, onResolved bumps refreshKey which
+ * makes MMReviewPanel reload its page table. The shell owns the module-level states the panel does
  * not: while /api/mm-memory/state is in flight it shows a loader, and when
  * the endpoint errors (the module 404s when MM is disabled server-side) it
  * shows a "module disabled" state instead of mounting the panel, so a disabled
@@ -42,6 +43,8 @@ export default function MemoryReviewPage() {
   const [phase, setPhase] = useState<ShellPhase>('loading');
   /** Row selection from the center panel; null renders the right-region placeholder. */
   const [selectedPage, setSelectedPage] = useState<MMPage | null>(null);
+  /** Bumped after every resolve in DetailRegion so the center table reloads. */
+  const [refreshKey, setRefreshKey] = useState(0);
 
   /** The state probe is the module's own availability signal: the endpoint
    *  404s whenever the MM module is not enabled, which is exactly the
@@ -103,17 +106,21 @@ export default function MemoryReviewPage() {
 
       {/* Center: the review panel; row clicks drive the right region */}
       <section aria-label={localize('com_ui_mm_review')} className="min-h-0 overflow-hidden">
-        <MMReviewPanel onSelectRow={setSelectedPage} />
+        <MMReviewPanel onSelectRow={setSelectedPage} refreshKey={refreshKey} />
       </section>
 
-      {/* Right: detail / lifecycle. Placeholder until MM-37 lands; it takes
-          { page, onClose } so the swap needs no change here. */}
+      {/* Right: detail / lifecycle (MM-37). onResolved refreshes the center
+          table via refreshKey. */}
       <section
         aria-label={localize('com_ui_mm_review_detail_title')}
         className="min-h-0"
       >
         {selectedPage ? (
-          <DetailRegionPlaceholder page={selectedPage} onClose={() => setSelectedPage(null)} />
+          <DetailRegion
+            page={selectedPage}
+            onClose={() => setSelectedPage(null)}
+            onResolved={() => setRefreshKey((k) => k + 1)}
+          />
         ) : (
           <RegionPlaceholder
             title={localize('com_ui_mm_review_detail_title')}

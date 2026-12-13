@@ -32,6 +32,13 @@ export interface MMRow {
   provenance?: { type?: string; name?: string };
   valid_from?: string;
   invalid_at?: string;
+  /** Source quote carried by the ledger row, when the row has one. The
+   *  assumptions endpoint does NOT return this field; it only arrives here. */
+  quote?: string;
+  /** Row date stamp (ledger rows carry `date`; MMRow leaves it open). */
+  date?: string;
+  conv?: string;
+  entity?: { slug?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -53,9 +60,16 @@ export interface MMSearchHit {
 
 export interface MMAssumption {
   id?: string;
+  ids?: string[];
   slug?: string;
   text?: string;
   statement?: string;
+  subject?: string;
+  scope?: string;
+  date?: string;
+  conv?: string;
+  reason?: string;
+  lifecycle?: string;
   sources?: number;
   seen_in?: string[];
   ready_to_promote?: boolean;

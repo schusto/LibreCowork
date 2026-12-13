@@ -135,7 +135,15 @@ function LifecycleChip({
   );
 }
 
-export default function MMReviewPanel({ onSelectRow }: { onSelectRow?: (page: MMPage) => void }) {
+export default function MMReviewPanel({
+  onSelectRow,
+  refreshKey,
+}: {
+  onSelectRow?: (page: MMPage) => void;
+  /** Bumped by the host (e.g. after a resolve in DetailRegion) to reload the
+   *  page table; any change triggers the loadPages effect. */
+  refreshKey?: number;
+} = {}) {
   const localize = useLocalize();
   const headingId = useId();
   const { showToast } = useToastContext();
@@ -185,7 +193,9 @@ export default function MMReviewPanel({ onSelectRow }: { onSelectRow?: (page: MM
 
   useEffect(() => {
     loadPages();
-  }, [loadPages]);
+    // refreshKey is an external reload trigger; its value is not read here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadPages, refreshKey]);
 
   const handleSearch = () => {
     const q = searchQuery.trim();

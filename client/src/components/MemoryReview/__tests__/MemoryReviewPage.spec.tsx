@@ -2,22 +2,27 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MemoryReviewPage from '../MemoryReviewPage';
-import DetailRegionPlaceholder from '../DetailRegionPlaceholder';
 import { mmState, MMPage } from '../api';
 
 jest.mock('../api', () => ({
   mmState: jest.fn(),
+  mmPage: jest.fn(),
+  mmAssumptions: jest.fn(),
+  mmResolve: jest.fn(),
 }));
 /** The panel is mocked to a button that emits a row selection, proving the
- *  onSelectRow contract between panel and page without loading the real one. */
+ *  onSelectRow contract between panel and page without loading the real one.
+ *  refreshKey is echoed so the page->panel refresh wiring stays observable. */
 jest.mock('../MMReviewPanel', () => ({
   __esModule: true,
   default: ({
     onSelectRow,
+    refreshKey,
   }: {
     onSelectRow?: (page: import('../api').MMPage) => void;
+    refreshKey?: number;
   }) => (
-    <div data-testid="mm-review-panel">
+    <div data-testid="mm-review-panel" data-refresh-key={String(refreshKey ?? '')}>
       <button
         type="button"
         onClick={() =>
@@ -28,6 +33,32 @@ jest.mock('../MMReviewPanel', () => ({
       </button>
     </div>
   ),
+}));
+/** DetailRegion is mocked to a minimal stand-in exposing Close and a resolve
+ *  trigger, so the page-level selection + refreshKey contract is tested
+ *  without loading the real detail component (covered by DetailRegion.spec). */
+jest.mock('../DetailRegion', () => ({
+  __esModule: true,
+  default: ({
+    page,
+    onClose,
+    onResolved,
+  }: {
+    page: import('../api').MMPage | null;
+    onClose: () => void;
+    onResolved?: () => void;
+  }) =>
+    page ? (
+      <div data-testid="mm-detail-region">
+        <span>{page.subject}</span>
+        <button type="button" aria-label="com_ui_mm_review_detail_close" onClick={onClose}>
+          close
+        </button>
+        <button type="button" onClick={() => onResolved?.()}>
+          resolved
+        </button>
+      </div>
+    ) : null,
 }));
 jest.mock('@librechat/client', () => ({
   Spinner: () => <div data-testid="spinner" />,
@@ -66,7 +97,7 @@ describe('MemoryReviewPage shell', () => {
     expect(screen.getByText('com_ui_mm_review_prompts_body')).toBeInTheDocument();
     expect(screen.getByText('com_ui_mm_review_detail_title')).toBeInTheDocument();
     /** Before any selection the right region shows the plain placeholder. */
-    expect(screen.queryByTestId('mm-detail-placeholder')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mm-detail-region')).not.toBeInTheDocument();
   });
 
   it('shows the loader while the state probe is in flight', () => {
@@ -104,51 +135,46 @@ describe('MemoryReviewPage shell', () => {
     expect(mockMmState).toHaveBeenCalledTimes(2);
   });
 
-  /** UI-2 selection contract: a row click in the center panel swaps the
-   *  right-region placeholder for the detail placeholder with the page data. */
-  it('renders the detail placeholder with the selected page on row selection', async () => {
+  /** UI-3 selection contract: a row click in the center panel mounts the real
+   *  DetailRegion in the right region with the selected page. */
+  it('renders DetailRegion with the selected page on row selection', async () => {
     mockMmState.mockResolvedValue({ mmEnabled: true, upstreamReadable: true });
     render(<MemoryReviewPage />);
 
     await screen.findByTestId('memory-review-page');
     await userEvent.click(screen.getByText('select-alpha'));
 
-    expect(screen.getByTestId('mm-detail-placeholder')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-detail-region')).toBeInTheDocument();
     expect(screen.getByText('Alpha page')).toBeInTheDocument();
-    expect(screen.getByText('alpha')).toBeInTheDocument();
   });
 
-  it('clears the selection when the detail placeholder Close is pressed', async () => {
+  it('clears the selection when DetailRegion Close is pressed', async () => {
     mockMmState.mockResolvedValue({ mmEnabled: true, upstreamReadable: true });
     render(<MemoryReviewPage />);
 
     await screen.findByTestId('memory-review-page');
     await userEvent.click(screen.getByText('select-alpha'));
-    expect(screen.getByTestId('mm-detail-placeholder')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-detail-region')).toBeInTheDocument();
 
     await userEvent.click(screen.getByLabelText('com_ui_mm_review_detail_close'));
 
-    expect(screen.queryByTestId('mm-detail-placeholder')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mm-detail-region')).not.toBeInTheDocument();
     expect(screen.getByText('com_ui_mm_review_detail_title')).toBeInTheDocument();
   });
-});
 
-describe('DetailRegionPlaceholder', () => {
-  const page: MMPage = {
-    slug: 'beta',
-    subject: 'Beta page',
-    lifecycle: 'assumption',
-  };
+  /** MM-37 refresh contract: onResolved from DetailRegion bumps refreshKey,
+   *  which the panel receives as a prop (its loadPages effect keys on it). */
+  it('bumps refreshKey for the panel when DetailRegion reports a resolve', async () => {
+    mockMmState.mockResolvedValue({ mmEnabled: true, upstreamReadable: true });
+    render(<MemoryReviewPage />);
 
-  it('shows slug, subject and calls onClose', async () => {
-    const onClose = jest.fn();
-    render(<DetailRegionPlaceholder page={page} onClose={onClose} />);
+    await screen.findByTestId('memory-review-page');
+    const panel = screen.getByTestId('mm-review-panel');
+    expect(panel).toHaveAttribute('data-refresh-key', '0');
 
-    expect(screen.getByTestId('mm-detail-placeholder')).toBeInTheDocument();
-    expect(screen.getByText('Beta page')).toBeInTheDocument();
-    expect(screen.getByText('beta')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('select-alpha'));
+    await userEvent.click(screen.getByText('resolved'));
 
-    await userEvent.click(screen.getByLabelText('com_ui_mm_review_detail_close'));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(panel).toHaveAttribute('data-refresh-key', '1');
   });
 });

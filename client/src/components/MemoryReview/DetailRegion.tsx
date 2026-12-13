@@ -1,0 +1,554 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { X, AlertCircle } from 'lucide-react';
+import { Button, Spinner, useToastContext } from '@librechat/client';
+import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
+import { mmAssumptions, mmPage, mmResolve, MMAssumption, MMPage, MMRow } from './api';
+
+/**
+ * Right-hand detail / lifecycle region (MM-37 / UI-3).
+ *
+ * Renders everything the review UI knows about one selected page, from two
+ * sources:
+ *   - GET /api/mm-memory/page?slug=...  -> the page's ledger rows (bi-temporal
+ *     fields, the source quote, superseded shadows)
+ *   - POST /api/mm-memory/assumptions   -> assumption entries whose slug
+ *     matches the selected page (the endpoint returns no per-row quote, so a
+ *     quote is only ever shown when the ledger row carries it; otherwise the
+ *     UI says so instead of inventing one)
+ *
+ * Selection contract from MM-36 is preserved: { page, onClose }; onResolved
+ * fires after every successful resolve so the host can refresh the center
+ * table.
+ *
+ * Honest-gap notes (do NOT "fix" in the UI):
+ *   - refile: the core lifecycle has a refile action but the resolve endpoint
+ *     only accepts confirm|reject|correct over HTTP; the refile submit is
+ *     therefore disabled and the gap is stated in the UI.
+ *   - quote: list_assumptions does not return quotes; mm-quote-missing is
+ *     rendered explicitly, never a fabricated quote.
+ */
+
+type LoadPhase = 'loading' | 'ready' | 'error';
+
+interface DetailData {
+  rows: MMRow[];
+  assumptions: MMAssumption[];
+}
+
+/** Per-card inline UI state (reject confirmation, correction text, refile). */
+interface CardUi {
+  confirmingReject?: boolean;
+  rejectReason?: string;
+  correcting?: boolean;
+  newText?: string;
+  refileOpen?: boolean;
+  refileSubject?: string;
+  refileNote?: string;
+}
+
+export default function DetailRegion({
+  page,
+  onClose,
+  onResolved,
+}: {
+  page: MMPage | null;
+  onClose: () => void;
+  onResolved?: () => void;
+}) {
+  const localize = useLocalize();
+  const { showToast } = useToastContext();
+  const [phase, setPhase] = useState<LoadPhase>('loading');
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<DetailData>({ rows: [], assumptions: [] });
+  const [showSuperseded, setShowSuperseded] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [ui, setUi] = useState<Record<string, CardUi>>({});
+
+  const slug = page?.slug ?? null;
+
+  const load = useCallback(() => {
+    if (!slug) return;
+    setPhase('loading');
+    setError(null);
+    Promise.all([mmPage(slug), mmAssumptions({ limit: 200 })])
+      .then(([pageRes, assumptionRes]) => {
+        const rows = pageRes.rows ?? [];
+        const assumptions = (assumptionRes.assumptions ?? []).filter(
+          (a) => (a.slug ?? '') === slug,
+        );
+        setData({ rows, assumptions });
+        setPhase('ready');
+      })
+      .catch((e) => {
+        setData({ rows: [], assumptions: [] });
+        setError((e?.message as string) ?? String(e));
+        setPhase('error');
+      });
+  }, [slug]);
+
+  useEffect(() => {
+    setShowSuperseded(false);
+    setUi({});
+    load();
+  }, [load]);
+
+  const keyOf = (a: MMAssumption) => a.id ?? a.slug ?? a.text ?? '';
+
+  /** Ledger rows for the selected slug (the endpoint already filters, but we
+   *  stay defensive: entity.slug, when present, must match). */
+  const pageRows = useMemo(
+    () =>
+      data.rows.filter(
+        (r) => !r.entity || typeof r.entity.slug !== 'string' || r.entity.slug === slug,
+      ),
+    [data.rows, slug],
+  );
+
+  const visibleRows = useMemo(
+    () => (showSuperseded ? pageRows : pageRows.filter((r) => r.lifecycle !== 'superseded')),
+    [pageRows, showSuperseded],
+  );
+  const supersededCount = pageRows.filter((r) => r.lifecycle === 'superseded').length;
+
+  /** Distinct subjects for the refile select: assumption subjects plus the
+   *  selected page's own subject, deduplicated and sorted. */
+  const distinctSubjects = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of data.assumptions) if (a.subject) set.add(a.subject);
+    for (const r of pageRows) {
+      const s = (r as Record<string, unknown>).subject;
+      if (typeof s === 'string' && s) set.add(s);
+    }
+    if (page?.subject) set.add(page.subject as string);
+    return Array.from(set).sort();
+  }, [data.assumptions, pageRows, page]);
+
+  /** Best-effort ledger row for an assumption: match on row id first, then
+   *  on ids[], so bi-temporal fields and the quote can be attached. */
+  const rowForAssumption = useCallback(
+    (a: MMAssumption): MMRow | undefined => {
+      if (!a.ids?.length && !a.id) return undefined;
+      const wanted = new Set<string>([...(a.ids ?? []), ...(a.id ? [a.id] : [])]);
+      return pageRows.find((r) => wanted.has(r.id));
+    },
+    [pageRows],
+  );
+
+  const patchUi = (key: string, patch: CardUi) =>
+    setUi((cur) => ({ ...cur, [key]: { ...cur[key], ...patch } }));
+
+  /** Run a resolve call; on success refresh this region and the center list. */
+  const act = (
+    a: MMAssumption,
+    decision: 'confirm' | 'reject' | 'correct',
+    extra?: Record<string, string>,
+  ) => {
+    const id = a.id ?? a.slug;
+    const key = keyOf(a);
+    setBusyKey(key);
+    mmResolve({ id, decision, ...extra })
+      .then(() => {
+        showToast({
+          message: localize('com_ui_mm_review_assumption_applied', { decision }),
+          status: 'success',
+        });
+        setUi((cur) => ({ ...cur, [key]: {} }));
+        load();
+        onResolved?.();
+      })
+      .catch((e) =>
+        showToast({
+          message: localize('com_ui_mm_review_assumption_failed', {
+            decision,
+            error: (e?.message as string) ?? String(e),
+          }),
+          status: 'error',
+        }),
+      )
+      .finally(() => setBusyKey(null));
+  };
+
+  if (!page) return null;
+
+  return (
+    <div
+      data-testid="mm-detail-region"
+      className="flex h-full flex-col gap-3 overflow-y-auto rounded-lg border border-border/60 p-4"
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-text-primary truncate text-sm font-medium">
+            {(page.subject as string) || slug}
+          </h3>
+          <p className="text-text-secondary text-xs">{slug}</p>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8 shrink-0"
+          aria-label={localize('com_ui_mm_review_detail_close')}
+          onClick={onClose}
+        >
+          <X className="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+
+      {phase === 'loading' && (
+        <div
+          role="status"
+          data-testid="mm-detail-loading"
+          className="flex items-center justify-center gap-2 p-4"
+        >
+          <Spinner size={20} />
+          <span className="sr-only">{localize('com_ui_mm_review_detail_loading')}</span>
+        </div>
+      )}
+
+      {phase === 'error' && (
+        <div
+          data-testid="mm-detail-error"
+          role="alert"
+          className="rounded-md border border-border bg-surface p-3 text-center"
+        >
+          <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
+          <p className="text-text-primary text-sm">
+            {localize('com_ui_mm_review_detail_load_failed')}
+          </p>
+          {error && <p className="text-text-secondary mt-1 text-xs">{error}</p>}
+          <Button size="sm" variant="outline" className="mt-2" onClick={load}>
+            {localize('com_ui_mm_review_retry')}
+          </Button>
+        </div>
+      )}
+
+      {phase === 'ready' && (
+        <>
+          {data.assumptions.length === 0 && (
+            <p data-testid="mm-detail-empty" className="text-text-secondary text-xs">
+              {localize('com_ui_mm_review_detail_empty')}
+            </p>
+          )}
+
+          {/* Assumption detail cards */}
+          <ul className="space-y-3">
+            {data.assumptions.map((a) => {
+              const key = keyOf(a);
+              const row = rowForAssumption(a);
+              const quote = row?.quote;
+              const cardUi = ui[key] ?? {};
+              const busy = busyKey === key;
+              const statement = (a.text as string) || (a.statement as string) || key;
+              return (
+                <li
+                  key={key}
+                  data-testid={`mm-assumption-card-${key}`}
+                  className="rounded-md border border-border/50 p-2"
+                >
+                  <p className="text-sm">{statement}</p>
+
+                  {/* kind + lifecycle chip */}
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-text-secondary">
+                      {localize('com_ui_mm_review_detail_kind')}
+                    </span>
+                    <span className="rounded-full bg-surface-hover px-1.5 py-0.5">
+                      {localize('com_ui_mm_review_detail_kind_assumption')}
+                    </span>
+                    <span className="text-text-secondary">
+                      {localize('com_ui_mm_review_detail_lifecycle_label')}
+                    </span>
+                    <span
+                      data-testid={`mm-lifecycle-chip-${a.lifecycle ?? 'unknown'}`}
+                      className="rounded-full bg-surface-hover px-1.5 py-0.5"
+                    >
+                      {a.lifecycle ?? '—'}
+                    </span>
+                  </div>
+
+                  {/* subject / scope / date */}
+                  {(a.subject || a.scope || a.date) && (
+                    <div className="text-text-secondary mt-1 flex flex-wrap gap-x-2 text-xs">
+                      {a.subject && <span>{a.subject}</span>}
+                      {a.scope && <span>{a.scope}</span>}
+                      {a.date && <span>{a.date}</span>}
+                    </div>
+                  )}
+
+                  {/* provenance: two-source ready vs single-source */}
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                    {a.ready_to_promote ? (
+                      <span className="rounded bg-success/15 px-1.5 py-0.5 text-success">
+                        {localize('com_ui_mm_review_detail_two_source_ready')}
+                      </span>
+                    ) : (
+                      <span className="text-text-secondary">
+                        {localize('com_ui_mm_review_detail_single_source')}
+                      </span>
+                    )}
+                    {a.seen_in && a.seen_in.length > 0 && (
+                      <span className="text-text-secondary">
+                        {localize('com_ui_mm_review_detail_seen_in', {
+                          count: String(a.seen_in.length),
+                        })}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* bi-temporal fields when the matching ledger row has them */}
+                  {(row?.valid_from || row?.invalid_at) && (
+                    <div className="text-text-secondary mt-1 flex flex-wrap gap-x-2 text-xs">
+                      {row?.valid_from && (
+                        <span>
+                          {localize('com_ui_mm_review_detail_valid_from', {
+                            date: row.valid_from,
+                          })}
+                        </span>
+                      )}
+                      {row?.invalid_at && (
+                        <span>
+                          {localize('com_ui_mm_review_detail_invalid_at', {
+                            date: row.invalid_at,
+                          })}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* source quote: verbatim from the ledger row, or an explicit
+                      "not available" note. Never fabricated. */}
+                  {quote ? (
+                    <blockquote
+                      data-testid="mm-source-quote"
+                      className="border-border mt-2 border-s-2 ps-2 text-xs italic"
+                    >
+                      {quote}
+                    </blockquote>
+                  ) : (
+                    <p data-testid="mm-quote-missing" className="text-text-secondary mt-2 text-xs">
+                      {localize('com_ui_mm_review_detail_quote_missing')}
+                    </p>
+                  )}
+
+                  {/* actions */}
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      data-testid={`mm-confirm-${key}`}
+                      onClick={() => act(a, 'confirm', quote ? { quote } : undefined)}
+                    >
+                      {localize('com_ui_mm_review_assumption_confirm')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      data-testid={`mm-reject-${key}`}
+                      onClick={() => patchUi(key, { confirmingReject: !cardUi.confirmingReject })}
+                    >
+                      {localize('com_ui_mm_review_assumption_reject')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      data-testid={`mm-correct-${key}`}
+                      onClick={() => patchUi(key, { correcting: !cardUi.correcting })}
+                    >
+                      {localize('com_ui_mm_review_assumption_correct')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      data-testid={`mm-refile-${key}`}
+                      onClick={() => patchUi(key, { refileOpen: !cardUi.refileOpen })}
+                    >
+                      {localize('com_ui_mm_review_detail_refile')}
+                    </Button>
+                  </div>
+
+                  {/* reject: confirmation step first (tombstone consequence) */}
+                  {cardUi.confirmingReject && (
+                    <div
+                      data-testid={`mm-reject-confirm-${key}`}
+                      className="mt-2 rounded-md border border-border bg-surface p-2"
+                    >
+                      <p className="text-text-primary text-xs">
+                        {localize('com_ui_mm_review_detail_reject_confirm')}
+                      </p>
+                      <textarea
+                        className="mt-1 h-12 w-full rounded-md border border-border bg-background p-1.5 text-xs"
+                        placeholder={localize('com_ui_mm_review_detail_reject_reason_placeholder')}
+                        value={cardUi.rejectReason ?? ''}
+                        onChange={(e) => patchUi(key, { rejectReason: e.target.value })}
+                      />
+                      <div className="mt-1 flex gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={busy}
+                          data-testid={`mm-reject-final-${key}`}
+                          onClick={() =>
+                            act(
+                              a,
+                              'reject',
+                              cardUi.rejectReason?.trim()
+                                ? { reason: cardUi.rejectReason.trim() }
+                                : undefined,
+                            )
+                          }
+                        >
+                          {localize('com_ui_mm_review_detail_reject_yes')}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          data-testid={`mm-reject-cancel-${key}`}
+                          onClick={() => patchUi(key, { confirmingReject: false })}
+                        >
+                          {localize('com_ui_mm_review_detail_reject_no')}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* correct: inline attested-wording editor */}
+                  {cardUi.correcting && (
+                    <div
+                      data-testid={`mm-correct-editor-${key}`}
+                      className="mt-2 rounded-md border border-border bg-surface p-2"
+                    >
+                      <label className="text-text-primary block text-xs font-medium">
+                        {localize('com_ui_mm_review_detail_correct_label')}
+                      </label>
+                      <p className="text-text-secondary mt-0.5 text-xs">
+                        {localize('com_ui_mm_review_detail_correct_helper')}
+                      </p>
+                      <textarea
+                        className="mt-1 h-16 w-full rounded-md border border-border bg-background p-1.5 text-xs"
+                        placeholder={localize('com_ui_mm_review_assumption_correct_placeholder')}
+                        value={cardUi.newText ?? ''}
+                        onChange={(e) => patchUi(key, { newText: e.target.value })}
+                      />
+                      <Button
+                        size="sm"
+                        className="mt-1"
+                        disabled={busy || !(cardUi.newText ?? '').trim()}
+                        data-testid={`mm-correct-apply-${key}`}
+                        onClick={() =>
+                          act(a, 'correct', {
+                            new_text: (cardUi.newText ?? '').trim(),
+                            ...(quote ? { quote } : {}),
+                          })
+                        }
+                      >
+                        {localize('com_ui_mm_review_assumption_apply_correction')}
+                      </Button>
+                    </div>
+                  )}
+
+                  {/* refile: documented API gap; submit stays disabled */}
+                  {cardUi.refileOpen && (
+                    <div
+                      data-testid={`mm-refile-panel-${key}`}
+                      className="mt-2 rounded-md border border-border bg-surface p-2"
+                    >
+                      <label className="text-text-primary block text-xs font-medium">
+                        {localize('com_ui_mm_review_detail_refile_subject_label')}
+                      </label>
+                      <select
+                        className="mt-1 h-7 w-full rounded-md border border-border bg-background px-1.5 text-xs"
+                        value={cardUi.refileSubject ?? ''}
+                        onChange={(e) => patchUi(key, { refileSubject: e.target.value })}
+                      >
+                        <option value="">—</option>
+                        {distinctSubjects.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className="mt-1 h-7 w-full rounded-md border border-border bg-background px-1.5 text-xs"
+                        placeholder={localize('com_ui_mm_review_detail_refile_note_placeholder')}
+                        value={cardUi.refileNote ?? ''}
+                        onChange={(e) => patchUi(key, { refileNote: e.target.value })}
+                      />
+                      <p data-testid="mm-refile-unavailable" className="text-text-secondary mt-1 text-xs">
+                        {localize('com_ui_mm_review_detail_refile_unavailable')}
+                      </p>
+                      <Button
+                        size="sm"
+                        className="mt-1"
+                        disabled
+                        data-testid={`mm-refile-submit-${key}`}
+                      >
+                        {localize('com_ui_mm_review_detail_refile')}
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          {/* ledger rows, superseded hidden behind a labelled toggle */}
+          {pageRows.length > 0 && (
+            <div className="border-t border-border/50 pt-2">
+              <h4 className="text-text-secondary text-xs font-medium">
+                {localize('com_ui_mm_review_detail_rows_title')}
+              </h4>
+              <ul className="mt-1 space-y-1.5">
+                {visibleRows.map((r) => {
+                  const superseded = r.lifecycle === 'superseded';
+                  return (
+                    <li
+                      key={r.id}
+                      data-testid={`mm-row-${r.id}`}
+                      className={cn(
+                        'rounded-md border border-border/40 p-1.5 text-xs',
+                        superseded && 'opacity-50',
+                      )}
+                    >
+                      <p className={cn('text-text-primary', superseded && 'line-through')}>
+                        {r.lesson ?? r.statement ?? r.id}
+                      </p>
+                      <div className="text-text-secondary mt-0.5 flex flex-wrap items-center gap-1.5">
+                        {r.lifecycle && (
+                          <span className="bg-surface-hover rounded-full px-1.5 py-0.5">
+                            {r.lifecycle}
+                          </span>
+                        )}
+                        {r.date && <span>{r.date}</span>}
+                        {r.valid_from && <span>valid_from: {r.valid_from}</span>}
+                        {r.invalid_at && <span>invalid_at: {r.invalid_at}</span>}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              {supersededCount > 0 && (
+                <button
+                  type="button"
+                  data-testid="mm-superseded-toggle"
+                  aria-pressed={showSuperseded}
+                  className="text-text-secondary mt-2 text-xs underline hover:text-text-primary"
+                  onClick={() => setShowSuperseded((v) => !v)}
+                >
+                  {localize('com_ui_mm_review_detail_show_superseded', {
+                    count: String(supersededCount),
+                  })}
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
