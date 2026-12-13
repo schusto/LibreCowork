@@ -461,6 +461,7 @@ function createIngestAdapter(opts = {}) {
     getPointer, setPointer,
     readConversations, advancePointers,
     proposeLessons,
+    listUserIds, // MM-45 (BE-7): the rebuild endpoint's scope:"all" needs it
     // Exposed for tests:
     _signalFilter: signalFilter,
     _messageText: messageText,

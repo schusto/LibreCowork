@@ -510,6 +510,113 @@ router.post('/backfill/run', ...authed, async (req, res) => {
   }
 });
 
+// ── rebuild endpoint (card BE-7 / MM-45) ─────────────────────────────────────
+// Admin-gated, confirm-gated, cost-estimated rebuild: re-run ingestion over
+// the caller's PAST conversations under the CURRENT effective prompts.
+// Estimate is a MODE of this one endpoint ({ mode: "estimate" }), not a
+// separate path: estimate and run share one scan path, so the estimate
+// cannot drift from what the run would do (rationale in product-b/rebuild.js).
+// Admin check mirrors /ingest/run exactly (req.user.roles ADMIN key).
+// scope: "all" (all-users variant) requires the same admin + confirm gate.
+
+let rebuildRunner = null;
+function ensureRebuild(req) {
+  if (rebuildRunner) return rebuildRunner;
+  const mm = req.config && req.config.memory && req.config.memory.mm;
+  const { createRebuild } = require('../mm-memory/product-b/rebuild');
+  const promptsCfg = (mm && mm.prompts) || {};
+  // Same connection discipline as the prompt-store routes.
+  let conn = (mm && mm.connectionString) || process.env.MM_MONGO_URI;
+  if (!conn && process.env.MONGO_URI) {
+    conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/'); // strip the db path
+  }
+  const dbName = (mm && mm.dbName) || 'mm_memory';
+  const ps = createPromptStore({
+    connectionString: conn,
+    dbName,
+    adminEditable: promptsCfg.adminEditable === true,
+    config: promptsCfg, // BE-6: yaml defaults ride per-request config
+  });
+  const { createIngestAdapter } = require('../mm-memory/product-b/ingest');
+  const adapter = createIngestAdapter({
+    connectionString: conn,
+    dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
+    stateDbName: dbName,
+  });
+  const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../mm-memory/product-b/ingest-passes');
+  rebuildRunner = createRebuild({
+    store,
+    modelLayer,
+    ingestAdapter: adapter,
+    promptStore: ps,
+    ingestLoop: ensureIngestion(mm || {}),
+    passes: {
+      agentImprovementPass: createAgentImprovementPass({ promptStore: ps }),
+      personalLearningPass: createPersonalLearningPass({ promptStore: ps }),
+      runDistillSubPass,
+    },
+  });
+  return rebuildRunner;
+}
+
+router.post('/rebuild', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    // Admin-only, exactly the /ingest/run pattern.
+    const isAdmin = !!(req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN')));
+    if (!isAdmin) {
+      return res.status(403).json({ error: 'rebuild is admin-only' });
+    }
+    const body = req.body || {};
+    const scope = body.scope === 'all' ? 'all' : 'user';
+    const runner = ensureRebuild(req);
+
+    // Users in scope. scope "all" lists through the runner's OWN adapter
+    // (same connection discipline as the rest of the endpoint; never a
+    // second, differently-configured connection).
+    let userIds;
+    if (scope === 'all') {
+      userIds = await runner.listUserIds();
+    } else {
+      userIds = [req.user.id];
+    }
+
+    if (body.mode === 'estimate') {
+      // Read-only: no model call, no write, no pointer movement.
+      const plans = [];
+      for (const uid of userIds) plans.push(await runner.estimate({ userId: uid, scope }));
+      const totals = plans.reduce((acc, p) => ({
+        conversations: acc.conversations + p.plan.conversations,
+        estimated_new_calls: acc.estimated_new_calls + p.plan.estimated_new_calls,
+        estimated_input_tokens: acc.estimated_input_tokens + p.plan.estimated_tokens.input,
+        estimated_output_tokens: acc.estimated_output_tokens + p.plan.estimated_tokens.output,
+        estimated_total_tokens: acc.estimated_total_tokens + p.plan.estimated_tokens.total,
+      }), { conversations: 0, estimated_new_calls: 0, estimated_input_tokens: 0, estimated_output_tokens: 0, estimated_total_tokens: 0 });
+      return res.json({
+        mode: 'estimate',
+        scope,
+        users: plans.length,
+        totals,
+        plans: scope === 'all' ? plans.map((p) => p.plan) : plans[0].plan,
+        requires_confirmation: true,
+        note: 'POST /api/mm-memory/rebuild with { confirm: true } to execute. Memoised conversations (unchanged prompts over unchanged transcripts) cost zero new calls.',
+      });
+    }
+
+    // Run refuses without explicit confirmation, mirroring /backfill/run.
+    if (body.confirm !== true) {
+      return res.status(400).json({
+        error: 'rebuild requires explicit confirmation',
+        hint: 'POST with { confirm: true } after reviewing { mode: "estimate" } on this endpoint',
+      });
+    }
+    const summary = await runner.run(scope === 'all' ? { userIds } : { userId: req.user.id });
+    res.json(summary);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
 // ── prompt endpoints (card BE-1 / MM-38) ─────────────────────────────────────
 // Per-user prompt store over the three slots (memory-extraction,
 // agent-improvement, personal-learning). userId always comes from the
