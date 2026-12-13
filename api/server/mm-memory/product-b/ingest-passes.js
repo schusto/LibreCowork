@@ -1,0 +1,438 @@
+'use strict';
+// ingest-passes.js — MM card BE-2 / MM-39: the double-loop (agent-improvement)
+// and personal-learning ingestion passes.
+//
+// Semantics ported (NOT copied) from the live sidecar pipeline:
+//   mcp/memory/lib/work-graph.js  momentCandidates()  — per-moment lesson
+//     extraction over code-detected moments; a lesson is "When attempting
+//     <kind of task>, do <this>, because <why>" with a verbatim quote;
+//   mcp/memory/lib/work-graph.js  distillPages()      — the fold pass: merge
+//     true restatements among accumulated lessons, every untouched bullet
+//     survives word for word, an all-or-nothing fold contract;
+//   mcp/memory/lib/work-graph.js  tagLedger()         — the baseline
+//     sub-pass: one-word concrete/general label per lesson;
+//   mcp/memory/lib/person.js      extractPersonStatements() — statements the
+//     USER makes about themselves (statement / quote / subject / scope).
+//
+// PROMPT SOURCES (design decision, MM-39):
+//   - The double-loop's moment prompt comes from the MM-38 prompt store slot
+//     'agent-improvement' (getEffectiveText + promptHash per user). The
+//     distill and baseline prompt texts are SUB-PASS MECHANICS, not
+//     user-tunable knobs, and live as module-level constants here
+//     (SUB_PASS_PROMPTS). Same reasoning as the live system, which has one
+//     owner-editable moment prompt and fixed fold/baseline prompts.
+//   - The personal-learning pass takes its prompt from slot
+//     'personal-learning'.
+//   - Every call passes promptHash into modelLayer.call so verdicts memoise
+//     per prompt text (MM-38 mechanism): unchanged prompt => cache hit;
+//     an appended revision => new hash => miss.
+//
+// SIGNAL FILTER (design decision, MM-39): the extraction pass's deterministic
+// filter (>=3 user turns, >=60 user chars, not tool-heavy) does NOT apply to
+// either new pass. Rationale: agent-improvement reads the AGENT's behaviour,
+// which a short user turn cannot carry but a tool-heavy transcript is exactly
+// where dead ends show; personal-learning reads the USER's self-statements,
+// which can legitimately arrive in a short conversation. Both passes keep a
+// minimal deterministic floor instead (at least one substantive user turn),
+// so a model call is never spent on a conversation the user barely spoke in.
+//
+// ZERO-LLM: with no transport (or no model id for a tier) every sub-pass
+// returns a disabled verdict; the pass records a reason code and proposes
+// nothing. Same discipline as ingest.js proposeLessons.
+//
+// PERSISTENCE: proposals are contract Proposal objects; the caller persists
+// them through the SAME path as the extraction pass (ingest-loop's
+// proposalToRow -> store.appendRow: lifecycle=assumption, attested=false,
+// deterministic row ids per (conversationId, lesson)).
+//
+// No personal content anywhere (C8 gate): generic prompts, synthetic
+// identifiers only.
+
+const MAX_LESSONS_PER_PASS = 12;      // live MAX_PROPOSALS cap
+const MIN_USER_CHARS_PER_TURN = 8;    // a user turn carrying a self-statement is never 3 chars
+const MIN_USER_TURNS = 1;             // the deterministic floor for both new passes
+
+// ── sub-pass prompt constants (mechanics, not user-tunable; see header) ─────
+
+const DISTILL_PROMPT = [
+  'You get one page: its name, when it applies, and a numbered list of lessons that have accumulated from many conversations. Your ONLY permitted operation is folding: merging two or more bullets that state the SAME thing into one bullet that carries everything they said together.',
+  '',
+  'Rules:',
+  '- A bullet you do not fold appears in the output UNCHANGED, word for word.',
+  '- Fold only true restatements: same claim under same conditions. Different wording, different examples, or overlapping-but-distinct facts are NOT grounds to fold. When unsure, do not fold.',
+  '- A folded bullet keeps every distinct element of its sources: conditions, thresholds, numbers, named tools, and negative warnings ("do not X"). Reword it at most once, for clarity; never compress away a fact.',
+  '- Never summarize several bullets into a theme sentence. Never drop a fact because another bullet covers the topic area. Never add anything that is not in the lessons.',
+  '- The output may be any length up to the number of inputs. Most pages contain few true restatements; returning nearly all bullets unchanged is a CORRECT result, not a failure.',
+  '',
+  'Output a JSON array of strings only, starting with `[`.',
+].join('\n');
+
+const BASELINE_PROMPT = [
+  'You get a lesson written for an AI agent, and the moment in a conversation it came from.',
+  '',
+  'Does the lesson add something beyond a general good-practice rule?',
+  '',
+  'Answer `concrete` if it names a situation an agent can recognise and a specific action to take there.',
+  'Answer `general` if it only restates a rule that would apply almost anywhere (verify first, do not repeat a failing call, read before editing), so that an agent could not tell from the lesson when it applies.',
+  '',
+  'Reply with exactly one word: concrete or general.',
+].join('\n');
+
+// Output-shape gates for the personal-learning pass. The store slot
+// 'personal-learning' text is the PRIMARY prompt (MM-38); these gates travel
+// with the module as mechanics: the live person prompt's quote/subject/
+// persistence rules, de-personalized.
+const PERSONAL_OUTPUT_SHAPE = [
+  'For each statement return: {"statement": "<complete sentence, readable cold>", "quote": "<verbatim fragment of one user turn, 15 to 200 characters>", "subject": "<short durable noun phrase naming what the fact is about>", "scope": "person"|"context", "context_note": "<what makes this true / when it could change, or empty>"}',
+  '',
+  'Rules:',
+  '- Quote the USER verbatim; a fact the assistant inferred is not a statement.',
+  '- Readable cold: the entry is read weeks later without the conversation; no dangling references.',
+  '- The persistence test: could this still be true in two weeks? If not, it is not an entry.',
+  '- Ongoing task status is not knowledge; never store it.',
+  '- When nothing qualifies, return an empty list. That is a correct result, not a failure.',
+  '',
+  'Output only a JSON array, or `[]`.',
+].join('\n');
+
+const SUB_PASS_PROMPTS = Object.freeze({ distill: DISTILL_PROMPT, baseline: BASELINE_PROMPT });
+
+// ── deterministic helpers (pure; exported for tests) ────────────────────────
+
+function clean(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+
+function isToolOutput(text) {
+  const t = String(text || '').trimStart();
+  return t.startsWith('{') || t.startsWith('[{');
+}
+
+/** Deterministic floor for the new passes (see header: signal-filter decision). */
+function passSignalFilter(turns) {
+  const userTurns = turns.filter((t) => t.role === 'user' && t.content && t.content.trim());
+  const substantive = userTurns.filter((t) => t.content.trim().length >= MIN_USER_CHARS_PER_TURN);
+  if (substantive.length < MIN_USER_TURNS) {
+    return { skip: true, reason: `too few substantive user turns (${substantive.length} < ${MIN_USER_TURNS})` };
+  }
+  return { skip: false, reason: '' };
+}
+
+/**
+ * Code-detected moments in a shaped transcript, generalized from the live
+ * momentsFromBlock(): the live version parses a sidecar-specific H-line
+ * format that does not exist here, so the deterministic stand-ins are
+ * (a) a tool-output run by the agent (>= 2 consecutive tool-ish agent turns)
+ * and (b) a repeated user correction (>= 2 user turns starting with a
+ * correction marker). Each moment carries an excerpt of the turns around it.
+ */
+const CORRECTION_MARKERS = /^(no,|nope|that is wrong|that's wrong|wrong[,:]|incorrect|you missed|you forgot|again[,:]|i already (said|told)|stop|not what i)/i;
+
+function momentsFromTurns(turns) {
+  const out = [];
+  // (a) tool-output runs
+  let runStart = -1;
+  for (let i = 0; i <= turns.length; i++) {
+    const t = turns[i];
+    const toolish = !!t && t.role === 'agent' && isToolOutput(t.content);
+    if (toolish && runStart === -1) runStart = i;
+    if (!toolish && runStart !== -1) {
+      if (i - runStart >= 2) {
+        const lo = Math.max(0, runStart - 1), hi = Math.min(turns.length - 1, i);
+        out.push({ note: `tool_loop agent turns ${runStart + 1}-${i} are raw tool output`, excerpt: excerptOf(turns, lo, hi) });
+      }
+      runStart = -1;
+    }
+  }
+  // (b) repeated user corrections
+  const correctionIdx = [];
+  turns.forEach((t, i) => {
+    if (t.role === 'user' && t.content && CORRECTION_MARKERS.test(t.content.trim())) correctionIdx.push(i);
+  });
+  if (correctionIdx.length >= 2) {
+    const lo = Math.max(0, correctionIdx[0] - 1);
+    const hi = Math.min(turns.length - 1, correctionIdx[correctionIdx.length - 1] + 1);
+    out.push({ note: `repeated_correction user corrected the agent ${correctionIdx.length} times`, excerpt: excerptOf(turns, lo, hi) });
+  }
+  return out.slice(0, 5); // live MAX_MOMENTS cap
+}
+
+function excerptOf(turns, lo, hi) {
+  return turns.slice(lo, hi + 1)
+    .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${clean(t.content)}`)
+    .join('\n')
+    .slice(0, 2200); // live excerpt cap
+}
+
+/** True when `quote` appears verbatim in any user turn of the conversation. */
+function userQuoteOk(quote, turns) {
+  const q = clean(quote);
+  if (!q || q.length < 15 || q.length > 200) return false;
+  return turns.some((t) => t.role === 'user' && clean(t.content).includes(q));
+}
+
+function parseJsonArray(raw) {
+  const txt = String(raw == null ? '' : '').replace(/```[a-z]*\n?/gi, '').trim();
+  const start = txt.indexOf('[');
+  if (start === -1) return null;
+  // Cut back to the last complete object, then close the array (live
+  // parseJsonArray behaviour: recover complete entries from a truncated tail).
+  let depth = 0, inStr = false, esc = false, end = -1;
+  for (let i = start; i < txt.length; i++) {
+    const c = txt[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{') { depth++; if (depth === 1) end = i; }
+    else if (c === '}') { depth--; if (depth === 0) end = i; }
+    else if (c === ']' && depth === 0) { end = -2; break; }
+  }
+  const slice = end === -2 ? txt.slice(start) : (end >= 0 ? txt.slice(start, end + 1) + ']' : null);
+  if (!slice) return null;
+  try { const v = JSON.parse(slice); return Array.isArray(v) ? v : null; } catch (_) { return null; }
+}
+
+// ── verdict parsing ─────────────────────────────────────────────────────────
+
+/** A transport verdict's proposals -> array of objects (lessons/statements). */
+function verdictLessons(verdict) {
+  if (!verdict || !Array.isArray(verdict.proposals)) return [];
+  return verdict.proposals
+    .filter((p) => p && typeof p === 'object' && clean(p.lesson || p.statement))
+    .slice(0, MAX_LESSONS_PER_PASS)
+    .map((p) => ({ ...p, lesson: clean(p.lesson || p.statement), quote: clean(p.quote) }));
+}
+
+/** Distill answer: array of strings, fold contract applied all-or-nothing. */
+function parseFoldAnswer(raw, inputLessons) {
+  const parsed = parseJsonArray(raw);
+  if (!parsed) return null;
+  const out = parsed.map(clean).filter((t) => t.length > 20);
+  // Fold contract (live work-graph.js foldContract, token-overlap coverage
+  // generalized to word overlap): no more outputs than inputs, every input
+  // covered by some output, every output grounded in some input.
+  if (out.length > inputLessons.length) return null;
+  const overlap = (a, b) => {
+    const sa = new Set(a.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
+    const sb = new Set(b.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
+    let n = 0; for (const w of sa) if (sb.has(w)) n++;
+    return sa.size ? n / sa.size : 0;
+  };
+  const COVER = 0.4;
+  const uncovered = inputLessons.filter((l) => !out.some((o) => overlap(l, o) >= COVER || overlap(o, l) >= COVER));
+  if (uncovered.length) return null;
+  const ungrounded = out.filter((o) => !inputLessons.some((l) => overlap(l, o) >= COVER || overlap(o, l) >= COVER));
+  if (ungrounded.length) return null;
+  return out;
+}
+
+/** Baseline answer: exactly one word, concrete or general, else null. */
+function parseBaselineAnswer(raw) {
+  const t = String(raw == null ? '' : '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim().toLowerCase();
+  if (t.startsWith('concrete')) return 'concrete';
+  if (t.startsWith('general')) return 'general';
+  return null;
+}
+
+/** Extract the raw answer text from a verdict (string proposal or text field). */
+function verdictText(verdict) {
+  if (!verdict) return null;
+  if (Array.isArray(verdict.proposals) && verdict.proposals.length && typeof verdict.proposals[0] === 'string') {
+    return verdict.proposals[0];
+  }
+  return typeof verdict.text === 'string' ? verdict.text : null;
+}
+
+// ── pass factories ──────────────────────────────────────────────────────────
+
+/**
+ * createAgentImprovementPass({ promptStore }) -> pass
+ *
+ * pass.run({ userId, conversationId, turns, modelLayer }) ->
+ *   { proposals: [contract Proposal], reasons: [{ phase, reason }], moments: n }
+ *
+ * Sequencing (live system): moment extraction per code-detected moment
+ * (candidates with a verbatim quote gate), then the baseline label per
+ * candidate. The distill sub-pass is NOT per conversation: the live distill
+ * runs over accumulated PAGES nightly (distillPages), so it is exposed as
+ * runDistillSubPass() for the caller over a lesson set, not folded into the
+ * per-conversation run. The label rides in entity_hint.subject (the
+ * contract's free-text slot); proposals stay lifecycle=assumption downstream.
+ */
+function createAgentImprovementPass({ promptStore } = {}) {
+  if (!promptStore || typeof promptStore.getEffectiveText !== 'function' || typeof promptStore.promptHash !== 'function') {
+    throw new Error('ingest-passes: agent-improvement pass requires a promptStore with getEffectiveText + promptHash');
+  }
+
+  async function run({ userId, conversationId, turns, modelLayer }) {
+    if (!modelLayer || typeof modelLayer.call !== 'function') {
+      throw new Error('agent-improvement: modelLayer with a call() method is required');
+    }
+    const result = { proposals: [], reasons: [], moments: 0 };
+
+    const filter = passSignalFilter(turns);
+    if (filter.skip) {
+      result.reasons.push({ phase: 'moment', reason: filter.reason });
+      return result;
+    }
+
+    const promptHash = await promptStore.promptHash(userId, 'agent-improvement');
+
+    const moments = momentsFromTurns(turns);
+    result.moments = moments.length;
+    if (!moments.length) {
+      result.reasons.push({ phase: 'moment', reason: 'no-code-detected-moments' });
+      return result;
+    }
+
+    // Phase 1: moment extraction (one call per moment).
+    const candidates = [];
+    for (const m of moments) {
+      const input = `MOMENT: ${m.note}\n\nEXCERPT\n${m.excerpt}`;
+      const { verdict } = await modelLayer.call('moment', { input, userId, promptHash });
+      if (verdict && verdict.disabled) { result.reasons.push({ phase: 'moment', reason: verdict.reason || 'zero-llm-no-transport' }); continue; }
+      if (verdict && verdict.skipped) { result.reasons.push({ phase: 'moment', reason: verdict.reason }); continue; }
+      for (const l of verdictLessons(verdict)) {
+        if (!userQuoteOk(l.quote, turns)) continue; // quote gate: the user must have said it
+        candidates.push({ lesson: l.lesson, quote: l.quote });
+      }
+    }
+    if (!candidates.length) {
+      if (!result.reasons.some((r) => r.phase === 'moment')) {
+        result.reasons.push({ phase: 'moment', reason: 'no-verified-lesson-candidates' });
+      }
+      return result;
+    }
+
+    // Phase 2: baseline labelling (concrete/general per candidate).
+    for (const c of candidates) {
+      const input = `LESSON: ${c.lesson}\n\nMOMENT:\n${c.quote}`;
+      const { verdict } = await modelLayer.call('baseline', { input, userId, promptHash });
+      let label = parseBaselineAnswer(verdictText(verdict));
+      if (!label) {
+        result.reasons.push({ phase: 'baseline', reason: 'baseline-unlabelled' });
+        label = 'disputed';
+      }
+      result.proposals.push({
+        lesson: c.lesson,
+        quote: c.quote,
+        verification_status: 'unverified',
+        provenance: { type: 'inferred' },
+        entity_hint: { name: 'agent-improvement', type: 'task-type', scope: 'collaboration', subject: label },
+      });
+    }
+    return result;
+  }
+
+  return { run, _prompts: SUB_PASS_PROMPTS };
+}
+
+/**
+ * createPersonalLearningPass({ promptStore }) -> pass
+ *
+ * pass.run({ userId, conversationId, turns, modelLayer }) ->
+ *   { proposals: [contract Proposal], reasons: [{ phase, reason }] }
+ *
+ * One call on the 'personal' tier over the shaped transcript. The prompt is
+ * the store's 'personal-learning' text plus the output-shape gates; the
+ * verdict's proposals are statement objects { statement, quote, subject,
+ * scope }; each becomes a contract Proposal whose lesson is the statement,
+ * quote verbatim, entity_hint { name: subject, type: 'fact', scope }.
+ */
+function createPersonalLearningPass({ promptStore } = {}) {
+  if (!promptStore || typeof promptStore.getEffectiveText !== 'function' || typeof promptStore.promptHash !== 'function') {
+    throw new Error('ingest-passes: personal-learning pass requires a promptStore with getEffectiveText + promptHash');
+  }
+
+  async function run({ userId, conversationId, turns, modelLayer }) {
+    if (!modelLayer || typeof modelLayer.call !== 'function') {
+      throw new Error('personal-learning: modelLayer with a call() method is required');
+    }
+    const result = { proposals: [], reasons: [] };
+
+    const filter = passSignalFilter(turns);
+    if (filter.skip) {
+      result.reasons.push({ phase: 'personal', reason: filter.reason });
+      return result;
+    }
+
+    const promptText = await promptStore.getEffectiveText(userId, 'personal-learning');
+    const promptHash = await promptStore.promptHash(userId, 'personal-learning');
+    const shaped = turns
+      .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${clean(t.content)}`)
+      .join('\n');
+    const input = `${promptText}\n\n${PERSONAL_OUTPUT_SHAPE}\n\nTranscript:\n\n${shaped}`;
+
+    const { verdict } = await modelLayer.call('personal', { input, userId, promptHash });
+    if (verdict && verdict.disabled) {
+      result.reasons.push({ phase: 'personal', reason: verdict.reason || 'zero-llm-no-transport' });
+      return result;
+    }
+    if (verdict && verdict.skipped) {
+      result.reasons.push({ phase: 'personal', reason: verdict.reason });
+      return result;
+    }
+    if (!Array.isArray(verdict.proposals) || !verdict.proposals.length) {
+      result.reasons.push({ phase: 'personal', reason: 'no-self-statements-returned' });
+      return result;
+    }
+    for (const p of verdict.proposals.slice(0, MAX_LESSONS_PER_PASS)) {
+      if (!p || typeof p !== 'object') continue;
+      const statement = clean(p.statement != null ? p.statement : p.lesson);
+      const quote = clean(p.quote);
+      const subject = clean(p.subject);
+      if (!statement || statement.length < 8) { result.reasons.push({ phase: 'personal', reason: 'malformed:no-statement' }); continue; }
+      if (!subject) { result.reasons.push({ phase: 'personal', reason: 'malformed:no-subject' }); continue; }
+      if (!userQuoteOk(quote, turns)) { result.reasons.push({ phase: 'personal', reason: 'malformed:quote-not-in-user-turns' }); continue; }
+      const scope = p.scope === 'context' ? 'context' : 'person';
+      result.proposals.push({
+        lesson: statement,
+        quote,
+        verification_status: 'unverified',
+        provenance: { type: 'inferred' },
+        entity_hint: { name: subject, type: 'fact', scope },
+      });
+    }
+    return result;
+  }
+
+  return { run, _prompts: SUB_PASS_PROMPTS, _outputShape: PERSONAL_OUTPUT_SHAPE };
+}
+
+/**
+ * runDistillSubPass({ userId, lessons, modelLayer, promptHash }) — the fold
+ * pass over a lesson set (live distillPages semantics). Returns
+ * { lessons, reason }. A contract violation or parse failure keeps the input
+ * lessons unchanged (all-or-nothing, live discipline).
+ */
+async function runDistillSubPass({ userId, lessons, modelLayer, promptHash }) {
+  const inputLessons = Array.isArray(lessons) ? lessons.slice() : [];
+  const out = { lessons: inputLessons.slice(), reason: null };
+  if (!modelLayer || typeof modelLayer.call !== 'function') {
+    out.reason = 'no model layer'; return out;
+  }
+  if (inputLessons.length < 2) { out.reason = 'fewer than two lessons: nothing to fold'; return out; }
+  const input = `LESSONS\n${inputLessons.map((t, i) => `${i + 1}. ${t}`).join('\n')}`;
+  const { verdict } = await modelLayer.call('distill', { input, userId, promptHash });
+  if (verdict && verdict.disabled) { out.reason = verdict.reason || 'zero-llm-no-transport'; return out; }
+  if (verdict && verdict.skipped) { out.reason = verdict.reason; return out; }
+  const raw = verdictText(verdict);
+  const folded = parseFoldAnswer(raw, inputLessons);
+  if (!folded) { out.reason = 'fold-contract-refused (input lessons kept)'; return out; }
+  const before = inputLessons.length;
+  out.lessons = folded;
+  out.reason = folded.length === before ? 'nothing-folded' : `folded ${before} -> ${folded.length}`;
+  return out;
+}
+
+module.exports = {
+  createAgentImprovementPass,
+  createPersonalLearningPass,
+  runDistillSubPass,
+  SUB_PASS_PROMPTS,
+  PERSONAL_OUTPUT_SHAPE,
+  // Pure helpers, exported for tests:
+  _passSignalFilter: passSignalFilter,
+  _momentsFromTurns: momentsFromTurns,
+  _userQuoteOk: userQuoteOk,
+  _parseJsonArray: parseJsonArray,
+  _parseFoldAnswer: parseFoldAnswer,
+  _parseBaselineAnswer: parseBaselineAnswer,
+};

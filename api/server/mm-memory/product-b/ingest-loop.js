@@ -16,6 +16,28 @@
 //     appendRow leaves that conversation's pointer untouched: the next run
 //     re-reads it and covers the gap.
 //   - Per-user isolation: every read and write carries userId.
+//
+// MM-39 (BE-2): the double-loop (agent-improvement) and personal-learning
+// passes run here alongside the extraction pass, behind per-pass toggles
+// (memory.mm.ingest.passes.{extraction,agentImprovement,personalLearning},
+// booleans, default true each; config is injected like coexistence.js's,
+// `config` at construction). A disabled pass is skipped with reason code
+// 'pass-disabled' in the run summary: zero model calls, zero cost. The
+// extraction pass's behavior is UNCHANGED: with no config, no promptStore
+// and no passes option, the loop runs exactly the extraction pass as before.
+//
+// New-pass persistence discipline (identical to extraction): proposals go
+// through the SAME proposalToRow + store.appendRow path (lifecycle=assumption,
+// attested=false, verbatim quote, deterministic row id per (conversationId,
+// lesson)). A conversation counts as fully processed only when EVERY enabled
+// pass over it succeeded (no failed row, no pass error); pointers advance
+// under that same rule, per user.
+//
+// DISTILL FOLDING (design decision, MM-39): the distill sub-pass folds only
+// when a conversation produced >= 2 agent-improvement lessons (the live
+// distill runs over accumulated pages; per-conversation folding below two
+// lessons has nothing to merge). runDistillSubPass is all-or-nothing: a
+// refused or failed fold keeps every lesson.
 
 const crypto = require('crypto');
 
@@ -70,9 +92,26 @@ function proposalToRow(proposal, batch) {
   return row;
 }
 
-function createIngestionLoop({ store, modelLayer, ingestAdapter }) {
+function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptStore, passes } = {}) {
   if (!store || typeof store.appendRow !== 'function') throw new Error('ingest-loop: store with appendRow is required');
   if (!ingestAdapter) throw new Error('ingest-loop: ingestAdapter is required');
+
+  // MM-39 (BE-2): per-pass toggles from module config (memory.mm.ingest.passes).
+  // Booleans, default true each: a missing config or missing key enables the
+  // pass. `passes` (option) overrides the config for tests.
+  const mmCfg = (config && config.memory && config.memory.mm) || {};
+  const passesCfg = (mmCfg.ingest && typeof mmCfg.ingest.passes === 'object' && mmCfg.ingest.passes) || {};
+  const toggle = (key) => {
+    if (passes && typeof passes[key] === 'boolean') return passes[key];
+    return passesCfg[key] !== false;
+  };
+
+  // MM-39 (BE-2): the two new pass factories, injected for tests; required
+  // together with promptStore when a new pass is enabled (the loop cannot
+  // construct them without a prompt store, and never silently degrades).
+  const agentImprovementPass = (passes && passes.agentImprovementPass) || null;
+  const personalLearningPass = (passes && passes.personalLearningPass) || null;
+  const distillRunner = (passes && passes.runDistillSubPass) || null;
 
   /**
    * runPass({ userId?, userIds? }) -> summary
@@ -93,7 +132,23 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter }) {
     const summary = {
       users: [], proposals: 0, persisted: 0, failedRows: 0,
       conversationsProcessed: 0, reasons: [], errors: [],
+      passes: {},
     };
+
+    // MM-39 (BE-2): pass enablement for this run (toggles + injection check).
+    // A new pass that is enabled but un-injected degrades to disabled with an
+    // explicit reason: the run stays honest, extraction is never affected.
+    const passEnabled = {
+      extraction: toggle('extraction'),
+      agentImprovement: toggle('agentImprovement') && !!agentImprovementPass && !!promptStore,
+      personalLearning: toggle('personalLearning') && !!personalLearningPass && !!promptStore,
+    };
+    if (!passEnabled.agentImprovement) {
+      summary.passes.agentImprovement = { enabled: false, reason: toggle('agentImprovement') ? 'not-wired (no pass/promptStore injected)' : 'pass-disabled' };
+    }
+    if (!passEnabled.personalLearning) {
+      summary.passes.personalLearning = { enabled: false, reason: toggle('personalLearning') ? 'not-wired (no pass/promptStore injected)' : 'pass-disabled' };
+    }
 
     for (const uid of [...new Set(users)]) {
       const userResult = { userId: uid, conversations: 0, proposals: 0, persisted: 0, failedRows: 0, pointersAdvanced: 0 };
@@ -122,31 +177,87 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter }) {
         }
 
         const processedConvs = new Set();
-        for (const { batch, reason } of results) {
-          const convId = batch.source && batch.source.conversation_id;
-          if (reason && (!batch.proposals || batch.proposals.length === 0)) {
-            // Deterministic skip or zero-LLM: processed, no cost, pointer may advance.
-            summary.reasons.push({ userId: uid, conv: convId, reason });
-            if (convId) processedConvs.add(convId);
+        if (passEnabled.extraction) {
+          for (const { batch, reason } of results) {
+            const convId = batch.source && batch.source.conversation_id;
+            if (reason && (!batch.proposals || batch.proposals.length === 0)) {
+              // Deterministic skip or zero-LLM: processed, no cost, pointer may advance.
+              summary.reasons.push({ userId: uid, conv: convId, reason });
+              if (convId) processedConvs.add(convId);
+              userResult.conversations++;
+              continue;
+            }
+            let allOk = true;
+            for (const p of batch.proposals || []) {
+              const row = proposalToRow(p, batch);
+              if (!row) continue;
+              userResult.proposals++; summary.proposals++;
+              try {
+                await store.appendRow(uid, row);
+                userResult.persisted++; summary.persisted++;
+              } catch (e) {
+                allOk = false;
+                userResult.failedRows++; summary.failedRows++;
+                summary.errors.push({ userId: uid, conv: convId, error: e.message });
+              }
+            }
+            if (convId && allOk) processedConvs.add(convId);
             userResult.conversations++;
-            continue;
           }
-          let allOk = true;
-          for (const p of batch.proposals || []) {
-            const row = proposalToRow(p, batch);
-            if (!row) continue;
-            userResult.proposals++; summary.proposals++;
-            try {
-              await store.appendRow(uid, row);
-              userResult.persisted++; summary.persisted++;
-            } catch (e) {
-              allOk = false;
-              userResult.failedRows++; summary.failedRows++;
-              summary.errors.push({ userId: uid, conv: convId, error: e.message });
+
+        }
+
+        // ── MM-39 (BE-2): the two new passes over the SAME conversations ──
+        // Same persistence path as extraction (proposalToRow + appendRow),
+        // same pointer discipline: a conversation is fully processed only
+        // when every enabled pass over it succeeded.
+        if (passEnabled.agentImprovement || passEnabled.personalLearning) {
+          for (const [cid, convTurns] of byConv) {
+            for (const passName of ['agentImprovement', 'personalLearning']) {
+              if (!passEnabled[passName]) continue; // recorded once in summary.passes above
+              const pass = passName === 'agentImprovement' ? agentImprovementPass : personalLearningPass;
+              try {
+                const res = await pass.run({ userId: uid, conversationId: cid, turns: convTurns, modelLayer });
+                for (const r of (res && res.reasons) || []) {
+                  summary.reasons.push({ userId: uid, conv: cid, pass: passName, phase: r.phase, reason: r.reason });
+                }
+                let lessons = ((res && res.proposals) || []).map((p) => p.lesson);
+                // Distill fold (design decision): fold only when the
+                // conversation produced >= 2 agent-improvement lessons.
+                if (passName === 'agentImprovement' && lessons.length >= 2 && distillRunner) {
+                  const ph = await promptStore.promptHash(uid, 'agent-improvement');
+                  const folded = await distillRunner({ userId: uid, lessons, modelLayer, promptHash: ph });
+                  if (folded && Array.isArray(folded.lessons)) {
+                    summary.reasons.push({ userId: uid, conv: cid, pass: passName, phase: 'distill', reason: folded.reason || 'distill-done' });
+                    lessons = folded.lessons;
+                  }
+                }
+                const kept = new Set(lessons);
+                let allOk = true;
+                const firstTs = (convTurns[0] && convTurns[0].createdAt) || new Date();
+                const date = (firstTs instanceof Date ? firstTs : new Date(firstTs)).toISOString().split('T')[0];
+                for (const p of (res && res.proposals) || []) {
+                  if (!kept.has(p.lesson)) continue; // folded away: not persisted
+                  const row = proposalToRow(p, { source: { conversation_id: cid, date }, batch_id: `${passName}-${cid}` });
+                  if (!row) continue;
+                  userResult.proposals++; summary.proposals++;
+                  try {
+                    await store.appendRow(uid, row);
+                    userResult.persisted++; summary.persisted++;
+                  } catch (e) {
+                    allOk = false;
+                    userResult.failedRows++; summary.failedRows++;
+                    summary.errors.push({ userId: uid, conv: cid, pass: passName, error: e.message });
+                  }
+                }
+                if (allOk) processedConvs.add(cid);
+                else processedConvs.delete(cid);
+              } catch (e) {
+                processedConvs.delete(cid);
+                summary.errors.push({ userId: uid, conv: cid, pass: passName, error: e.message });
+              }
             }
           }
-          if (convId && allOk) processedConvs.add(convId);
-          userResult.conversations++;
         }
 
         // Pointers: ONLY fully-processed conversations.

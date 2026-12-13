@@ -39,10 +39,19 @@ const crypto = require('crypto');
 // ── Config (env JSON, neutral defaults, degrade-not-throw) ──────────────────
 // Tier -> config key. A tier with no configured model id cannot be called:
 // the layer degrades to a disabled verdict rather than guessing a model.
+// MM-39 (BE-2) adds the four ingestion-pass tiers: the double-loop's three
+// sub-passes (moment/distill/baseline, semantics ported from the live
+// work-graph pipeline) and the personal-learning pass. Each tier needs its
+// own configured model id, exactly like the original three; a pass with no
+// model id configured degrades to a disabled verdict, never to a guess.
 const TIER_KEYS = Object.freeze({
   extraction: 'extractionModel',
   'pair-check': 'pairCheckModel',
   rewrite: 'rewriteModel',
+  moment: 'momentModel',
+  distill: 'distillModel',
+  baseline: 'baselineModel',
+  personal: 'personalModel',
 });
 
 function loadTierConfig() {
