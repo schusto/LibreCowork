@@ -1,0 +1,116 @@
+import { useCallback, useEffect, useState } from 'react';
+import { AlertCircle } from 'lucide-react';
+import { Button, Spinner } from '@librechat/client';
+import { mmState } from './api';
+import MMReviewPanel from './MMReviewPanel';
+import { useDocumentTitle, useLocalize } from '~/hooks';
+
+/**
+ * The routed MM review surface (/memory-review): a three-region shell.
+ *
+ * The left (prompts/config), right (detail/lifecycle) regions are placeholders
+ * until the follow-up cards land; the center hosts the moved MM review panel
+ * unchanged. The shell owns the module-level states the panel does not: while
+ * /api/mm-memory/state is in flight it shows a loader, and when the endpoint
+ * errors (the module 404s when MM is disabled server-side) it shows a
+ * "module disabled" state instead of mounting the panel, so a disabled module
+ * reads as disabled rather than as a broken page.
+ */
+
+type ShellPhase = 'loading' | 'disabled' | 'ready';
+
+/** A titled empty-state box; the placeholder regions and the disabled state share it. */
+function RegionPlaceholder({ title, body }: { title: string; body: string }) {
+  return (
+    <div
+      data-testid="mm-region-placeholder"
+      className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/60 p-6 text-center"
+    >
+      <h3 className="text-text-primary text-sm font-medium">{title}</h3>
+      <p className="text-text-secondary text-xs">{body}</p>
+    </div>
+  );
+}
+
+export default function MemoryReviewPage() {
+  const localize = useLocalize();
+  useDocumentTitle(`${localize('com_ui_mm_review')} | LibreChat`);
+
+  const [phase, setPhase] = useState<ShellPhase>('loading');
+
+  /** The state probe is the module's own availability signal: the endpoint
+   *  404s whenever the MM module is not enabled, which is exactly the
+   *  disabled condition this page must render rather than crash on. */
+  const probe = useCallback(() => {
+    setPhase('loading');
+    mmState()
+      .then(() => setPhase('ready'))
+      .catch(() => setPhase('disabled'));
+  }, []);
+
+  useEffect(() => {
+    probe();
+  }, [probe]);
+
+  if (phase === 'loading') {
+    return (
+      <div
+        role="status"
+        className="bg-surface-canvas flex h-full w-full items-center justify-center"
+      >
+        <Spinner size={24} />
+        <span className="sr-only">{localize('com_ui_loading')}</span>
+      </div>
+    );
+  }
+
+  if (phase === 'disabled') {
+    return (
+      <div className="bg-surface-canvas flex h-full w-full items-center justify-center p-6">
+        <div className="flex max-w-md flex-col items-center gap-3 text-center">
+          <AlertCircle className="text-text-secondary size-6" aria-hidden="true" />
+          <h2 className="text-text-primary text-base font-medium">
+            {localize('com_ui_mm_review_disabled_title')}
+          </h2>
+          <p className="text-text-secondary text-sm">
+            {localize('com_ui_mm_review_disabled_body')}
+          </p>
+          <Button variant="outline" size="sm" onClick={probe}>
+            {localize('com_ui_mm_review_retry')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="memory-review-page"
+      className="bg-surface-canvas grid h-full w-full grid-cols-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(220px,1fr)_minmax(0,2.5fr)_minmax(220px,1fr)]"
+    >
+      {/* Left: prompts / configuration (placeholder until UI-2) */}
+      <section aria-label={localize('com_ui_mm_review_prompts_title')} className="min-h-0">
+        <RegionPlaceholder
+          title={localize('com_ui_mm_review_prompts_title')}
+          body={localize('com_ui_mm_review_prompts_body')}
+        />
+      </section>
+
+      {/* Center: the moved review panel, unchanged */}
+      <section aria-label={localize('com_ui_mm_review')} className="min-h-0 overflow-hidden">
+        <MMReviewPanel />
+      </section>
+
+      {/* Right: detail / lifecycle (placeholder until UI-3) */}
+      <section
+        aria-label={localize('com_ui_mm_review_detail_title')}
+        className="min-h-0"
+      >
+        <RegionPlaceholder
+          title={localize('com_ui_mm_review_detail_title')}
+          body={localize('com_ui_mm_review_detail_body')}
+        />
+      </section>
+    </div>
+  );
+}

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { MCPIcon, OpenAIMinimalIcon } from '@librechat/client';
 import {
   Bot,
@@ -46,9 +47,6 @@ const SchedulePanel = lazyWithRecovery(
 );
 const Parameters = lazyWithRecovery(() => import('~/components/SidePanel/Parameters/Panel'));
 const MemoryPanel = lazyWithRecovery(() => import('~/components/SidePanel/Memories/MemoryPanel'));
-const MMReviewPanel = lazyWithRecovery(
-  () => import('~/components/SidePanel/MMReview/MMReviewPanel'),
-);
 
 export default function useSideNavLinks({
   hidePanel,
@@ -67,6 +65,7 @@ export default function useSideNavLinks({
   endpointsConfig: TEndpointsConfig;
   includeHidePanel?: boolean;
 }) {
+  const navigate = useNavigate();
   const hasAccessToPrompts = useHasAccess({
     permissionType: PermissionTypes.PROMPTS,
     permission: Permissions.USE,
@@ -199,16 +198,19 @@ export default function useSideNavLinks({
       });
     }
 
-    // MM memory module review panel. Visible whenever the module is present;
-    // it is self-contained (its own endpoints under /api/mm-memory) and does
-    // not depend on the built-in memory feature's permissions.
-    links.push({
-      title: 'com_ui_mm_review',
-      label: '',
-      icon: Brain,
-      id: 'mm-review',
-      Component: MMReviewPanel,
-    });
+    // MM memory module review. A routed page (/memory-review), not a side panel:
+    // the entry navigates like the insights link instead of toggling a panel.
+    // Gated on the memories permissions, same as the built-in memories entry.
+    if (hasAccessToMemories && hasAccessToReadMemories) {
+      const goMemoryReview = () => navigate('/memory-review');
+      links.push({
+        title: 'com_ui_mm_review',
+        label: '',
+        icon: Brain,
+        id: 'mm-review',
+        onClick: goMemoryReview,
+      });
+    }
 
     if (hasAccessToBookmarks) {
       links.push({
@@ -260,6 +262,7 @@ export default function useSideNavLinks({
 
     return links;
   }, [
+    navigate,
     endpoint,
     endpointsConfig,
     keyProvided,

@@ -66,6 +66,11 @@ const loadResponseReview = () =>
 const loadSearch = () =>
   importWithRecovery(() => import('./Search')).then((m) => ({ Component: m.default }));
 
+const loadMemoryReview = () =>
+  importWithRecovery(() => import('~/components/MemoryReview')).then((m) => ({
+    Component: m.default,
+  }));
+
 const loadMarketplace = () =>
   importWithRecovery(() => import('./Marketplace')).then((m) => ({ Component: m.default }));
 
@@ -169,6 +174,10 @@ export const router = createBrowserRouter(
                 {
                   path: 'search',
                   lazy: loadSearch,
+                },
+                {
+                  path: 'memory-review',
+                  lazy: loadMemoryReview,
                 },
                 {
                   path: 'prompts',

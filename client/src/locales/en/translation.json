@@ -4072,5 +4072,12 @@
   "com_ui_slack_apps_interactions": "Interactivity URL",
   "com_ui_slack_apps_empty": "No Slack apps yet. Create an app in Slack, then add its credentials here to connect agents to your workspace.",
   "com_ui_mm_review": "Memory Review",
-  "com_ui_mm_review_search": "Search the memory store"
+  "com_ui_mm_review_search": "Search the memory store",
+  "com_ui_mm_review_detail_body": "Page detail and lifecycle actions arrive in a later release.",
+  "com_ui_mm_review_detail_title": "Detail and lifecycle",
+  "com_ui_mm_review_disabled_body": "The MM memory module is not enabled on this server.",
+  "com_ui_mm_review_disabled_title": "Memory module disabled",
+  "com_ui_mm_review_prompts_body": "Prompts configuration arrives in a later release.",
+  "com_ui_mm_review_prompts_title": "Prompts",
+  "com_ui_mm_review_retry": "Retry"
 }
