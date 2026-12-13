@@ -23,11 +23,18 @@ const PAGE_COLLECTION = "mm_pages";
 
 // ── driver resolution (no npm installs; reuse an existing mongodb install) ──
 
+/**
+ * resolveDriverPath — the ONE driver-resolution helper (shared with ingest.js).
+ * Candidate order: explicit env, plain "mongodb" (container NODE_PATH), the
+ * repo's mcp/memory installs, then the container path.
+ */
 function resolveDriverPath() {
   if (process.env.MM_MONGO_DRIVER_PATH) return process.env.MM_MONGO_DRIVER_PATH;
   const repoRoot = path.resolve(__dirname, "..", "..");
   const candidates = [
     "mongodb", // container: /app/node_modules via NODE_PATH
+    path.join(repoRoot, "mcp", "memory", "node_modules", "mongodb"),
+    path.join(repoRoot, "mcp", "memory-mcp", "node_modules", "mongodb"),
     "/app/node_modules/mongodb",
   ];
   let lastErr;
@@ -200,6 +207,10 @@ function createStore(opts) {
       { key: { userId: 1, id: 1 }, name: "userId_id_unique", unique: true },
       { key: { userId: 1, kind: 1 }, name: "userId_kind" },
       { key: { userId: 1, lifecycle: 1 }, name: "userId_lifecycle" },
+      // m3 fix: page->rows link queries (GET /page, republish) filter on
+      // entity.slug; this index makes them O(page rows) instead of a full
+      // ledger scan.
+      { key: { userId: 1, "entity.slug": 1 }, name: "userId_entitySlug" },
     ]);
     await pages().createIndexes([
       { key: { userId: 1, slug: 1 }, name: "userId_slug_unique", unique: true },
@@ -269,6 +280,9 @@ function createStore(opts) {
       q.kind = f.kind === null ? { $exists: false } : f.kind;
     }
     if (f.lifecycle !== undefined) q.lifecycle = f.lifecycle;
+    // m3 fix: entity.slug filter pushes the page->rows link into the query
+    // (uses the userId_entitySlug index) instead of a full-ledger JS scan.
+    if (f.entitySlug !== undefined) q["entity.slug"] = f.entitySlug;
     if (f.since !== undefined) {
       q.$or = [{ date: { $gte: f.since } }, { valid_from: { $gte: f.since } }];
     }
@@ -400,6 +414,10 @@ function createStore(opts) {
     listPages,
     exportMarkdown,
     collection,
+    // Contract enforcement surface (M1): replaceRow and any future write
+    // path must be able to run the same gates appendRow/upsertPage apply.
+    checkLedgerRow,
+    checkPage,
   };
 }
 

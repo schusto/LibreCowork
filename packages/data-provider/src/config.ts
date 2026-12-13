@@ -4372,6 +4372,22 @@ export const memorySchema = z.object({
       enabled: z.boolean().default(false),
       dbName: z.string().optional(),
       connectionString: z.string().optional(),
+      // MM ingestion wiring (handover 2026-12): extraction transport + schedule.
+      // extractionBaseUrl/extractionModel default to the app's primary custom
+      // endpoint when unset (resolved at route init, not in the schema).
+      extractionBaseUrl: z.string().optional(),
+      extractionModel: z.string().optional(),
+      extractionApiKey: z.string().optional(),
+      ingest: z
+        .object({
+          ledger: z.string().optional(),
+          pages: z.string().optional(),
+          // Nightly in-container schedule (locked decision: no host cron).
+          // intervalHours over cron: one lever, "nightly" is the only named cadence.
+          intervalHours: z.number().positive().optional().default(24),
+          enabled: z.boolean().optional().default(true),
+        })
+        .optional(),
     })
     .optional(),
   validKeys: z.array(z.string()).optional(),

@@ -1,4 +1,6 @@
 'use strict';
+
+const { resolveDriverPath } = require('./store.js');
 // ingest.js — MM card B2 (item b): the Product B ingestion adapter.
 //
 // Reads LibreChat conversations from Mongo, normalizes them to transcript
@@ -17,7 +19,7 @@
 //     (default db 'LibreChat', collections 'conversations'/'messages').
 //     Normalizes to [{ role, content, createdAt, conversationId }].
 //     Agent text: content[] parts of type 'text' joined, falling back to `text`.
-//     User text: `text` field. (Same shape LibreChat stores.)
+//     User text: `text` field. (Pattern from mcp/memory/lib/conversation.js.)
 //   - Progress pointers (collection mm_ingest_state in the state db):
 //     per (userId, conversationId) the last ingested message createdAt.
 //     Stall-safe: the pointer advances only via advancePointers(), called by
@@ -26,7 +28,7 @@
 //     Gap-covering: reads use createdAt > pointer, so everything after the
 //     pointer is picked up exactly once (no double-ingest).
 //     Mirrors the live work-graph ingestion state pattern
-//     generalized to Mongo + per-conversation.
+//     (mcp/memory/lib/chat-ingest.js), generalized to Mongo + per-conversation.
 //   - Signal filter (deterministic, no model call): conversations that are too
 //     short (< 3 user turns or < 60 user chars) or tool-heavy (> 60% of agent
 //     turns are raw JSON / tool output) are skipped.
@@ -48,22 +50,7 @@ const vm = require('vm');
 
 // ── driver resolution (same pattern as store.js) ─────────────────────────────
 
-function resolveDriverPath() {
-  if (process.env.MM_MONGO_DRIVER_PATH) return process.env.MM_MONGO_DRIVER_PATH;
-  const repoRoot = path.resolve(__dirname, '..', '..');
-  const candidates = [
-    'mongodb',
-    '/app/node_modules/mongodb',
-  ];
-  let lastErr;
-  for (const c of candidates) {
-    try { require.resolve(c); return c; } catch (e) { lastErr = e; }
-  }
-  throw new Error(
-    'mongodb driver not found. Set MM_MONGO_DRIVER_PATH to the mongodb package path.\n' +
-    `Last error: ${lastErr && lastErr.message}`,
-  );
-}
+// n1 fix: driver resolution lives in store.js (one helper, one candidate list).
 
 // ── constants ────────────────────────────────────────────────────────────────
 
@@ -85,7 +72,7 @@ function partText(p) {
 }
 
 /**
- * Visible text of a LibreChat message (content[] parts with text fallback):
+ * Visible text of a LibreChat message (mcp/memory/lib/conversation.js pattern):
  * agent replies -> `text` parts of `content[]` joined, falling back to `text`;
  * user messages -> `text`.
  */
@@ -246,6 +233,18 @@ function createIngestAdapter(opts = {}) {
     await stateCol().createIndexes([
       { key: { userId: 1, conversationId: 1 }, name: 'userId_conversationId_unique', unique: true },
     ]);
+  }
+
+  /**
+   * listUserIds() -> string[] — every userId that owns at least one
+   * non-archived conversation. Used by the nightly scheduler to iterate
+   * users; per-user isolation is preserved (every later read/write still
+   * carries the userId explicitly).
+   */
+  async function listUserIds() {
+    await connect();
+    const ids = await libDb().collection(convCollName).distinct('user');
+    return ids.filter((u) => typeof u === 'string' && u.length > 0);
   }
 
   // ── progress pointers ──────────────────────────────────────────────────────
@@ -470,4 +469,4 @@ function createIngestAdapter(opts = {}) {
   };
 }
 
-module.exports = { createIngestAdapter, resolveDriverPath };
+module.exports = { createIngestAdapter, resolveDriverPath }; // resolveDriverPath re-exported for back-compat (n1: single source in store.js)

@@ -92,7 +92,9 @@ function toLedgerRow(row) {
   if (!isLessonRow(row)) return null;
   // Only fields the contract lessonRow schema declares. Live-only fields
   // (doc_anchor, doc_source, reject_reason, subject) are dropped: the contract
-  // is the wire shape, and the store rejects unknown fields on write.
+  // is the wire shape; contract v1 IGNORES unknown fields on the wire
+  // (forward compatibility, mm-contract-v1.md §2) — producers must not emit them,
+  // receivers ignore them. The store validates structure, not unknown-field absence.
   const out = { id: row.id, conv: row.conv, date: row.date, lesson: row.lesson };
   // entity is optional in the lessonRow required list; pass it through only when
   // it is contract-shaped (object with name/type/slug/scope). Live seed rows carry

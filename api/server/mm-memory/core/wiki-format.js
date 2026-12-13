@@ -3,7 +3,7 @@
 // frontmatter (de)parsing, page parsing, typed links, retrieval cards, caps.
 //
 // This file lives in standalone-memory/core/ and is the SINGLE AUTHORITATIVE
-// copy. The host integration imports this module directly;
+// copy. The live consumer (mcp/memory/lib/wiki-format.js) is a thin re-export
 // of this file and adds the personalization overlay there (see its header).
 //
 // Neutrality rule (mm-epic-core.md §2): no personal strings, no product
@@ -458,7 +458,8 @@ function cardFromPayload(payload, opts = {}) {
   // failure. Suppressed for genuinely complete-looking pages (one lesson, known)
   // and for legacy points where lesson_count predates indexing (never invent a number).
   if (Number.isInteger(p.lesson_count) && p.lesson_count > 1 && p.slug) {
-    lines.push("(+" + (p.lesson_count - 1) + " more · read_wiki_page(\"" + p.slug + "\"))");
+    const tool = opts.readTool || "read_page";
+    lines.push("(+" + (p.lesson_count - 1) + " more · " + tool + "(\"" + p.slug + "\"))");
   }
   return lines;
 }

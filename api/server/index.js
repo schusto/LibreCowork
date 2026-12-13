@@ -498,6 +498,13 @@ const startServer = async () => {
   app.use('/api/agents', routes.agents);
   app.use('/api/channels', routes.channels);
   app.use('/api/banner', routes.banner);
+  // MM freeze: set the process-global flag from the loaded config BEFORE any
+  // request can hit the memories routes or the agent chat flow (C1/C2 wiring).
+  try {
+    require('./mm-memory/product-b/mmFreeze').setMmFreezeFromConfig(appConfig);
+  } catch (e) {
+    console.error('[mm-freeze] failed to read memory.mm from config:', e.message);
+  }
   app.use('/api/memories', routes.memories);
   app.use('/api/mm-memory', routes.mmMemory);
   app.use('/api/schedules', rejectScheduleWritesUntilReady, routes.schedules);

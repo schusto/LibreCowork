@@ -48,8 +48,9 @@ const scopeId = (scope, statement, cfg) => digest(['scope', scope, String(statem
 const supersedeEdgeId = (loserSlug, winnerStatement, cfg) =>
   digest(['supersede', loserSlug, String(winnerStatement).toLowerCase()], cfg);
 const factRejectId = (factId, date, cfg) => digest(['fact_reject', factId, date], cfg);
-const statusDecisionId = (slug, from, to, date, cfg) =>
-  digest(['status-decision', slug, `${from}->${to}`, date], cfg);
+// statusDecisionId was removed (defined/exported but never called; doReject
+// emits fact_reject only). If a status-decision audit row is ever wanted, add
+// it to doReject deliberately.
 // Salted id for rows that must not collide with the row they replace or move
 // (correct/refile): scoped to target+date so the same operation twice stays
 // one row (idempotent replay) while a different target yields a new id.
@@ -341,6 +342,6 @@ module.exports = {
   supersedeKeepsBoth,
   // id derivation (contract §4.2 tuples), exported for products that need to
   // pre-derive ids before calling applyAction:
-  ids: { lessonId, scopeId, supersedeEdgeId, factRejectId, statusDecisionId, saltedId },
+  ids: { lessonId, scopeId, supersedeEdgeId, factRejectId, saltedId },
   slugify,
 };

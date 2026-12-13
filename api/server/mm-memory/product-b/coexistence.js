@@ -15,7 +15,7 @@
 //
 // This module is a WRAPPER/GUARD: the B8 transplant interposes it at the live
 // write sites (see FREEZE-SEMANTICS.md for the discovered entry points).
-// This module is self-contained; it modifies nothing outside its own directory.
+// Nothing in mcp/memory/ is modified by this card.
 'use strict';
 
 const LOG_COLLECTION = "mm_coexistence_log";
@@ -78,7 +78,10 @@ function createCoexistenceSwitch(opts) {
   const options = opts || {};
   const config = options.config || {};
 
-  if (!options.mmStore) {
+  // mmStore is required unless the caller only needs the freeze primitives
+  // (assertNotFrozen/wrapUpstreamWriter/assertNoDualWrite) without the audit
+  // log; the startup dual-write check runs before any store connection exists.
+  if (!options.mmStore && !options.allowNoStore) {
     throw new Error("coexistence: mmStore is required");
   }
 
@@ -100,11 +103,13 @@ function createCoexistenceSwitch(opts) {
   // no silent fallback: writing the audit trail somewhere the caller did not
   // name would be exactly the kind of surprise this module exists to prevent.
   let auditDb = null;
-  if (options.dbRef) {
+  if (options.allowNoStore && !options.dbRef && !options.mongoClient) {
+    // no audit log in this mode; recordFlip would throw — callers must not flip
+  } else if (options.dbRef) {
     auditDb = options.dbRef;
   } else if (options.mongoClient && options.dbName) {
     auditDb = options.mongoClient.db(options.dbName);
-  } else {
+  } else if (!options.allowNoStore) {
     throw new Error(
       "coexistence: the audit log needs an explicit db handle — " +
       "pass dbRef (client.db(store.dbName)) or mongoClient + dbName",

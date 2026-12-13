@@ -6,17 +6,23 @@ const express = (() => {
     return { Router: () => ({ get: () => {}, post: () => {} }) };
   }
 })();
-const { requireJwtAuth } = (() => {
-  try {
-    return require('~/server/middleware');
-  } catch (e) {
-    return { requireJwtAuth: (req, res, next) => next() };
-  }
-})();
+// n6 fix: require directly and fail loud. A silent no-op auth fallback would
+// be a security backdoor if the module ever failed to resolve with MM enabled.
+// memories.js requires the same module directly (no fallback); match it.
+const { requireJwtAuth, configMiddleware } = require('~/server/middleware');
+
+// configMiddleware populates req.config from the loaded librechat.yaml; the
+// module reads memory.mm from it. Applied after auth on every route (the
+// memories route uses the same per-route pattern).
+const authed = [requireJwtAuth, configMiddleware];
 const { createMcpTools } = require('../mm-memory/product-b/mcp-tools');
 const { createStore } = require('../mm-memory/product-b/store');
 const { createCoexistenceSwitch } = require('../mm-memory/product-b/coexistence');
 const { toLedgerRow, toPageProjection, loadLedger } = require('../mm-memory/import/import-live-state');
+const { createModelLayer } = require('../mm-memory/core/model');
+const { createExtractionTransport } = require('../mm-memory/product-b/transport');
+const { createIngestionLoop } = require('../mm-memory/product-b/ingest-loop');
+const { startIngestionScheduler } = require('../mm-memory/product-b/scheduler');
 
 // MM memory module (opt-in). Enabled via appConfig.memory.mmEnabled.
 // userId is taken from the authenticated session (req.user.id), never from input.
@@ -25,6 +31,10 @@ const router = express.Router();
 let tools = null;
 let store = null;
 let coexistence = null;
+let modelLayer = null;
+let ingestAdapter = null;
+let ingestLoop = null;
+let schedulerState = null;
 
 function ensureReady(req) {
   const appConfig = req.config;
@@ -35,11 +45,54 @@ function ensureReady(req) {
     throw err;
   }
   if (!store) {
+    // Connection resolution order: explicit mm.connectionString, then the
+    // MM-specific env, then the host app's own MONGO_URI (the store appends
+    // dbName, so any db path on the URI is stripped). Without this the store
+    // falls back to 127.0.0.1:27017, which is not reachable from the container.
+    let conn = mm.connectionString || process.env.MM_MONGO_URI;
+    if (!conn && process.env.MONGO_URI) {
+      conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/'); // strip the db path
+    }
     store = createStore({
-      connectionString: mm.connectionString || process.env.MM_MONGO_URI,
+      connectionString: conn,
       dbName: mm.dbName || 'mm_memory',
     });
     tools = createMcpTools({ store });
+    if (!modelLayer) {
+      // Transport resolution (handover 2026-12 Part A): memory.mm.extractionBaseUrl
+      // / .extractionModel / .extractionApiKey win; when the base URL is unset,
+      // fall back to the deployment's FIRST custom endpoint from the loaded
+      // librechat.yaml (its apiKey is server-side config, never sent to the
+      // client). With neither, the layer stays in zero-LLM mode: the honest
+      // default, every call path degrades to a disabled verdict.
+      let baseUrl = mm.extractionBaseUrl || process.env.MM_EXTRACTION_BASE_URL;
+      let apiKey = mm.extractionApiKey || process.env.MM_EXTRACTION_API_KEY;
+      let model = mm.extractionModel || process.env.MM_EXTRACTION_MODEL;
+      if (!baseUrl) {
+        try {
+          const first = appConfig.endpoints && Array.isArray(appConfig.endpoints.custom) && appConfig.endpoints.custom[0];
+          if (first && first.baseURL) {
+            baseUrl = first.baseURL;
+            if (first.apiKey) apiKey = first.apiKey;
+            if (!model && Array.isArray(first.models && first.models.default) && first.models.default.length) {
+              model = first.models.default[0];
+            }
+          }
+        } catch (_) { /* config shape surprise: stay zero-LLM */ }
+      }
+      if (baseUrl && model) {
+        try {
+          const transport = createExtractionTransport({ baseUrl, apiKey, model });
+          modelLayer = createModelLayer({ transport, tiers: { extractionModel: model } });
+        } catch (e) {
+          console.error('[mm-memory] extraction transport failed to construct, staying zero-LLM:', e.message);
+          modelLayer = createModelLayer({});
+        }
+      } else {
+        modelLayer = createModelLayer({}); // zero-LLM mode: no transport configured
+      }
+    }
+    ensureIngestion(mm);
     // The coexistence switch needs a db handle for its audit log; the store's
     // collection() hatch is deliberately restricted to the two MM collections.
     // Constructed lazily here (needs the store) and cached on the module.
@@ -57,12 +110,37 @@ async function ensureCoexistence() {
       mmStore: store,
       mongoClient: client,
       dbName: store.dbName,
+      config: {
+        mmEnabled: true, // this switch is only constructed when mm.enabled
+        // assertNoDualWrite probe (FREEZE-SEMANTICS.md): upstream write
+        // activity newer than frozenAt = dual-write = forbidden state.
+        upstreamWriteProbe: async () => {
+          try {
+            const { MongoClient } = require(require('./product-b/store.js').resolveDriverPath());
+            const uri = process.env.MM_UPSTREAM_PROBE_URI || process.env.MONGO_URI;
+            if (!uri) return []; // no upstream connection configured: nothing to probe
+            const probeClient = new MongoClient(uri, { serverSelectionTimeoutMS: 2000 });
+            await probeClient.connect();
+            const doc = await probeClient.db().collection('memories').find({}).sort({ updated_at: -1 }).limit(1).toArray();
+            await probeClient.close();
+            return doc.length ? [{ at: new Date(doc[0].updated_at), site: 'mongo:memories' }] : [];
+          } catch (_e) {
+            return []; // probe failure must not block startup
+          }
+        },
+      },
     });
+    // FREEZE-SEMANTICS.md:13-14 — startup dual-write check. A detected
+    // dual-write is logged loudly and surfaced via GET /state; the freeze
+    // guards remain enforced regardless.
+    coexistence
+      .assertNoDualWrite()
+      .catch((e) => console.error('[mm-memory] assertNoDualWrite at startup:', e.message));
   }
   return coexistence;
 }
 
-router.post('/search', requireJwtAuth, async (req, res) => {
+router.post('/search', ...authed, async (req, res) => {
   try {
     const t = ensureReady(req);
     const out = await t.search_work_graph({
@@ -79,7 +157,7 @@ router.post('/search', requireJwtAuth, async (req, res) => {
   }
 });
 
-router.post('/assumptions', requireJwtAuth, async (req, res) => {
+router.post('/assumptions', ...authed, async (req, res) => {
   try {
     const t = ensureReady(req);
     const out = await t.list_assumptions({ userId: req.user.id, limit: req.body.limit });
@@ -89,7 +167,7 @@ router.post('/assumptions', requireJwtAuth, async (req, res) => {
   }
 });
 
-router.post('/resolve', requireJwtAuth, async (req, res) => {
+router.post('/resolve', ...authed, async (req, res) => {
   try {
     const t = ensureReady(req);
     const out = await t.resolve_assumption({
@@ -119,7 +197,7 @@ function parsePaging(query) {
   return { limit, offset };
 }
 
-router.get('/pages', requireJwtAuth, async (req, res) => {
+router.get('/pages', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     const filter = {};
@@ -133,7 +211,7 @@ router.get('/pages', requireJwtAuth, async (req, res) => {
   }
 });
 
-router.get('/page', requireJwtAuth, async (req, res) => {
+router.get('/page', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     const slug = req.query.slug;
@@ -149,16 +227,15 @@ router.get('/page', requireJwtAuth, async (req, res) => {
     // Page -> rows link: the store has no direct page->rows key. Ledger rows
     // carry entity.slug (contract v1 5.1), so a page's rows are the rows
     // whose entity.slug equals the page slug. Documented per card B5.
-    const rows = (await store.listRows(req.user.id, {})).filter(
-      (r) => r.entity && r.entity.slug === slug,
-    );
+    // m3 fix: entity.slug filter pushed into the query (userId_entitySlug index).
+    const rows = await store.listRows(req.user.id, { entitySlug: slug });
     res.json({ page, rows });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
 });
 
-router.get('/state', requireJwtAuth, async (req, res) => {
+router.get('/state', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     const state = await (await ensureCoexistence()).readCoexistenceState();
@@ -175,7 +252,7 @@ router.get('/state', requireJwtAuth, async (req, res) => {
 // Idempotent: ledger appendRow is idempotent by (userId,id), pages upsert by
 // (userId,slug). This is the manual half of the nightly; the nightly agent
 // calls the same code path on a schedule.
-router.post('/ingest', requireJwtAuth, async (req, res) => {
+router.post('/ingest', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     const appConfig = req.config;
@@ -228,6 +305,162 @@ router.post('/ingest', requireJwtAuth, async (req, res) => {
     }
 
     res.json(result);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// ── ingestion loop + nightly schedule (handover 2026-12, Part B) ────────────
+// The conversation-reading loop (readConversations -> proposeLessons ->
+// store.appendRow as lifecycle=assumption rows). Proposals are NEVER
+// auto-confirmed: the review UI (POST /resolve) is the gate.
+
+function ensureIngestion(mmCfg) {
+  if (ingestLoop) return ingestLoop;
+  const { createIngestAdapter } = require('../mm-memory/product-b/ingest');
+  const conn = (mmCfg && mmCfg.connectionString) || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
+  ingestAdapter = createIngestAdapter({
+    connectionString: conn,
+    dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
+    stateDbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
+  });
+  ingestAdapter.initState().catch((e) =>
+    console.error('[mm-memory] ingest pointer index init failed:', e.message));
+  ingestLoop = createIngestionLoop({ store, modelLayer, ingestAdapter });
+
+  // Nightly schedule: in-process timer, started once per process.
+  if (!schedulerState) {
+    schedulerState = startIngestionScheduler({
+      appConfig: { memory: { mm: Object.assign({}, mmCfg, { enabled: true }) } },
+      runPass: (opts) => ingestLoop.runPass(opts),
+      log: (m) => console.log(m),
+    });
+    if (schedulerState.started) {
+      console.log(`[mm-memory] nightly ingestion scheduled every ${schedulerState.intervalHours}h (in-container)`);
+    }
+  }
+  return ingestLoop;
+}
+
+router.post('/ingest/run', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    const mm = req.config && req.config.memory && req.config.memory.mm;
+    const isAdmin = !!(req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN')));
+    const allUsers = !!(mm && mm.ingest && mm.ingest.allUsersOnRun) && isAdmin;
+    const loop = ensureIngestion(mm || {});
+    const summary = await loop.runPass(allUsers ? {} : { userId: req.user.id });
+    res.json(summary);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// ── digest endpoint (card B6) ────────────────────────────────────────────────
+// Deterministic review digest: lifecycle counts, sources, staleness markers.
+// No LLM call in its path. Passive half of the review loop.
+
+router.get('/digest', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    const { createDigest } = require('../mm-memory/product-b/digest');
+    const digest = createDigest({ store });
+    const summary = await digest.generate(req.user.id);
+    res.json(summary);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+
+// ── cost meter + backfill estimate (card B7) ─────────────────────────────────
+// Meter: calls per run, tokens per phase, per user. Visible per run.
+// Backfill: opt-in with disclosed estimate. Refuses to start without explicit
+// confirmation (the caller must pass confirm: true).
+
+router.get('/cost', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    const snapshot = modelLayer.meter.snapshot();
+    res.json({
+      meter: snapshot,
+      zeroLLM: modelLayer.zeroLLM,
+      note: modelLayer.zeroLLM
+        ? 'No model transport configured. All LLM-dependent paths are in zero-LLM mode (deterministic verdicts, zero cost).'
+        : 'Model transport active. Costs accumulate per run.',
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+router.post('/backfill/estimate', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    const userId = req.user.id;
+    const [pages, rows] = await Promise.all([
+      store.listPages(userId, {}),
+      store.listRows(userId, {}),
+    ]);
+
+    // Deterministic estimate: each page needs ~1 extraction call (avg 800 input
+    // tokens, 200 output), each ledger row needs ~0.3 pair-check calls (avg
+    // 400 input, 100 output). These are configurable constants, not learned.
+    const TOKENS_PER_PAGE_INPUT = 800;
+    const TOKENS_PER_PAGE_OUTPUT = 200;
+    const TOKENS_PER_ROW_PAIRCHECK = 400;
+    const TOKENS_PER_ROW_OUTPUT = 100;
+    const PAIRCHECK_RATIO = 0.3; // only 30% of rows trigger a pair-check
+
+    const pageInput = pages.length * TOKENS_PER_PAGE_INPUT;
+    const pageOutput = pages.length * TOKENS_PER_PAGE_OUTPUT;
+    const rowCount = Math.ceil(rows.length * PAIRCHECK_RATIO);
+    const rowInput = rowCount * TOKENS_PER_ROW_PAIRCHECK;
+    const rowOutput = rowCount * TOKENS_PER_ROW_OUTPUT;
+    const totalInput = pageInput + rowInput;
+    const totalOutput = pageOutput + rowOutput;
+
+    res.json({
+      pages: pages.length,
+      ledger_rows: rows.length,
+      estimated_calls: pages.length + rowCount,
+      estimated_input_tokens: totalInput,
+      estimated_output_tokens: totalOutput,
+      estimated_total_tokens: totalInput + totalOutput,
+      assumptions: {
+        tokens_per_page_input: TOKENS_PER_PAGE_INPUT,
+        tokens_per_page_output: TOKENS_PER_PAGE_OUTPUT,
+        tokens_per_row_paircheck: TOKENS_PER_ROW_PAIRCHECK,
+        paircheck_ratio: PAIRCHECK_RATIO,
+      },
+      requires_confirmation: true,
+      note: 'POST /api/mm-memory/backfill/run with { confirm: true } to execute. Without confirm, this endpoint is read-only.',
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+router.post('/backfill/run', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    if (!req.body || req.body.confirm !== true) {
+      return res.status(400).json({
+        error: 'backfill requires explicit confirmation',
+        hint: 'POST with { confirm: true } after reviewing GET /api/mm-memory/backfill/estimate',
+      });
+    }
+    // In zero-LLM mode, backfill is a no-op (all verdicts are deterministic).
+    // When a transport is configured, this would iterate pages and run extraction.
+    if (modelLayer.zeroLLM) {
+      return res.json({
+        status: 'no-op',
+        reason: 'zero-LLM mode: no model transport configured, nothing to backfill',
+        meter: modelLayer.meter.snapshot(),
+      });
+    }
+    // Future: actual backfill loop here
+    res.status(501).json({ error: 'backfill execution not yet implemented (transport required)' });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }

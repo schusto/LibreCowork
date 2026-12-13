@@ -87,6 +87,11 @@ const opaqueMemoryHandlers = createMemoryManagementHandlers({
 
 router.use(requireJwtAuth);
 
+// C1 fix: configMiddleware at router level so req.config is ALWAYS set before
+// any route handler or guard runs (mmFreezeGuard reads req.config.memory.mm).
+// Same pattern the assistants/skills/traces/schedules routers use.
+router.use(configMiddleware);
+
 const agentPartitionDependencies = {
   getAgent,
   getRoleByName,

@@ -6,7 +6,7 @@
 // transports, session context) is card B8's transplant concern. This module
 // delivers the three tool implementations plus their MCP inputSchemas, with
 // names and input shapes matched to the live MCP server (read-only reference:
-// the host's MCP tool surface) so the tools are drop-in replaceable.
+// mcp/memory/server.js) so the tools are drop-in replaceable.
 //
 // Contract: contract v1 — SearchRequest §5.3, SearchHit §5.4, LifecycleAction
 // §5.5. Search runs through core/search.js (C6: RRF fusion, rankWeight,
@@ -410,7 +410,8 @@ function createMcpTools(opts) {
   // live rows become facts, tombstoned rows stay as tombstone-marked facts
   // (the page survives; deletion never exists). No model call.
   async function republishPage(userId, slug) {
-    const rows = await store.listRows(userId, {});
+    // m3 fix: filter at the query when the slug is known (republish always knows it).
+    const rows = await store.listRows(userId, { entitySlug: slug });
     const scoped = rows.filter((r) => r.kind === undefined && r.entity && r.entity.slug === slug);
     const live = scoped.filter((r) => r.lifecycle !== "tombstone");
     const dead = scoped.filter((r) => r.lifecycle === "tombstone");
@@ -473,6 +474,9 @@ function createMcpTools(opts) {
         title: name,
         scope,
         links: links.map((l) => ({ type: l.type, to: l.to })),
+        // n3 fix: republished pages carry `updated` so digest.js staleness
+        // markers work for resolved pages, not just imported ones.
+        updated: new Date().toISOString(),
       },
     };
     await store.upsertPage(userId, page);
@@ -499,6 +503,21 @@ function stripUserId(row) {
 async function replaceRow(store, userId, row) {
   const doc = stripUserId(row);
   doc.userId = userId;
+  // Contract enforcement (M1 fix): the escape hatch must not bypass the
+  // validator. The same checkLedgerRow gate appendRow applies runs here, so
+  // a malformed replacement row is rejected instead of silently replacing.
+  if (typeof store.checkLedgerRow !== "function") {
+    throw new Error(
+      "mcp-tools: store.checkLedgerRow is missing — the replacement row cannot be " +
+      "validated, so the write is refused (the store is the contract enforcement point)",
+    );
+  }
+  const errors = store.checkLedgerRow(doc);
+  if (errors.length) {
+    throw new Error(
+      `mcp-tools: replacement row rejected by contract v1 (id=${row.id}): ${errors.join("; ")}`,
+    );
+  }
   const coll = await store.collection("mm_ledger");
   await coll.replaceOne({ userId, id: row.id }, doc, { upsert: true });
 }

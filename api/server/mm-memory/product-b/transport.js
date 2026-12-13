@@ -1,0 +1,98 @@
+'use strict';
+// transport.js — OpenAI-compatible chat-completions transport for the MM model
+// layer (handover 2026-12, Part A). Contract: core/model.js §143ff —
+//   call({ tier, model, input, key }) -> Promise<{ verdict, usage }>
+// Degrade-not-throw: every failure path returns a disabled verdict with a
+// reason code; the transport never rejects (the model layer also catches, but
+// a disabled verdict here keeps the reason honest).
+
+const { buildMessages, SYSTEM_PROMPT } = require('./extraction-prompt');
+
+const DEFAULT_TIMEOUT_MS = 120000;
+
+function createExtractionTransport(opts = {}) {
+  const baseUrl = String(opts.baseUrl || '').replace(/\/+$/, '');
+  const apiKey = opts.apiKey || '';
+  const defaultModel = opts.model || null; // per-call req.model wins
+  const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
+
+  if (!baseUrl) throw new Error('transport: baseUrl is required');
+  if (!fetchImpl) throw new Error('transport: no fetch implementation available');
+
+  function disabled(reason) {
+    return { verdict: { verdict: 'disabled', disabled: true, reason, proposals: [] } };
+  }
+
+  // Tolerate code fences and surrounding prose: take the first balanced-ish
+  // { ... } span and parse it. Garbage in -> null -> disabled verdict.
+  function extractJson(text) {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start === -1 || end <= start) return null;
+    try { return JSON.parse(text.slice(start, end + 1)); } catch (_) { return null; }
+  }
+
+  async function call(req = {}) {
+    const model = req.model || defaultModel;
+    if (!model) return disabled('no model id for this tier');
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const headers = { 'content-type': 'application/json' };
+    if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+
+    let res;
+    try {
+      res = await fetchImpl(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model, messages: buildMessages(req.input), stream: false }),
+        signal: controller ? controller.signal : undefined,
+      });
+    } catch (e) {
+      if (timer) clearTimeout(timer);
+      return disabled(`transport fetch failed: ${e && e.message}`);
+    }
+    if (timer) clearTimeout(timer);
+
+    if (!res || res.ok !== true) {
+      return disabled(`endpoint returned HTTP ${res ? res.status : 'no response'}`);
+    }
+
+    let body;
+    try { body = await res.json(); } catch (_) { return disabled('endpoint returned non-JSON body'); }
+
+    const choice = body && body.choices && body.choices[0];
+    const content = (choice && choice.message && typeof choice.message.content === 'string')
+      ? choice.message.content : '';
+    const parsed = extractJson(content);
+    if (!parsed || !Array.isArray(parsed.proposals)) {
+      return disabled('unparseable model output (no proposals JSON)');
+    }
+
+    const proposals = parsed.proposals
+      .filter((p) => p && typeof p === 'object' && typeof p.lesson === 'string' && p.lesson.trim())
+      .map((p) => {
+        const out = { lesson: p.lesson.trim(), verification_status: 'unverified' };
+        if (typeof p.quote === 'string' && p.quote) out.quote = p.quote;
+        if (typeof p.kind === 'string') out.kind = p.kind;
+        if (typeof p.scope === 'string') out.scope = p.scope;
+        return out;
+      });
+
+    // usage: provider reports prompt/completion tokens; the cost meter reads
+    // input_tokens/output_tokens (core/model.js createMeter.record).
+    const u = (body && typeof body.usage === 'object' && body.usage) ? body.usage : {};
+    const usage = {};
+    const it = Number(u.prompt_tokens != null ? u.prompt_tokens : u.input_tokens) || 0;
+    const ot = Number(u.completion_tokens != null ? u.completion_tokens : u.output_tokens) || 0;
+    if (it || ot) { usage.input_tokens = it; usage.output_tokens = ot; }
+
+    return { verdict: { verdict: 'ok', proposals }, usage };
+  }
+
+  return { call, _systemPrompt: SYSTEM_PROMPT };
+}
+
+module.exports = { createExtractionTransport };

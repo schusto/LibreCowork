@@ -17,7 +17,7 @@
 //
 // Synthetic data only (contract §3.3).
 //
-// Usage: MM_MONGO_DRIVER_PATH=/Users/erik/proj/cowork/mcp/memory/node_modules/mongodb \
+// Usage: MM_MONGO_DRIVER_PATH=<path-to-mongodb-driver-install> \
 //        node api/server/mm-memory/tests/test-browse-routes.js
 // Exit: 0 = all pass, 1 = at least one failure.
 
@@ -72,7 +72,19 @@ const MIDDLEWARE_STUB = { requireJwtAuth: fakeRequireJwtAuth };
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
-const routeMod = require(path.resolve(MM_DIR, '..', 'routes', 'mm-memory.js'));
+// Layout-aware route resolution: base/ keeps routes at api/server/routes/,
+// the canonical tree has no routes (they are host integration). Skip with a
+// clear message when running from a tree that does not carry them.
+const ROUTE_CANDIDATES = [
+  path.resolve(MM_DIR, '..', 'routes', 'mm-memory.js'),          // base layout
+  path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js'),
+];
+const ROUTE_FILE = ROUTE_CANDIDATES.find((p) => require('fs').existsSync(p));
+if (!ROUTE_FILE) {
+  console.log('SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes). Run from base/ to execute.');
+  process.exit(0);
+}
+const routeMod = require(ROUTE_FILE);
 const router = routeMod.router || routeMod;
 const handlers = {};
 for (const entry of router.routes || []) {
