@@ -1,4 +1,5 @@
 const { GraphEvents } = require('@librechat/agents');
+const { wrapUpstreamMemoryWrite } = require('../../mm-memory/product-b/mmFreeze');
 const { getMCPRequestContext } = require('~/server/services/MCPRequestContext');
 require('events').EventEmitter.defaultMaxListeners = 100;
 const { logger, MAX_AGENT_EVENT_ACTOR_ENCODING_LENGTH } = require('@librechat/data-schemas');
@@ -3878,8 +3879,12 @@ class AgentClient extends BaseClient {
       jobCreatedAt: this.jobCreatedAt,
       conversationId,
       memoryMethods: {
-        setMemory: db.setMemory,
-        deleteMemory: db.deleteMemory,
+        // C2 fix: when the MM module is enabled, upstream memory WRITES on this
+        // path are frozen (MM_ACTIVE) while reads stay open — the same
+        // coexistence doctrine the /api/memories routes enforce (C1). The
+        // wrapper is a no-op unless mm.enabled is true (see mmFreeze.js).
+        setMemory: wrapUpstreamMemoryWrite(db.setMemory, this.options.req, 'agent-chat:setMemory'),
+        deleteMemory: wrapUpstreamMemoryWrite(db.deleteMemory, this.options.req, 'agent-chat:deleteMemory'),
         getUserMemories: db.getUserMemories,
         getFormattedMemories: db.getFormattedMemories,
       },
