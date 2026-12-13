@@ -201,6 +201,8 @@ mandatory (the two-layer store contract: canonical content + front-matter mirror
 | `see_also` | Link[] | no | typed page links: `type` in `related` \| `supersedes` \| `superseded_by` \| `cooccur`, plus `to`, `why` |
 | `sources` | integer >= 0 | yes | count of source conversations |
 | `fact_count` | integer >= 0 | yes | count of live facts |
+| `updated` | RFC 3339 | no | last (re)publish time; set on every republish (v1.2.0, MM-41) |
+| `last_used` | RFC 3339 | no | last genuine usage event (search hit); absent when never observed (v1.2.0, MM-41) |
 | `valid_from` / `invalid_at` | RFC 3339 | no | page truth window |
 | `front_matter` | object | yes | the front-matter mirror: flat scalar keys plus one `links` block-sequence; must round-trip to the fields above |
 

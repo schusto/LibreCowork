@@ -318,6 +318,29 @@ function createStore(opts) {
     return doc;
   }
 
+  /**
+   * markPageUsed(userId, slug) — usage-event marker (MM-41 / BE-3, contract
+   * v1.2.0). Sets `last_used` to now on the page projection, mirroring it into
+   * front_matter. $set only: a page without the new fields gains them (no
+   * migration of other fields); an unknown slug is a no-op returning false.
+   * The ONLY writer of `last_used` is a genuine usage event recorded by the
+   * product (today: a search hit in mcp-tools search_work_graph). Never
+   * fabricate a timestamp: absent means never observed, which the staleness
+   * filter (MM-36) treats as stale-unknown.
+   */
+  async function markPageUsed(userId, slug) {
+    requireUserId(userId);
+    if (typeof slug !== "string" || slug.length === 0) {
+      throw new Error("store: markPageUsed requires a slug");
+    }
+    const now = new Date().toISOString();
+    const res = await pages().updateOne(
+      { userId, slug },
+      { $set: { last_used: now, "front_matter.last_used": now } },
+    );
+    return res.matchedCount > 0;
+  }
+
   /** getPage(userId, { slug }) — null when absent. */
   async function getPage(userId, query) {
     requireUserId(userId);
@@ -410,6 +433,7 @@ function createStore(opts) {
     getRow,
     listRows,
     upsertPage,
+    markPageUsed,
     getPage,
     listPages,
     exportMarkdown,

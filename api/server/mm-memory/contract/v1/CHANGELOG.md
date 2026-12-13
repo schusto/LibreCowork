@@ -9,6 +9,16 @@ field, narrowing a type or enum, making an optional field required, changing a f
 meaning. Additive changes are non-breaking within a major version but still get a note.
 Receivers ignore unknown fields; producers never emit them.
 
+## v1.2.0 — 2026-12-14 (additive, non-breaking)
+
+- page-projection.schema.json: two optional additive fields. `updated` (RFC 3339):
+  when the page projection was last (re)published; set on every republish. `last_used`
+  (RFC 3339): when the page was last surfaced by a genuine usage event (a search hit);
+  absent when no usage has been observed (staleness filters must treat absent as
+  stale-unknown, never fabricate a timestamp). Both also allowed as front_matter mirror
+  scalars. Both optional: pages without them remain valid (no migration). Consumer:
+  the MM-36 client-side staleness filter (MM-41 / card BE-3).
+
 ## v1.1.0 — 2026-12-13 (additive, non-breaking)
 
 - New type PromptRevision (§5.7, `schemas/prompt-revision.schema.json`,

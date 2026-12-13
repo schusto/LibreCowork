@@ -171,7 +171,21 @@ function createMcpTools(opts) {
     };
     const deps = { documents, supersedeEdges: dedupeEdges(edges) };
     if (vectorSearch) deps.vectorSearch = vectorSearch;
-    return hybridSearch(request, deps);
+    const result = await hybridSearch(request, deps);
+
+    // MM-41 (BE-3, contract v1.2.0): a returned hit IS the usage event (the
+    // page was surfaced for this query). Stamp `last_used` on each hit's page
+    // projection. Best-effort and after the result is computed: a missing
+    // store method (old store) or a write failure must never fail the search.
+    // markPageUsed no-ops for slugs without a page, so row-only documents
+    // stay unmarked; absent `last_used` means never observed, never fabricated.
+    const hitSlugs = new Set((result.hits || []).map((h) => h && h.slug).filter(Boolean));
+    if (typeof store.markPageUsed === "function") {
+      for (const slug of hitSlugs) {
+        try { await store.markPageUsed(a.userId, slug); } catch (_) { /* best-effort */ }
+      }
+    }
+    return result;
   }
 
   // ── list_assumptions ──────────────────────────────────────────────────────
@@ -458,6 +472,8 @@ function createMcpTools(opts) {
 
     const convs = new Set(live.map((r) => r.conv).filter(Boolean));
     const links = (existing && existing.see_also) || [];
+    // One stamp per republish: top-level and front_matter mirror agree.
+    const page_updated = new Date().toISOString();
     const page = {
       slug,
       name,
@@ -470,13 +486,20 @@ function createMcpTools(opts) {
       see_also: links,
       sources: Math.max(convs.size, live.length ? 1 : 0),
       fact_count: facts.length,
+      // MM-41 (BE-3, contract v1.2.0): top-level `updated` stamped on EVERY
+      // republish so the MM-36 staleness filter has a real publish timestamp.
+      updated: page_updated,
+      // `last_used` survives a republish when it exists (a republish is not a
+      // usage event, but it must not erase observed usage either).
+      ...(existing && existing.last_used ? { last_used: existing.last_used } : {}),
       front_matter: {
         title: name,
         scope,
         links: links.map((l) => ({ type: l.type, to: l.to })),
         // n3 fix: republished pages carry `updated` so digest.js staleness
         // markers work for resolved pages, not just imported ones.
-        updated: new Date().toISOString(),
+        updated: page_updated,
+        ...(existing && existing.last_used ? { last_used: existing.last_used } : {}),
       },
     };
     await store.upsertPage(userId, page);

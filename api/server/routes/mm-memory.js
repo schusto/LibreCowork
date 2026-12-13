@@ -207,7 +207,17 @@ router.get('/pages', ...authed, async (req, res) => {
     if (typeof req.query.lifecycle === 'string' && req.query.lifecycle) filter.lifecycle = req.query.lifecycle;
     const { limit, offset } = parsePaging(req.query);
     const all = await store.listPages(req.user.id, filter);
-    res.json({ pages: all.slice(offset, offset + limit), total: all.length });
+    const page = all.slice(offset, offset + limit);
+    // MM-41 (BE-3): surface the usage/publish stamps explicitly alongside the
+    // full projection (fields may be absent on legacy pages — absent stays
+    // absent, never fabricated; the staleness filter treats it as unknown).
+    res.json({
+      pages: page.map((pg) => Object.assign({}, pg, {
+        updated: pg.updated || (pg.front_matter && pg.front_matter.updated) || null,
+        last_used: pg.last_used || (pg.front_matter && pg.front_matter.last_used) || null,
+      })),
+      total: all.length,
+    });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
@@ -231,7 +241,15 @@ router.get('/page', ...authed, async (req, res) => {
     // whose entity.slug equals the page slug. Documented per card B5.
     // m3 fix: entity.slug filter pushed into the query (userId_entitySlug index).
     const rows = await store.listRows(req.user.id, { entitySlug: slug });
-    res.json({ page, rows });
+    // MM-41 (BE-3): explicit usage/publish stamps on the single-page response
+    // too (null when the page never carried them; no fabrication).
+    res.json({
+      page: Object.assign({}, page, {
+        updated: page.updated || (page.front_matter && page.front_matter.updated) || null,
+        last_used: page.last_used || (page.front_matter && page.front_matter.last_used) || null,
+      }),
+      rows,
+    });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
