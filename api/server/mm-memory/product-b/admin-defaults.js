@@ -1,46 +1,79 @@
 'use strict';
 // admin-defaults.js — the module's generic DEFAULT prompts for the three
-// prompt slots (MM card BE-1 / MM-38).
+// prompt slots (MM card BE-1 / MM-38; MM card BE-6 / MM-44 moved the texts
+// out of this file into prompts/*.txt).
 //
-// One file, no personal content (C8 gate): generic, product-neutral
-// instruction prompts. No names, no deployment-specific strings. These are
-// the texts a user's prompt store is seeded with on first read
-// (product-b/prompt-store.js); an admin-editable deployment may append
-// revisions that supersede them per user.
+// The default texts live in product-b/prompts/:
+//   memory-extraction.txt, agent-improvement.txt, personal-learning.txt
+// One file per slot, generic and product-neutral (C8 gate): no names, no
+// deployment-specific strings. These are the texts a user's prompt store is
+// seeded with on first read (product-b/prompt-store.js); an admin-editable
+// deployment may append revisions that supersede them per user (revisions
+// stay in Mongo and are untouched by this module).
 //
 // Slots:
 //   memory-extraction   — extract durable user memories from a transcript.
 //   agent-improvement   — extract lessons from an agent's own run.
 //   personal-learning   — extract statements the user makes about themselves.
+//
+// PRECEDENCE (BE-6): a non-empty override string passed as
+// loadDefaults({ overrides }) — the memory.mm.prompts section of
+// librechat.yaml, plumbed through by routes/mm-memory.js — WINS over the
+// file default for that slot. An absent, empty or whitespace-only override
+// falls through to the file. Missing or empty prompt FILES throw loudly at
+// load, naming the file; a silent empty prompt is never acceptable.
 
-const ADMIN_DEFAULT_PROMPTS = Object.freeze({
-  'memory-extraction': [
-    'You extract durable memories from one conversation transcript between a user and an AI assistant.',
-    'Extract only what is explicitly stated in the transcript. No speculation, no inference beyond the text, no general knowledge.',
-    'For each durable item, write one short sentence an assistant can act on or remember later.',
-    'Prefer facts about the user\'s world, stated preferences, and corrections the user made.',
-    'Skip small talk, task mechanics, and ephemeral details.',
-    'When the transcript holds no durable item, return an empty list. That is a correct result, not a failure.',
-  ].join('\n'),
-  'agent-improvement': [
-    'You review one run of an AI agent and extract lessons from it.',
-    'Identify what worked: decisions, phrasings, and approaches that produced the desired result.',
-    'Identify weaknesses: mistakes, dead ends, and moments where the agent wasted effort or went off track.',
-    'For each lesson, state the situation, what the agent did, and what it should do differently next time.',
-    'Base every lesson on evidence from the run itself; do not invent problems that did not occur.',
-    'Keep each lesson short and actionable. When the run held no useful lesson, return an empty list.',
-  ].join('\n'),
-  'personal-learning': [
-    'You read one conversation transcript and extract statements the user makes about themselves.',
-    'Capture durable self-descriptions: background, habits, preferences, skills, constraints, and goals.',
-    'Record only what the user states about themselves; never infer identity traits from behaviour alone.',
-    'Write each statement as one short sentence in neutral wording, keeping the user\'s own meaning intact.',
-    'Skip ephemeral states such as today\'s mood or one-off situational details.',
-    'When the transcript holds no self-describing statement, return an empty list.',
-  ].join('\n'),
-});
+const fs = require('fs');
+const path = require('path');
 
-const SLOTS = Object.freeze(Object.keys(ADMIN_DEFAULT_PROMPTS));
+const PROMPTS_DIR = path.join(__dirname, 'prompts');
+const SLOTS = Object.freeze(['memory-extraction', 'agent-improvement', 'personal-learning']);
+
+/**
+ * loadDefaults({ promptsDir?, overrides? }) — read the three slot defaults
+ * from <promptsDir>/<slot>.txt (default: product-b/prompts/), then apply
+ * per-slot config overrides (non-empty strings win; see precedence note
+ * above). Synchronous; throws naming the file when one is missing or empty.
+ */
+function loadDefaults(opts) {
+  const o = opts || {};
+  const dir = o.promptsDir || PROMPTS_DIR;
+  const overrides = o.overrides || {};
+  const out = {};
+  for (const slot of SLOTS) {
+    const file = path.join(dir, `${slot}.txt`);
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (e) {
+      throw new Error(
+        `admin-defaults: default prompt file missing: ${file} (${e.code || e.message})`,
+      );
+    }
+    if (text.trim().length === 0) {
+      throw new Error(
+        `admin-defaults: default prompt file is empty: ${file} ` +
+        '(a silent empty prompt is never acceptable)',
+      );
+    }
+    const override = overrides[slot];
+    out[slot] = (typeof override === 'string' && override.trim().length > 0) ? override : text;
+  }
+  return Object.freeze(out);
+}
+
+// Module-level load of the shipped files, cached. ADMIN_DEFAULT_PROMPTS is
+// the frozen file-defaults snapshot; consumers that need per-deployment
+// overrides call loadDefaults({ overrides }) instead.
+let _cache = null;
+function cachedDefaults() {
+  if (!_cache) _cache = loadDefaults();
+  return _cache;
+}
+/** clearCache() — drop the cached load (tests that swap prompt files). */
+function clearCache() { _cache = null; }
+
+const ADMIN_DEFAULT_PROMPTS = Object.freeze(Object.assign({}, cachedDefaults()));
 
 /** defaultFor(slot) — the generic default text for a slot; throws on unknown slots. */
 function defaultFor(slot) {
@@ -51,4 +84,4 @@ function defaultFor(slot) {
   return text;
 }
 
-module.exports = { ADMIN_DEFAULT_PROMPTS, SLOTS, defaultFor };
+module.exports = { ADMIN_DEFAULT_PROMPTS, SLOTS, defaultFor, loadDefaults, clearCache };

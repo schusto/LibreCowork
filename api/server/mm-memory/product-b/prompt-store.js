@@ -35,7 +35,7 @@ const CREATED_BY = Object.freeze(['seed', 'admin', 'user']);
 
 // ── driver resolution (reused from store.js; no npm installs) ───────────────
 const { resolveDriverPath } = require('./store.js');
-const { ADMIN_DEFAULT_PROMPTS, SLOTS, defaultFor } = require('./admin-defaults.js');
+const { ADMIN_DEFAULT_PROMPTS, SLOTS, defaultFor, loadDefaults } = require('./admin-defaults.js');
 
 // ── scoping guard (same shape as store.js) ──────────────────────────────────
 
@@ -77,6 +77,19 @@ function createPromptStore(opts) {
   }
   const adminEditable = options.adminEditable === true || config.adminEditable === true;
   const now = typeof options.now === 'function' ? options.now : () => new Date();
+  // BE-6 default-prompt precedence: a deployment config may carry
+  // `defaults: { memory-extraction, agent-improvement, personal-learning }`
+  // strings (the memory.mm.prompts section of librechat.yaml, plumbed through
+  // by routes/mm-memory.js). A non-empty override WINS over the shipped file
+  // default for that slot; absent/empty falls to the file. User overrides
+  // stay in Mongo (appended revisions); this only changes where the seeded
+  // first revision and the no-revision fallback come from.
+  // promptsDir is injectable for tests (the shipped default lives in
+  // product-b/prompts/, resolved relative to admin-defaults.js).
+  const effectiveDefaults = loadDefaults({
+    promptsDir: options.promptsDir,
+    overrides: config.defaults || {},
+  });
 
   const injectedClient = options.mongoClient || null;
   let ownedClient = null;
@@ -147,7 +160,7 @@ function createPromptStore(opts) {
       const doc = {
         userId,
         slot,
-        text: defaultFor(slot),
+        text: effectiveDefaults[slot],
         validFrom: stamped,
         seq: 0,
         createdBy: 'seed',
@@ -223,7 +236,7 @@ function createPromptStore(opts) {
       await seedIfAbsent(userId);
       return {
         slot,
-        text: defaultFor(slot),
+        text: effectiveDefaults[slot],
         source: 'default',
         createdBy: 'default',
         validFrom: null,
@@ -238,7 +251,7 @@ function createPromptStore(opts) {
     }
     return {
       slot,
-      text: defaultFor(slot),
+      text: effectiveDefaults[slot],
       source: 'default',
       createdBy: 'default',
       validFrom: null,

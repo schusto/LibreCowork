@@ -357,6 +357,7 @@ function ensureIngestion(mmCfg) {
     connectionString: (mmCfg && mmCfg.connectionString) || process.env.MM_MONGO_URI || process.env.MONGO_URI,
     dbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
     adminEditable: promptsCfg.adminEditable === true,
+    config: promptsCfg, // BE-6: memory.mm.prompts.defaults override the seeded texts
   });
   ingestionPromptStore.init().catch((e) =>
     console.error('[mm-memory] prompt store init failed:', e.message));
@@ -541,6 +542,10 @@ function ensurePromptStore(req) {
       connectionString: conn,
       dbName,
       adminEditable,
+      // BE-6: memory.mm.prompts (incl. per-slot `defaults` strings from
+      // librechat.yaml) reaches the store; non-empty defaults win over the
+      // shipped prompt files.
+      config: promptsCfg,
     });
     promptStores.set(key, ps);
   }
