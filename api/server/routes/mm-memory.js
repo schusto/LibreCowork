@@ -23,6 +23,7 @@ const { createModelLayer } = require('../mm-memory/core/model');
 const { createExtractionTransport } = require('../mm-memory/product-b/transport');
 const { createIngestionLoop } = require('../mm-memory/product-b/ingest-loop');
 const { startIngestionScheduler } = require('../mm-memory/product-b/scheduler');
+const { createPromptStore } = require('../mm-memory/product-b/prompt-store');
 
 // MM memory module (opt-in). Enabled via appConfig.memory.mmEnabled.
 // userId is taken from the authenticated session (req.user.id), never from input.
@@ -463,6 +464,126 @@ router.post('/backfill/run', ...authed, async (req, res) => {
     res.status(501).json({ error: 'backfill execution not yet implemented (transport required)' });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// ── prompt endpoints (card BE-1 / MM-38) ─────────────────────────────────────
+// Per-user prompt store over the three slots (memory-extraction,
+// agent-improvement, personal-learning). userId always comes from the
+// authenticated session (req.user.id), never from input. Admin editability
+// comes from module config memory.mm.prompts.adminEditable (default false).
+
+// One prompt store per (connectionString, dbName, adminEditable) tuple: the
+// admin flag is read from config at construction time and cached, so a config
+// flip requires a new instance (keyed rebuild below).
+const promptStores = new Map();
+
+function ensurePromptStore(req) {
+  ensureReady(req);
+  const appConfig = req.config;
+  const mm = appConfig && appConfig.memory && appConfig.memory.mm;
+  const promptsCfg = (mm && mm.prompts) || {};
+  const adminEditable = promptsCfg.adminEditable === true;
+  // Same connection discipline as the main store: explicit
+  // mm.connectionString, then MM_MONGO_URI, then the host MONGO_URI with
+  // the db path stripped (the store appends dbName itself).
+  let conn = (mm && mm.connectionString) || process.env.MM_MONGO_URI;
+  if (!conn && process.env.MONGO_URI) {
+    conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/'); // strip the db path
+  }
+  const dbName = (mm && mm.dbName) || 'mm_memory';
+  const key = `${conn || ''}|${dbName}|${adminEditable}`;
+  let ps = promptStores.get(key);
+  if (!ps) {
+    ps = createPromptStore({
+      connectionString: conn,
+      dbName,
+      adminEditable,
+    });
+    promptStores.set(key, ps);
+  }
+  return ps;
+}
+
+function promptSlotError(e, res) {
+  // Unknown slot -> 400; everything else falls through to the generic handler.
+  if (/unknown prompt slot/.test(e.message)) {
+    res.status(400).json({ error: e.message });
+    return true;
+  }
+  return false;
+}
+
+router.get('/prompts', ...authed, async (req, res) => {
+  try {
+    const ps = ensurePromptStore(req);
+    const slots = await ps.listSlots(req.user.id);
+    res.json({
+      prompts: slots,
+      overridable: ps.adminEditable === true,
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// Slot resolution: express fills req.params.slot from the :slot path
+// segment; the stub-router harness (tests/test-prompt-routes.js, the
+// test-browse-routes.js pattern) passes it through as params or query, and
+// the req.query.slot fallback mirrors the /page handler's query.slug style.
+function promptSlotOf(req) {
+  if (req.params && typeof req.params.slot === 'string') return req.params.slot;
+  if (req.query && typeof req.query.slot === 'string') return req.query.slot;
+  return null;
+}
+
+// Distinct literal paths (no :params): the stub-router harness keys handlers
+// by path tuple, and duplicate paths would collide in a plain object map.
+// In real express both the literal and :slot forms resolve; the literal
+// covers the documented surface.
+router.get('/prompts/:slot', ...authed, async (req, res) => {
+  try {
+    const ps = ensurePromptStore(req);
+    const slot = promptSlotOf(req);
+    if (!slot) { res.status(400).json({ error: 'slot is required' }); return; }
+    const current = await ps.getCurrentPrompt(req.user.id, slot);
+    res.json({ prompt: current, overridable: ps.adminEditable === true });
+  } catch (e) {
+    if (!promptSlotError(e, res)) res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+router.get('/prompts/:slot/history', ...authed, async (req, res) => {
+  try {
+    const ps = ensurePromptStore(req);
+    const slot = promptSlotOf(req);
+    if (!slot) { res.status(400).json({ error: 'slot is required' }); return; }
+    const history = await ps.getHistory(req.user.id, slot);
+    res.json({ slot, history });
+  } catch (e) {
+    if (!promptSlotError(e, res)) res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+router.post('/prompts/:slot', ...authed, async (req, res) => {
+  try {
+    const ps = ensurePromptStore(req);
+    const slot = promptSlotOf(req);
+    if (!slot) { res.status(400).json({ error: 'slot is required' }); return; }
+    const text = req.body && req.body.text;
+    if (typeof text !== 'string' || text.trim().length === 0) {
+      return res.status(400).json({ error: 'body param text is required (non-empty string)' });
+    }
+    // Read-only deployments reject before the store's own guard, with a 403.
+    if (ps.adminEditable !== true) {
+      return res.status(403).json({
+        error: 'prompt revisions are not editable in this deployment (memory.mm.prompts.adminEditable is false)',
+      });
+    }
+    const revision = await ps.appendRevision(req.user.id, slot, text, 'user');
+    res.json({ revision });
+  } catch (e) {
+    if (!promptSlotError(e, res)) res.status(e.status || 500).json({ error: e.message });
   }
 });
 

@@ -27,6 +27,10 @@ const SCHEMA_TYPES = {
   'search-hit': 'search-hit.product-a.json,search-hit.product-b.json',
   'lifecycle-action': 'lifecycle-action.product-a.json,lifecycle-action.product-b.json',
   'ingestion-batch': 'ingestion-batch.product-a.json,ingestion-batch.product-b.json',
+  // MM-38 (BE-1): prompt revisions are a Product-B store surface (userId is
+  // first-class there); Product A has no per-user prompt store, so one
+  // example only.
+  'prompt-revision': 'prompt-revision.product-b.json',
 };
 
 function resolveRef(root, ref) {
@@ -147,5 +151,5 @@ for (const [type, files] of Object.entries(SCHEMA_TYPES)) {
   }
 }
 
-console.log(`\n${checks} examples checked against 6 schemas: ${checks - failures} ok, ${failures} failed.`);
+console.log(`\n${checks} examples checked against ${Object.keys(SCHEMA_TYPES).length} schemas: ${checks - failures} ok, ${failures} failed.`);
 process.exit(failures ? 1 : 0);

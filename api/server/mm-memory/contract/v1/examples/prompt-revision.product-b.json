@@ -1,0 +1,8 @@
+{
+  "userId": "user-b-0007",
+  "slot": "memory-extraction",
+  "text": "Extract durable lessons and facts from one conversation transcript. Extract only what is explicitly stated; quote verbatim; an empty list is a correct result.",
+  "validFrom": "2026-12-13T09:00:00.000Z",
+  "seq": 1,
+  "createdBy": "admin"
+}

@@ -292,6 +292,48 @@ await atest('config via env JSON: MEMORY_MODEL_TIERS supplies tier model ids', a
   }
 });
 
+// ── 13. MM-38 memo key: promptHash joins the key (additive tests) ────────────
+await atest('prompt hash in memo key: same promptHash -> cache hit; different promptHash -> miss; absent -> old behaviour', async () => {
+  need();
+  // (a) same promptHash => same key => transport called once
+  const t1 = fakeTransport();
+  const layer1 = mm.createModelLayer({ tiers: { extractionModel: 'fake-small' }, transport: t1 });
+  const a1 = await layer1.call('extraction', { input: SYNTH_A, promptHash: 'aaaa1111' });
+  const a2 = await layer1.call('extraction', { input: SYNTH_A, promptHash: 'aaaa1111' });
+  eq(t1.calls.length, 1, 'same promptHash -> transport called once');
+  eq(a2.cached, true, 'second call is a cache hit');
+  eq(a1.key, a2.key, 'identical keys for identical promptHash');
+  // (b) different promptHash => miss => transport called again
+  const t2 = fakeTransport();
+  const layer2 = mm.createModelLayer({ tiers: { extractionModel: 'fake-small' }, transport: t2 });
+  const b1 = await layer2.call('extraction', { input: SYNTH_A, promptHash: 'aaaa1111' });
+  const b2 = await layer2.call('extraction', { input: SYNTH_A, promptHash: 'bbbb2222' });
+  eq(t2.calls.length, 2, 'different promptHash -> transport called again');
+  eq(b2.cached, false, 'changed promptHash is a miss');
+  assert(b1.key !== b2.key, 'keys differ when the promptHash differs');
+  // (c) promptText is hashed the same way as promptHash (same key)
+  const crypto = require('crypto');
+  const text = 'Synthetic prompt text for hashing.';
+  const expected = crypto.createHash('sha256').update(text).digest('hex');
+  const t3 = fakeTransport();
+  const layer3 = mm.createModelLayer({ tiers: { extractionModel: 'fake-small' }, transport: t3 });
+  const c1 = await layer3.call('extraction', { input: SYNTH_A, promptText: text });
+  const c2 = await layer3.call('extraction', { input: SYNTH_A, promptHash: expected });
+  eq(t3.calls.length, 1, 'promptText and its hash produce the SAME memo key');
+  eq(c1.key, c2.key, 'promptText key === promptHash key');
+  // (d) absent promptHash => byte-identical to the pre-MM-38 key construction
+  const t4 = fakeTransport();
+  const layer4 = mm.createModelLayer({ tiers: { extractionModel: 'fake-small' }, transport: t4 });
+  const d1 = await layer4.call('extraction', { input: SYNTH_A });
+  const legacy = mm.memoKey
+    ? crypto.createHash('sha256').update(`extraction\u0000${mm.defaultShape(SYNTH_A)}`).digest('hex').slice(0, 32)
+    : null;
+  if (legacy) eq(d1.key, legacy, 'absent promptHash yields the legacy key (backward compatible)');
+  const d2 = await layer4.call('extraction', { input: SYNTH_A, promptHash: '' });
+  eq(t4.calls.length, 1, 'empty promptHash is treated as absent (legacy behaviour)');
+  eq(d2.key, d1.key, 'empty promptHash yields the same key as absent');
+});
+
 // ── Report ───────────────────────────────────────────────────────────────────
 let failed = 0;
 for (const r of results) {

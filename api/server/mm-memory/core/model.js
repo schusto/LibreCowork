@@ -75,11 +75,20 @@ function defaultShape(input) {
 const DEFAULT_MIN_SHAPED_LENGTH = 40;
 
 // ── Memoisation key ──────────────────────────────────────────────────────────
-// Hash over (tier + shaped input). The tier is in the key so the same input on
-// a different tier is a different memo entry (different model, different
-// verdict space).
-function memoKey(tier, shaped) {
-  return crypto.createHash('sha256').update(`${tier}\u0000${shaped}`).digest('hex').slice(0, 32);
+// Hash over (tier + shaped input [+ prompt hash]). The tier is in the key so
+// the same input on a different tier is a different memo entry (different
+// model, different verdict space). An OPTIONAL prompt hash (MM-38: the
+// per-user prompt store's effective-text hash) joins the key the same way:
+// unchanged prompt => same key => cache hit; changed prompt => miss.
+// BACKWARD COMPATIBLE: with no promptHash the digest input is byte-identical
+// to the pre-MM-38 key construction, so existing keys (and existing tests)
+// are unchanged.
+function memoKey(tier, shaped, promptHash) {
+  const hasPrompt = typeof promptHash === 'string' && promptHash.length > 0;
+  const material = hasPrompt
+    ? `${tier}\u0000${shaped}\u0000${promptHash}`
+    : `${tier}\u0000${shaped}`;
+  return crypto.createHash('sha256').update(material).digest('hex').slice(0, 32);
 }
 
 // ── Default cache store (in-memory Map behind the { get, set } interface) ────
@@ -154,7 +163,10 @@ function createMeter() {
  *   minShapedLength  number  OPTIONAL. Deterministic filter: shaped inputs
  *              shorter than this are skipped without a model call.
  *
- * layer.call(tier, { input, userId }) -> Promise<{ verdict, cached, key }>
+ * layer.call(tier, { input, userId, promptHash?, promptText? }) -> Promise<{ verdict, cached, key }>
+ *   promptHash/promptText (MM-38, OPTIONAL): the prompt identity joins the
+ *   memo key. promptHash is used as given; promptText is hashed (sha256).
+ *   Absent => the key is byte-identical to the pre-MM-38 construction.
  *   verdict: transport's verdict, or the deterministic
  *   { verdict: "disabled", disabled: true, proposals: [] } / skipped shape.
  *   A transport rejection degrades to a disabled verdict (degrade-not-throw):
@@ -181,6 +193,13 @@ function createModelLayer(layerOptions = {}) {
     const input = req && req.input;
     const userId = req && req.userId;
     const shaped = shape(input);
+    // Optional prompt identity (MM-38): a promptHash joins the memo key, or a
+    // promptText is hashed here (sha256 hex, same as the prompt store's
+    // promptHash()). Absent => the key is exactly the pre-MM-38 construction.
+    let promptHash = req && typeof req.promptHash === 'string' && req.promptHash ? req.promptHash : null;
+    if (!promptHash && req && typeof req.promptText === 'string' && req.promptText.length > 0) {
+      promptHash = crypto.createHash('sha256').update(req.promptText).digest('hex');
+    }
 
     // Deterministic filter: too little signal to be worth a call.
     if (shaped.length < minLen) {
@@ -195,9 +214,9 @@ function createModelLayer(layerOptions = {}) {
       return { verdict: DISABLED(), cached: false, key: null };
     }
 
-    const key = memoKey(tier, shaped);
+    const key = memoKey(tier, shaped, promptHash);
 
-    // Memoisation: verdicts are keyed by (tier + shaped input).
+    // Memoisation: verdicts are keyed by (tier + shaped input [+ prompt hash]).
     let hit = null;
     try { hit = await cache.get(key); } catch (_) { hit = null; } // cache failure degrades to a miss
     if (hit && typeof hit === 'object' && hit.verdict) {

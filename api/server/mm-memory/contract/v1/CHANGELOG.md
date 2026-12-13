@@ -9,6 +9,14 @@ field, narrowing a type or enum, making an optional field required, changing a f
 meaning. Additive changes are non-breaking within a major version but still get a note.
 Receivers ignore unknown fields; producers never emit them.
 
+## v1.1.0 — 2026-12-13 (additive, non-breaking)
+
+- New type PromptRevision (§5.7, `schemas/prompt-revision.schema.json`,
+  example `examples/prompt-revision.product-b.json`): append-only per-user
+  prompt revisions for the MM-38 / card BE-1 prompt store. Additive: no
+  existing type, field or enum changed. Product B only (Product A has no
+  per-user prompt store); the version pin stays within major v1.
+
 ## v1.0.1 — 2026-12-12 (schema fix, non-breaking)
 
 - ledger-row.schema.json: top-level `required` narrowed from ["id","conv","date"] to

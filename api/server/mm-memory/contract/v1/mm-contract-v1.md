@@ -310,10 +310,39 @@ Invariants:
   is then `manual` or `none`, and `attested` requires a `verbatim-match`.
 - Re-running the same batch is free (ids re-derive identically, 4.2).
 
+### 5.7 PromptRevision (`schemas/prompt-revision.schema.json`)
+
+Append-only per-user prompt revision (MM-38 / card BE-1). The per-user prompt
+store persists one revision per change; "current effective prompt" for
+(userId, slot) is the revision with the highest `seq` whose `validFrom` is at
+or before now. There is no update or delete path: a correction is a new
+revision.
+
+| Field | Type | Req | Notes |
+|---|---|---|---|
+| `userId` | string | yes | the owning user; scoping is mandatory, no userId-less access path |
+| `slot` | string enum | yes | `memory-extraction` \| `agent-improvement` \| `personal-learning` |
+| `text` | string | yes | the prompt text of this revision (non-empty) |
+| `validFrom` | RFC 3339 | yes | the revision takes effect at this instant; a future `validFrom` is stored but not yet current |
+| `seq` | integer >= 0 | yes | per-(userId, slot) sequence; `0` is the lazy seed row, appended revisions increment |
+| `createdBy` | string enum | yes | `seed` (lazy per-user seed from the generic defaults) \| `admin` \| `user` |
+
+Invariants:
+
+- Append-only: no revision is ever updated or deleted; history is the trail.
+- A `seed` revision carries the generic default text; it is reported as the
+  default by readers, never as a user override.
+- The hash of the effective text (sha256, implementation-defined input
+  encoding) is what consumers key memoisation on; the contract carries the
+  text, not the hash (LLM-free semantics, §3.5).
+- Product A has no per-user prompt store; the type exists for Product B's
+  store boundary and for any future product that adopts it.
+
 ## 6. Worked examples
 
 `examples/<type>.product-a.json` and `examples/<type>.product-b.json` — one per type per
-product, 12 files. Product A examples omit `userId`, carry a config-default provenance
+product, 12 files, plus `prompt-revision.product-b.json` (MM-38: Product B only, 13 files).
+Product A examples omit `userId`, carry a config-default provenance
 `name`. Product B examples carry first-class `userId`, omit provenance `name`. All data is
 synthetic.
 
