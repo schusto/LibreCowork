@@ -335,6 +335,110 @@ describe('DetailRegion', () => {
     expect(screen.getByTestId('mm-row-row-2')).toBeInTheDocument();
   });
 
+  /* MM-54: per-row actions on every non-tombstone ledger row. */
+
+  it('renders per-row actions on confirmed rows', async () => {
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-row-row-1');
+    expect(screen.getByTestId('mm-row-reject-row-1')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-row-supersede-row-1')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-row-move-row-1')).toBeInTheDocument();
+  });
+
+  /** Reject on a row goes through the two-step confirm and resolves that
+   *  row id only (not the assumption id). */
+  it('reject on a row goes through the two-step confirm and resolves that row id only', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-row-row-1');
+
+    await userEvent.click(screen.getByTestId('mm-row-reject-row-1'));
+    expect(screen.getByTestId('mm-row-reject-confirm-row-1')).toBeInTheDocument();
+    expect(mockMmResolve).not.toHaveBeenCalled();
+
+    await userEvent.type(
+      screen.getByPlaceholderText('com_ui_mm_review_detail_reject_reason_placeholder'),
+      'wrong fact',
+    );
+    await userEvent.click(screen.getByTestId('mm-row-reject-final-row-1'));
+    await waitFor(() =>
+      expect(mockMmResolve).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'row-1', decision: 'reject', reason: 'wrong fact' }),
+      ),
+    );
+  });
+
+  /** Supersede opens the editor pre-filled with the row lesson and submits
+   *  decision=correct with the new text plus the verbatim quote when the
+   *  row carries one (the server attests it). */
+  it('supersede opens the editor pre-filled and submits correct with the quote', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-row-row-1');
+
+    await userEvent.click(screen.getByTestId('mm-row-supersede-row-1'));
+    expect(screen.getByTestId('mm-row-supersede-editor-row-1')).toBeInTheDocument();
+    // The row's supersede textarea is the only one rendered (no assumption
+    // editor is open), so getByPlaceholderText is unambiguous.
+    const editor = screen.getByPlaceholderText(
+      'com_ui_mm_review_assumption_correct_placeholder',
+    ) as HTMLTextAreaElement;
+    expect(editor.value).toBe('Alpha lesson');
+    await userEvent.clear(editor);
+    await userEvent.type(editor, 'New attested wording');
+    await userEvent.click(screen.getByTestId('mm-row-supersede-apply-row-1'));
+    await waitFor(() =>
+      expect(mockMmResolve).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'row-1',
+          decision: 'correct',
+          new_text: 'New attested wording',
+          quote: 'verbatim source quote',
+        }),
+      ),
+    );
+  });
+
+  /** Move opens the panel with ranked suggestions visible on open (no
+   *  typing) and submits decision=move with the picked page title. */
+  it('move opens the panel with suggestions on open and submits move with the title', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    mockMmPages.mockResolvedValue({
+      pages: [{ slug: 'beta', subject: 'Beta page' }],
+      total: 1,
+    });
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-row-row-1');
+
+    await userEvent.click(screen.getByTestId('mm-row-move-row-1'));
+    expect(screen.getByTestId('mm-row-move-panel-row-1')).toBeInTheDocument();
+    // Suggestions on open, before any typing (seed = row lesson + entity).
+    expect(screen.getByTestId('mm-row-move-suggestions-row-1')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-row-move-submit-row-1')).toBeDisabled();
+
+    await userEvent.click(screen.getByTestId('mm-row-move-suggestion-row-1-0'));
+    expect(screen.getByTestId('mm-row-move-submit-row-1')).not.toBeDisabled();
+    await userEvent.click(screen.getByTestId('mm-row-move-submit-row-1'));
+    await waitFor(() =>
+      expect(mockMmResolve).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'row-1', decision: 'move', title: 'Alpha' }),
+      ),
+    );
+  });
+
+  /** Tombstoned rows are deletion markers: no action buttons at all. */
+  it('tombstoned rows render no actions', async () => {
+    mockMmPage.mockResolvedValue({
+      page,
+      rows: [{ id: 'row-t', lesson: 'Dead fact', lifecycle: 'tombstone' }],
+    });
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-row-row-t');
+    expect(screen.queryByTestId('mm-row-reject-row-t')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mm-row-supersede-row-t')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mm-row-move-row-t')).not.toBeInTheDocument();
+  });
+
   it('calls onClose from the Close button and nothing when page is null', async () => {
     const onClose = jest.fn();
     const { rerender } = render(<DetailRegion page={page} onClose={onClose} />);

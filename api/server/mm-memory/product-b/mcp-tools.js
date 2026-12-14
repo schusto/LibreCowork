@@ -286,10 +286,20 @@ function createMcpTools(opts) {
     requireUserId(a.userId, "resolve_assumption");
     const idOrSlug = requireString(a.id || a.slug, "id", "resolve_assumption");
     const decision = a.decision;
-    if (!["confirm", "reject", "correct", "refile"].includes(decision)) {
+    if (!["confirm", "reject", "correct", "refile", "move"].includes(decision)) {
       throw new Error(
-        `resolve_assumption: decision must be one of confirm|reject|correct|refile (got ${JSON.stringify(decision)})`,
+        `resolve_assumption: decision must be one of confirm|reject|correct|refile|move (got ${JSON.stringify(decision)})`,
       );
+    }
+    // MM-54 (UI-8b): move is refile + slug relocation. It targets exactly the
+    // row named by id (no recurrence fan-out; doctrine: per-row actions touch
+    // exactly the targeted row) and REQUIRES a.title (the target page name).
+    if (decision === "move") {
+      if (typeof a.title !== "string" || a.title.trim().length === 0) {
+        throw new Error(
+          `resolve_assumption: decision=move requires title (the target page name, contract v1 §5.5)`,
+        );
+      }
     }
 
     // Resolve the target row: by id first, then by slug (all lesson rows for
@@ -348,7 +358,9 @@ function createMcpTools(opts) {
 
     const action = {
       id: target.id,
-      action: decision,
+      // MM-54 (UI-8b): move runs the core's refile action (the core enum has no
+      // "move"); the slug relocation happens product-side after applyAction.
+      action: decision === "move" ? "refile" : decision,
       attestation,
       ...(a.new_text ? { new_text: a.new_text } : {}),
       ...(a.title ? { title: a.title } : {}),
@@ -359,8 +371,31 @@ function createMcpTools(opts) {
     // statement ride the same decision (the user answered about the fact,
     // not about one transcript occurrence). The core stays untouched: each
     // sibling gets its own applyAction call with the same state.
-    let result = lifecycle.applyAction(action, { rows: stateRows, seenIn, verification });
+    // MM-54 (UI-8b): move runs the core REFILE action (same attestation
+    // carry-over: the moved clone is confirmed when the row was attested),
+    // but the state is the target row alone — a move is a per-row action and
+    // recurrence siblings stay untouched (doctrine).
+    let result = lifecycle.applyAction(action, {
+      rows: decision === "move" ? [target, ...tombstones] : stateRows,
+      seenIn,
+      verification,
+    });
     const outcome = result.decision || {};
+    // MM-54 (UI-8b): the moved clone's page identity is the TARGET page, not
+    // the source page. The core leaves entity.slug unchanged (doRefile only
+    // replaces entity.subject); here the clone is re-slugged to the target
+    // title BEFORE persistence, so the clone lands on the target page and
+    // the source page loses the live fact. Same slug => no-op relabel: the
+    // refile still runs (subject relabel), only the source page republishes.
+    let movedClone = null;
+    if (decision === "move" && outcome.refiled === target.id) {
+      const newSlug = lifecycle.slugify(a.title.trim());
+      movedClone = result.rows.find((r) => r.id !== target.id && r.lesson === target.lesson) || null;
+      if (movedClone) {
+        movedClone.entity = Object.assign({}, movedClone.entity, { slug: newSlug });
+        outcome.moved_to = newSlug;
+      }
+    }
     const rowsAfterFirst = result.rows;
     const promotedSiblings = [];
     if (decision === "confirm" && outcome.promoted === true) {
@@ -421,8 +456,13 @@ function createMcpTools(opts) {
 
     // Republish the page projection (product-b §5: corrections republish
     // immediately, token-free): the page mirrors the ledger after the decision.
+    // MM-54 (UI-8b): a move whose slug changed republishes BOTH pages — the
+    // source page (the live fact left it) and the target page (it arrived).
     if (target.entity && target.entity.slug) {
       await republishPage(a.userId, target.entity.slug);
+      if (movedClone && movedClone.entity && movedClone.entity.slug !== target.entity.slug) {
+        await republishPage(a.userId, movedClone.entity.slug);
+      }
     }
 
     if (decision === "correct") {
@@ -733,7 +773,8 @@ function createResolveTools({ store }) {
 
   async function resolveAssumption(args) {
     const a = args || {};
-    if (a && a.decision === 'refile') {
+    if (a && (a.decision === 'refile' || a.decision === 'move')) {
+      const isMove = a.decision === 'move';
       // Same validation order as the siblings: userId, id, title. All three
       // validation errors carry status 400 explicitly (the route maps
       // e.status; an un-stamped throw would surface as 500).
@@ -747,7 +788,9 @@ function createResolveTools({ store }) {
       const title = a.title;
       if (typeof title !== 'string' || title.trim().length === 0) {
         const err = new Error(
-          'resolve_assumption: decision=refile requires title (the target subject, contract v1 §5.5)',
+          isMove
+            ? 'resolve_assumption: decision=move requires title (the target page name, contract v1 §5.5)'
+            : 'resolve_assumption: decision=refile requires title (the target subject, contract v1 §5.5)',
         );
         err.status = 400;
         throw err;
@@ -759,7 +802,7 @@ function createResolveTools({ store }) {
         return await base.resolve_assumption({
           userId: a.userId,
           id: a.id || a.slug,
-          decision: 'refile',
+          decision: isMove ? 'move' : 'refile',
           title: title.trim(),
         });
       } catch (e) {
