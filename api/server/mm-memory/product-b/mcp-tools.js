@@ -700,7 +700,9 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
     "deterministically, no model call. confirm: two-source rule promotes (or the " +
     "user's verbatim quote attests). reject: tombstone, never resurrection. correct: " +
     "the old row tombstones and the user's new_text is stored as the attested " +
-    "statement. The affected page republishes immediately.",
+    "statement. refile: the fact moves to another subject. move: the fact " +
+    "relocates to a target page (slug moved). The affected page republishes " +
+    "immediately.",
   properties: {
     id: {
       type: "string",
@@ -709,13 +711,13 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
     },
     decision: {
       type: "string",
-      enum: ["confirm", "reject", "correct", "refile"],
+      enum: ["confirm", "reject", "correct", "refile", "move"],
       description: "What the user decided.",
     },
     title: {
       type: "string",
       minLength: 1,
-      description: "decision=refile: the target subject. Required for refile.",
+      description: "decision=refile: the target subject. decision=move: the target page name. Required for both.",
     },
     new_text: {
       type: "string",
@@ -742,6 +744,11 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
       // MM-42 (BE-4): refile requires title, same conditional shape as
       // correct/new_text and the contract's lifecycle-action schema.
       if: { properties: { decision: { const: "refile" } }, required: ["decision"] },
+      then: { required: ["title"] },
+    },
+    {
+      // MM-55: move requires title (the target page name), same shape as refile.
+      if: { properties: { decision: { const: "move" } }, required: ["decision"] },
       then: { required: ["title"] },
     },
   ],

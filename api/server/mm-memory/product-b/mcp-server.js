@@ -1,0 +1,569 @@
+#!/usr/bin/env node
+/**
+ * mm-memory-mcp — agent-facing MCP server over the MM memory store (MM-55).
+ *
+ * Exposes the product-b tool surface (product-b/mcp-tools.js) as MCP tools
+ * over a persistent stdio connection, following the reference pattern at
+ * mcp/memory/server.js: MCP JSON-RPC over stdio, one JSON object per line,
+ * protocolVersion 2024-11-05, capabilities { tools: {} }, handlers for
+ * initialize / notifications/initialized / tools/list / tools/call.
+ *
+ * Transport: MCP JSON-RPC over stdio (one JSON object per line via readline).
+ * Deps:      Node stdlib only (readline, path, crypto) plus the module's own
+ *            files via relative require. The mongo driver is resolved at
+ *            runtime by store.js resolveDriverPath (env MM_MONGO_DRIVER_PATH
+ *            or the container NODE_PATH), so this package stays
+ *            dependency-free at the npm level.
+ *
+ * Registration in librechat.yaml:
+ *   mcpServers:
+ *     mm-memory:
+ *       type: stdio
+ *       command: node
+ *       args:
+ *         - /app/api/server/mm-memory/product-b/mcp-server.js
+ *       env:
+ *         MM_MONGO_URI: mongodb://mongodb:27017   # or MONGO_URI (db path stripped)
+ *         MM_USER_ID: ""                          # optional; resolved from the
+ *                                                  # host db users collection when unset
+ *
+ * userId discipline (BINDING, same rule as mcp-tools.js and store.js): the
+ * userId is NEVER taken from a tool argument. It is resolved once per process
+ * from MM_USER_ID, else from the first user in the HOST database's users
+ * collection (the MONGO_URI db, not the mm db). When neither resolves, every
+ * tool call returns a clear error.
+ *
+ * Attestation discipline (binding doctrine): mm_store_learning enters an
+ * agent-proposed lesson as lifecycle=assumption, provenance.type=inferred —
+ * never confirmed, never attested, no `attested` field. A tool that
+ * auto-confirms an agent proposal is a defect, not a feature. The user
+ * reviews proposals on the memory review page like any ingestion proposal.
+ */
+
+'use strict';
+
+const readline = require('readline');
+const crypto = require('crypto');
+const { createResolveTools } = require('./mcp-tools');
+const { createStore, checkLedgerRow } = require('./store');
+
+// ── store construction (same resolution order as routes/mm-memory.js) ───────
+
+function buildStore() {
+  // Connection resolution: MM_MONGO_URI, then the host app's MONGO_URI with
+  // any db path stripped (the store appends dbName), then the local default.
+  let conn = process.env.MM_MONGO_URI;
+  if (!conn && process.env.MONGO_URI) {
+    conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/'); // strip the db path
+  }
+  const dbName = process.env.MM_DB_NAME || 'mm_memory';
+  return createStore({ connectionString: conn, dbName });
+}
+
+// ── userId resolution (never caller-supplied) ───────────────────────────────
+
+let cachedUserId = null;
+let userIdResolutionFailed = false;
+
+/**
+ * resolveUserId({ store }) -> string | null (cached).
+ * 1. MM_USER_ID when set.
+ * 2. The first user in the HOST db's users collection: the same mongo client
+ *    the store owns (via store.collection('users') on the HOST db — the store
+ *    exposes `collection` for its own db only, so a lightweight second client
+ *    is built here against the same URI when the store db differs). To keep
+ *    this honest and dependency-free, we connect a small client to the host
+ *    URI and query `users`.
+ * 3. null — every tool call then errors "no user resolved: set MM_USER_ID".
+ */
+async function resolveUserId(opts) {
+  if (cachedUserId !== null) return cachedUserId;
+  if (userIdResolutionFailed) return null;
+  const o = opts || {};
+  if (process.env.MM_USER_ID) {
+    cachedUserId = process.env.MM_USER_ID;
+    return cachedUserId;
+  }
+  try {
+    const { MongoClient } = require(require('./store').resolveDriverPath());
+    let conn = process.env.MM_MONGO_URI;
+    if (!conn && process.env.MONGO_URI) conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/');
+    conn = conn || 'mongodb://127.0.0.1:27017';
+    // Host db = the db path on the URI (if any); the users collection lives
+    // there, NOT in the mm db.
+    const hostDbName = (process.env.MM_HOST_DB_NAME) ||
+      (conn.match(/mongodb:\/\/[^/]+\/([^/?]+)/) || [])[1] || '';
+    const client = new MongoClient(conn, { serverSelectionTimeoutMS: 5000 });
+    await client.connect();
+    try {
+      const hostDb = hostDbName ? client.db(hostDbName) : client.db();
+      const user = await hostDb.collection('users').findOne({}, { projection: { _id: 1 } });
+      if (user && user._id !== undefined && user._id !== null) {
+        cachedUserId = String(user._id);
+        return cachedUserId;
+      }
+    } finally {
+      await client.close();
+    }
+  } catch (e) {
+    process.stderr.write(`[mm-memory-mcp] user resolution failed: ${e.message}\n`);
+  }
+  userIdResolutionFailed = true;
+  return null;
+}
+
+// ── tool schemas ─────────────────────────────────────────────────────────────
+
+const MM_SEARCH_SCHEMA = {
+  type: 'object',
+  description:
+    "Hybrid search over the user's memory store (work graph + memory pages). " +
+    'Token-free, no model call: keyword fusion over the stored rows and page ' +
+    'projections, plus contract v1 SearchHit cards. Superseded pages are ' +
+    'hidden by default.',
+  properties: {
+    query: {
+      type: 'string',
+      minLength: 1,
+      description: 'The task or topic to look up, phrased as what you are about to do.',
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 10,
+      description: 'Maximum number of hits (default: 4, max: 10).',
+    },
+    score_threshold: {
+      type: 'number',
+      minimum: 0,
+      maximum: 1,
+      description: 'Minimum similarity for the semantic leg only (keyword leg is threshold-free).',
+    },
+    include_superseded: {
+      type: 'boolean',
+      description: 'Include superseded pages in the main hit list (default false).',
+    },
+  },
+  required: ['query'],
+  additionalProperties: false,
+};
+
+const MM_READ_PAGE_SCHEMA = {
+  type: 'object',
+  description:
+    'Read one memory page projection: facts, lifecycle state and ledger rows ' +
+    'for the page slug. Tombstoned rows are excluded from `rows` unless the ' +
+    'page itself is missing (then a not-found error is returned instead).',
+  properties: {
+    slug: {
+      type: 'string',
+      minLength: 1,
+      description: 'Page slug, e.g. from an mm_search hit.',
+    },
+  },
+  required: ['slug'],
+  additionalProperties: false,
+};
+
+const MM_LIST_ASSUMPTIONS_SCHEMA = {
+  type: 'object',
+  description:
+    'List the user\'s pending assumptions (recurrence-grouped). Each entry ' +
+    'carries its source count and ready_to_promote flag. Read-only; the ids ' +
+    'feed mm_resolve_assumption.',
+  properties: {
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 200,
+      description: 'Maximum rows (default: 50).',
+    },
+  },
+  required: [],
+  additionalProperties: false,
+};
+
+const MM_RESOLVE_ASSUMPTION_SCHEMA = {
+  type: 'object',
+  description:
+    "Decide an assumption or act on one ledger row. Token-free: the decision " +
+    'is applied deterministically, no model call. confirm: fans out only for ' +
+    'IDENTICAL statements (two-source rule / verbatim quote attests). ' +
+    'reject / correct / refile / move target EXACTLY the row named by id; ' +
+    'agent-proposed corrections never auto-confirm. The affected page ' +
+    'republishes immediately.',
+  properties: {
+    id: {
+      type: 'string',
+      minLength: 1,
+      description: 'The entry id from mm_list_assumptions, or a page slug to resolve the newest live row.',
+    },
+    decision: {
+      type: 'string',
+      enum: ['confirm', 'reject', 'correct', 'refile', 'move'],
+      description: 'What the user decided.',
+    },
+    title: {
+      type: 'string',
+      minLength: 1,
+      description:
+        'decision=refile: the target subject the fact moves to. ' +
+        'decision=move: the target page name (slug relocated). Required for both.',
+    },
+    new_text: {
+      type: 'string',
+      minLength: 1,
+      description: "decision=correct: the user's own wording of the fact. Required for correct.",
+    },
+    quote: {
+      type: 'string',
+      description: 'Optional verbatim quote of the user saying it (attests confirm/correct).',
+    },
+    reason: {
+      type: 'string',
+      description: 'Optional reason, kept on the tombstone (reject).',
+    },
+  },
+  required: ['id', 'decision'],
+  additionalProperties: false,
+  allOf: [
+    {
+      if: { properties: { decision: { const: 'correct' } }, required: ['decision'] },
+      then: { required: ['new_text'] },
+    },
+    {
+      if: { properties: { decision: { const: 'refile' } }, required: ['decision'] },
+      then: { required: ['title'] },
+    },
+    {
+      // MM-55: move requires title, same conditional shape as refile.
+      if: { properties: { decision: { const: 'move' } }, required: ['decision'] },
+      then: { required: ['title'] },
+    },
+  ],
+};
+
+const MM_STORE_LEARNING_SCHEMA = {
+  type: 'object',
+  description:
+    'Store an agent-proposed learning. It enters as an UNVERIFIED ASSUMPTION ' +
+    '(lifecycle=assumption, provenance=inferred) — never confirmed, never ' +
+    'attested; the user reviews it on the memory review page like any ' +
+    'ingestion proposal. The page projection refreshes when the user reviews. ' +
+    'Format the lesson as: "When attempting X, do Y, because Z."',
+  properties: {
+    lesson: {
+      type: 'string',
+      minLength: 1,
+      description: 'The lesson: "When attempting X, do Y, because Z."',
+    },
+    entity_name: {
+      type: 'string',
+      description: 'Page name the lesson belongs on (default: "agent-proposals").',
+    },
+    subject: {
+      type: 'string',
+      description: 'Optional subject within the page.',
+    },
+    quote: {
+      type: 'string',
+      description:
+        'Optional verbatim source quote. Carried on the row but NOT ' +
+        'self-attesting: an agent-supplied quote never confirms anything.',
+    },
+    applies_when: {
+      type: 'string',
+      description: 'Optional: the situation in which an agent needs this.',
+    },
+  },
+  required: ['lesson'],
+  additionalProperties: false,
+};
+
+// ── tool table: buildTools(store, userIdResolver) ───────────────────────────
+
+function randomHexId() {
+  // 12 hex chars; contract id pattern is ^[a-f0-9]{6,32}$.
+  return crypto.randomBytes(6).toString('hex');
+}
+
+function slugifyInline(name) {
+  // lifecycle-free slug: lowercase, non-alphanumerics to '-', trim, 60 cap.
+  const s = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return s || 'agent-proposals';
+}
+
+function buildTools(store, userIdResolver) {
+  const tools = createResolveTools({ store });
+
+  async function requireUser() {
+    const userId = await userIdResolver({ store });
+    if (!userId) {
+      throw new Error('no user resolved: set MM_USER_ID');
+    }
+    return userId;
+  }
+
+  async function mmSearch(args) {
+    const a = args || {};
+    const userId = await requireUser();
+    return tools.search_work_graph({
+      userId,
+      query: a.query,
+      ...(Number.isInteger(a.limit) ? { limit: a.limit } : {}),
+      ...(typeof a.score_threshold === 'number' ? { score_threshold: a.score_threshold } : {}),
+      ...(typeof a.include_superseded === 'boolean' ? { include_superseded: a.include_superseded } : {}),
+    });
+  }
+
+  async function mmReadPage(args) {
+    const a = args || {};
+    const userId = await requireUser();
+    const slug = typeof a.slug === 'string' ? a.slug.trim() : '';
+    if (!slug) throw new Error('mm_read_page: slug must be a non-empty string');
+    const page = await store.getPage(userId, { slug });
+    let rows = await store.listRows(userId, { entitySlug: slug });
+    if (!page && rows.length === 0) {
+      const err = new Error(`page not found: ${slug}`);
+      err.notFound = true;
+      throw err;
+    }
+    // rows = live lesson rows; tombstones excluded unless the page is missing
+    // (then the not-found branch above already returned).
+    rows = rows.filter((r) => r.kind === undefined && r.lifecycle !== 'tombstone');
+    return { page, rows };
+  }
+
+  async function mmListAssumptions(args) {
+    const a = args || {};
+    const userId = await requireUser();
+    return tools.list_assumptions({
+      userId,
+      ...(Number.isInteger(a.limit) ? { limit: a.limit } : {}),
+    });
+  }
+
+  async function mmResolveAssumption(args) {
+    const a = args || {};
+    const userId = await requireUser();
+    return tools.resolve_assumption({
+      userId,
+      id: a.id,
+      decision: a.decision,
+      ...(typeof a.title === 'string' ? { title: a.title } : {}),
+      ...(typeof a.new_text === 'string' ? { new_text: a.new_text } : {}),
+      ...(typeof a.quote === 'string' ? { quote: a.quote } : {}),
+      ...(typeof a.reason === 'string' ? { reason: a.reason } : {}),
+    });
+  }
+
+  async function mmStoreLearning(args) {
+    const a = args || {};
+    const userId = await requireUser();
+    const lesson = typeof a.lesson === 'string' ? a.lesson.trim() : '';
+    if (!lesson) {
+      const err = new Error('mm_store_learning: lesson must be a non-empty string');
+      err.validation = true;
+      throw err;
+    }
+    const entityName = (typeof a.entity_name === 'string' && a.entity_name.trim())
+      ? a.entity_name.trim() : 'agent-proposals';
+    const slug = slugifyInline(entityName);
+    const row = {
+      id: randomHexId(),
+      lesson,
+      conv: process.env.MM_CONVERSATION_ID || 'agent-proposal',
+      date: new Date().toISOString().split('T')[0],
+      entity: {
+        name: entityName,
+        slug,
+        scope: 'context',
+        type: 'method',
+        ...(typeof a.subject === 'string' && a.subject ? { subject: a.subject } : {}),
+        ...(typeof a.applies_when === 'string' && a.applies_when ? { applies_when: a.applies_when } : {}),
+      },
+      lifecycle: 'assumption',
+      provenance: { type: 'inferred', name: 'agent' },
+      // quote carried ONLY when provided; never set `attested` — an agent
+      // proposal is never self-attesting (binding doctrine).
+      ...(typeof a.quote === 'string' && a.quote ? { quote: a.quote } : {}),
+    };
+    const errors = checkLedgerRow(row);
+    if (errors.length) {
+      const err = new Error(`mm_store_learning: ledger row rejected by contract v1: ${errors.join('; ')}`);
+      err.validation = true;
+      throw err;
+    }
+    await store.appendRow(userId, row);
+    return {
+      stored: row.id,
+      lifecycle: 'assumption',
+      note: 'enters as an unverified assumption; review it on the memory review page',
+    };
+  }
+
+  return [
+    {
+      name: 'mm_search',
+      description:
+        "Hybrid search over the user's memory store (work graph + memory pages). " +
+        'Token-free, no model call. Returns contract v1 SearchHit cards; ' +
+        'superseded pages hidden by default.',
+      inputSchema: MM_SEARCH_SCHEMA,
+      handler: mmSearch,
+    },
+    {
+      name: 'mm_read_page',
+      description:
+        'Read one memory page projection: facts, lifecycle and ledger rows for a slug.',
+      inputSchema: MM_READ_PAGE_SCHEMA,
+      handler: mmReadPage,
+    },
+    {
+      name: 'mm_list_assumptions',
+      description:
+        'List the user\'s pending assumptions (recurrence-grouped). Read-only.',
+      inputSchema: MM_LIST_ASSUMPTIONS_SCHEMA,
+      handler: mmListAssumptions,
+    },
+    {
+      name: 'mm_resolve_assumption',
+      description:
+        'Decide an assumption or act on one ledger row: confirm|reject|correct|refile|move. ' +
+        'confirm fans out only for identical statements; the others target exactly the row named by id.',
+      inputSchema: MM_RESOLVE_ASSUMPTION_SCHEMA,
+      handler: mmResolveAssumption,
+    },
+    {
+      name: 'mm_store_learning',
+      description:
+        'Store an agent-proposed learning. Enters as an UNVERIFIED ASSUMPTION, ' +
+        'never confirmed or attested; the user reviews it on the memory review page.',
+      inputSchema: MM_STORE_LEARNING_SCHEMA,
+      handler: mmStoreLearning,
+    },
+  ];
+}
+
+// ── dispatch (exported for tests; no subprocess needed) ─────────────────────
+
+/**
+ * handleToolsCall(name, args, ctx) -> { content: [{type:'text', text}] } with
+ * `isError: true` on handler failure (MCP convention). ctx = { tools, userId }.
+ */
+async function handleToolsCall(name, args, ctx) {
+  const c = ctx || {};
+  const tool = (c.tools || []).find((t) => t.name === name);
+  if (!tool) {
+    return {
+      content: [{ type: 'text', text: `Unknown tool: ${name}` }],
+      isError: true,
+    };
+  }
+  try {
+    const result = await tool.handler(args || {});
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+  } catch (e) {
+    return {
+      content: [{ type: 'text', text: `${name} failed: ${e.message}` }],
+      isError: true,
+    };
+  }
+}
+
+// ── JSON-RPC framing (mirrors mcp/memory/server.js) ─────────────────────────
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+}
+function ok(id, result) {
+  send({ jsonrpc: '2.0', id, result });
+}
+function rpcErr(id, code, message) {
+  send({ jsonrpc: '2.0', id, error: { code, message } });
+}
+
+/**
+ * handleLine(line, ctx, sendFn) — parse one stdin line and answer.
+ * Exported for tests; ctx carries the tool table and a userId resolver.
+ */
+async function handleLine(line, ctx, sendFn) {
+  const write = sendFn || send;
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return;
+  let req;
+  try {
+    req = JSON.parse(trimmed);
+  } catch (e) {
+    write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${e.message}` } });
+    return;
+  }
+  const { id, method, params = {} } = req;
+  try {
+    switch (method) {
+      case 'initialize':
+        write({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            protocolVersion: '2024-11-05',
+            capabilities: { tools: {} },
+            serverInfo: { name: 'mm-memory-mcp', version: '1.0.0' },
+          },
+        });
+        break;
+      case 'notifications/initialized':
+        break;
+      case 'tools/list':
+        write({
+          jsonrpc: '2.0',
+          id,
+          result: { tools: (ctx.tools || []).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) },
+        });
+        break;
+      case 'tools/call': {
+        const result = await handleToolsCall(params.name, params.arguments, ctx);
+        write({ jsonrpc: '2.0', id, result });
+        break;
+      }
+      case 'ping':
+        write({ jsonrpc: '2.0', id, result: {} });
+        break;
+      default:
+        rpcErr(id, -32601, `Method not found: ${method}`);
+        if (id !== undefined && id !== null) write === send; // no-op; rpcErr already sent
+        break;
+    }
+  } catch (e) {
+    process.stderr.write(`[mm-memory-mcp] error in ${method}: ${e.message}\n`);
+    if (id !== undefined) rpcErr(id, -32603, e.message);
+  }
+}
+
+module.exports = { buildTools, handleToolsCall, handleLine, resolveUserId, buildStore, slugifyInline, randomHexId };
+
+// ── main loop (stdin, one JSON object per line) ─────────────────────────────
+
+if (require.main === module) {
+  const store = buildStore();
+  const tools = buildTools(store, resolveUserId);
+  const ctx = { tools, store };
+
+  const rl = readline.createInterface({ input: process.stdin, terminal: false });
+  rl.on('line', async (line) => {
+    try {
+      await handleLine(line, ctx);
+    } catch (e) {
+      // Never crash the loop; log and continue.
+      process.stderr.write(`[mm-memory-mcp] line error: ${e.message}\n`);
+    }
+  });
+  rl.on('close', () => process.exit(0));
+  process.on('SIGINT', () => process.exit(0));
+  process.on('SIGTERM', () => process.exit(0));
+  process.stderr.write('[mm-memory-mcp] Ready — MM memory store MCP server on stdio\n');
+}
