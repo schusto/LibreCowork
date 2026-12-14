@@ -19,6 +19,11 @@ jest.mock('~/hooks', () => ({
  *  under test only ever puts them into link entries. */
 jest.mock('~/components/Prompts', () => ({ PromptsAccordion: () => null }));
 jest.mock('~/components/Skills', () => ({ SkillsAccordion: () => null }));
+/** The MM side panel is only ever placed into a link entry; keep the hook spec light. */
+jest.mock('~/components/MemoryReview/MMSidePanel', () => ({
+  default: () => null,
+  __esModule: true,
+}));
 jest.mock('~/lib/assets/lazy', () => ({
   lazyWithRecovery: (load: () => Promise<{ default: unknown }>) => load,
 }));
@@ -64,16 +69,17 @@ const renderLinks = () =>
 describe('useSideNavLinks — mm-review entry', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('links to the routed page with onClick when memories access is granted', () => {
+  it('opens the config side panel (no onClick) when memories access is granted', () => {
     mockAccess(true, true);
     const { result } = renderLinks();
 
     const entry = result.current.find((link) => link.id === 'mm-review');
     expect(entry).toBeDefined();
     expect(entry?.title).toBe('com_ui_mm_review');
-    /** A routed page navigates; it must NOT carry a panel Component. */
-    expect(entry?.Component).toBeUndefined();
-    expect(typeof entry?.onClick).toBe('function');
+    /** MM-59: a side-panel entry carries a Component and NO onClick, so the
+     *  sidebar button toggles the panel instead of navigating to a route. */
+    expect(entry?.Component).toBeTruthy();
+    expect(entry?.onClick).toBeUndefined();
   });
 
   it('omits the entry when memories USE access is missing', () => {

@@ -62,8 +62,8 @@ jest.mock('../DetailRegion', () => ({
     ) : null,
 }));
 /** ConfigRegion is mocked to a minimal stand-in exposing its region testid,
- *  so the page-level left-region contract is tested without loading the real
- *  component (covered by ConfigRegion.spec). */
+ *  Since MM-59 the config region lives in the left sidebar panel (MMSidePanel),
+ *  NOT in the routed page; the page spec asserts its absence here. */
 jest.mock('../ConfigRegion', () => ({
   __esModule: true,
   default: () => <div data-testid="mm-config-region" />,
@@ -94,15 +94,17 @@ const mockMmState = mmState as jest.Mock;
 describe('MemoryReviewPage shell', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('renders the three regions with the moved panel in the center', async () => {
+  it('renders the two regions: review panel center, detail placeholder right', async () => {
     mockMmState.mockResolvedValue({ mmEnabled: true, upstreamReadable: true });
     render(<MemoryReviewPage />);
 
     expect(await screen.findByTestId('memory-review-page')).toBeInTheDocument();
     expect(screen.getByTestId('mm-review-panel')).toBeInTheDocument();
-    /** Left: the MM-40 config region, right: detail/lifecycle placeholder. */
-    expect(screen.getByTestId('mm-config-region')).toBeInTheDocument();
+    /** Right: the detail/lifecycle placeholder still renders. */
     expect(screen.getByText('com_ui_mm_review_detail_title')).toBeInTheDocument();
+    /** MM-59: the config region moved to the left sidebar panel; it must NOT
+     *  render inside the routed page anymore. */
+    expect(screen.queryByTestId('mm-config-region')).not.toBeInTheDocument();
     /** Before any selection the right region shows the plain placeholder. */
     expect(screen.queryByTestId('mm-detail-region')).not.toBeInTheDocument();
   });

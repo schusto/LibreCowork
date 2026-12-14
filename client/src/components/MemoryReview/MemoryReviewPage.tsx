@@ -4,14 +4,14 @@ import { Button, Spinner } from '@librechat/client';
 import { useDocumentTitle, useLocalize } from '~/hooks';
 import MMReviewPanel from './MMReviewPanel';
 import DetailRegion from './DetailRegion';
-import ConfigRegion from './ConfigRegion';
 import { mmState, MMPage } from './api';
 
 /**
- * The routed MM review surface (/memory-review): a three-region shell.
+ * The routed MM review surface (/memory-review): a two-region shell.
  *
- * The left (prompts/config) region is ConfigRegion (MM-40 / UI-4): the three
- * prompt slots, per-pass deployment toggles and the admin rebuild action.
+ * Since MM-59 the config region (ConfigRegion, MM-40 / UI-4) lives in the left
+ * sidebar panel (MMSidePanel) instead of here; the routed page keeps the review
+ * panel and the detail region.
  * The right region renders the selection contract: clicking a table row in the
  * center panel sets the selected page and the right region shows
  * DetailRegion (MM-37): assumption cards, lifecycle actions, ledger rows.
@@ -96,13 +96,8 @@ export default function MemoryReviewPage() {
   return (
     <div
       data-testid="memory-review-page"
-      className="bg-surface-canvas grid h-full w-full grid-cols-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(220px,1fr)_minmax(0,2.5fr)_minmax(220px,1fr)]"
+      className="bg-surface-canvas grid h-full w-full grid-cols-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(0,2.5fr)_minmax(220px,1fr)]"
     >
-      {/* Left: prompts / configuration (MM-40 / UI-4) */}
-      <section aria-label={localize('com_ui_mm_review_prompts_title')} className="min-h-0">
-        <ConfigRegion />
-      </section>
-
       {/* Center: the review panel; row clicks drive the right region */}
       <section aria-label={localize('com_ui_mm_review')} className="min-h-0 overflow-hidden">
         <MMReviewPanel onSelectRow={setSelectedPage} refreshKey={refreshKey} />
