@@ -170,7 +170,7 @@ function userQuoteOk(quote, turns) {
 }
 
 function parseJsonArray(raw) {
-  const txt = String(raw == null ? '' : '').replace(/```[a-z]*\n?/gi, '').trim();
+  const txt = String(raw == null ? '' : raw).replace(/```[a-z]*\n?/gi, '').trim();
   const start = txt.indexOf('[');
   if (start === -1) return null;
   // Cut back to the last complete object, then close the array (live
@@ -225,7 +225,7 @@ function parseFoldAnswer(raw, inputLessons) {
 
 /** Baseline answer: exactly one word, concrete or general, else null. */
 function parseBaselineAnswer(raw) {
-  const t = String(raw == null ? '' : '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim().toLowerCase();
+  const t = String(raw == null ? '' : raw).replace(/<think>[\s\S]*?<\/think>/gi, '').trim().toLowerCase();
   if (t.startsWith('concrete')) return 'concrete';
   if (t.startsWith('general')) return 'general';
   return null;

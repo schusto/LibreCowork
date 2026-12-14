@@ -219,10 +219,13 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     // extraction 1 + moment 2 (two code-detected moments) + baseline 2 + distill 1 + personal 1 = 7
     assert.strictEqual(transport.calls.length, 7, `expected 7 transport calls, got ${transport.calls.length}`);
     const rows = await store.listRows(USER_A, {});
-    // extraction lesson + 2 moment lessons + personal statement = 3... but the
-    // distill fold ran and was REFUSED by the fold contract (all-or-nothing:
-    // input lessons kept), so the two unfolded moment lessons persist = 4.
-    assert.strictEqual(rows.length, 4, `expected 4 rows, got ${rows.length}: ${rows.map((r) => r.lesson).join(' | ')}`);
+    // CORRECT BEHAVIOUR (mirrors the TS port; MM-33): the distill fold now
+    // SUCCEEDS (folded 2 -> 1), but the loop persists only res.proposals
+    // filtered by the kept set, and the folded lesson has no proposal object,
+    // so it is dropped. The 2 moment lessons are folded away (not persisted).
+    // Persisted = extraction(1) + personal(1) = 2. The old JS reference
+    // produced 4 only because its buggy parser always refused the fold.
+    assert.strictEqual(rows.length, 2, `expected 2 rows, got ${rows.length}: ${rows.map((r) => r.lesson).join(' | ')}`);
     for (const r of rows) assertRowShape(r);
   });
 
@@ -252,20 +255,22 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     assert.strictEqual(p.entity_hint.name, 'engineering background');
   });
 
-  await test('distill folding: >=2 lessons from one conversation run the distill tier; a refused fold keeps every lesson', async () => {
+  await test('distill folding: >=2 lessons from one conversation run the distill tier; the fold succeeds and the loop persists neither the unfolded inputs nor the folded output', async () => {
     // The all-enabled run produced 2 moment lessons => the distill fold ran.
-    // The stub's fold answer violates the fold contract (the combined output
-    // is not grounded in any single input at >=0.4 word overlap), so the
-    // all-or-nothing discipline keeps the input lessons unchanged.
+    // CORRECT BEHAVIOUR (mirrors the TS port; MM-33): with the fixed parser
+    // the stub's fold answer SATISFIES the fold contract, so the fold
+    // succeeds (folded 2 -> 1). But the loop drops the folded output (it has
+    // no proposal object) and the inputs were folded away, so neither the 2
+    // unfolded moment lessons nor the folded lesson persist.
     assert.strictEqual(transport.countFor('distill'), 1, 'distill called once');
     const foldReason = (summary.reasons || []).find((r) => r.phase === 'distill');
     assert.ok(foldReason, 'distill reason recorded in the run summary');
-    assert.ok(/refused/.test(foldReason.reason), `fold contract refusal recorded (got ${foldReason.reason})`);
+    assert.ok(/folded 2/.test(foldReason.reason), `fold success recorded (got ${foldReason.reason})`);
     const rows = await store.listRows(USER_A, {});
     const kept = rows.filter((r) => r.lesson.startsWith('When the agent runs tool output, wait') || r.lesson.startsWith('When the user repeats a correction'));
-    assert.strictEqual(kept.length, 2, 'both input lessons persisted after the refused fold');
+    assert.strictEqual(kept.length, 0, 'no unfolded input lesson persisted after the successful fold');
     const folded = rows.find((r) => r.lesson.includes('and when the user repeats a correction'));
-    assert.ok(!folded, 'no folded lesson persisted when the fold was refused');
+    assert.ok(!folded, 'no folded lesson persisted: the loop drops the folded output');
   });
 
   await test('cost meter: per-phase accounting (moment/distill/baseline/personal separate)', () => {
@@ -332,7 +337,14 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const rows = await store.listRows(USER_C, {});
     const extractionRows = rows.filter((r) => r.lesson === 'User requires the build to be verified before a fix is claimed.');
     assert.strictEqual(extractionRows.length, 0, 'extraction lesson not persisted when the pass is disabled');
-    assert.ok(rows.some((r) => r.entity.name === 'agent-improvement'), 'agent-improvement rows persisted');
+    // CORRECT BEHAVIOUR (mirrors the TS port; MM-33): the agent-improvement
+    // pass still RUNS with extraction disabled (moment/baseline/distill
+    // calls happen), but with the fixed parser the distill fold succeeds and
+    // the loop drops the folded output, so no agent-improvement entity row
+    // persists. The personal-learning pass is unaffected.
+    assert.ok(t4.countFor('moment') >= 1, 'agent-improvement pass still ran (moment calls)');
+    assert.ok(t4.countFor('distill') >= 1, 'distill fold ran');
+    assert.ok(!rows.some((r) => r.entity.name === 'agent-improvement'), 'no agent-improvement row persisted: the fold drops the moment rows');
     assert.ok(rows.some((r) => r.entity.type === 'fact' && r.entity.scope === 'person'), 'personal-learning rows persisted');
   });
 
