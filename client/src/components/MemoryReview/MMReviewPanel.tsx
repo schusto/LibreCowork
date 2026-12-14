@@ -3,7 +3,6 @@ import { Button, FilterInput, TooltipAnchor, useToastContext } from '@librechat/
 import {
   Search,
   RefreshCw,
-  Download,
   AlertCircle,
   ChevronDown,
   ChevronRight,
@@ -11,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
-import { mmState, mmPages, mmSearch, mmIngest, MMPage, MMSearchHit, MMState } from './api';
+import { mmState, mmPages, mmSearch, MMPage, MMSearchHit, MMState } from './api';
 import { PanelHeader, PanelContent } from '~/components/ui';
 import AssumptionsQueue from './AssumptionsQueue';
 import MMDetailDrawer from './MMDetailDrawer';
@@ -278,31 +277,6 @@ export default function MMReviewPanel({
       });
   };
 
-  const [ingesting, setIngesting] = useState(false);
-  const handleIngest = () => {
-    setIngesting(true);
-    mmIngest({})
-      .then((res) => {
-        showToast({
-          message: localize('com_ui_mm_review_ingest_done', {
-            ledger: String(res.ledger.ok),
-            pages: String(res.pages.ok),
-            skipped: String(res.ledger.skipped + res.pages.skipped),
-          }),
-          status: 'success',
-        });
-        loadState();
-        loadPages();
-      })
-      .catch((e) =>
-        showToast({
-          message: localize('com_ui_mm_review_ingest_failed', { error: e?.message ?? String(e) }),
-          status: 'error',
-        }),
-      )
-      .finally(() => setIngesting(false));
-  };
-
   /** Unfiltered fetch used only for the legend count chips and search-hit
    *  slug resolution (search hits are page-level slugs). */
   const [allPages, setAllPages] = useState<MMPage[]>([]);
@@ -371,22 +345,6 @@ export default function MMReviewPanel({
         action={
           <div className="flex items-center gap-1">
             <StateChip state={state} />
-            <TooltipAnchor
-              description={localize('com_ui_mm_review_ingest_tip')}
-              side="bottom"
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-8 shrink-0"
-                  aria-label={localize('com_ui_mm_review_ingest_tip')}
-                  disabled={ingesting}
-                  onClick={handleIngest}
-                >
-                  <Download className="size-4" aria-hidden="true" />
-                </Button>
-              }
-            />
             <TooltipAnchor
               description={localize('com_ui_mm_review_reload')}
               side="bottom"

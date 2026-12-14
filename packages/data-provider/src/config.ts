@@ -4380,8 +4380,9 @@ export const memorySchema = z.object({
       extractionApiKey: z.string().optional(),
       ingest: z
         .object({
-          ledger: z.string().optional(),
-          pages: z.string().optional(),
+          // MM-63 (BE-11): the file-path fields ledger/.pages are REMOVED. The
+          // markdown-replay /ingest route that read them is gone; the ledger
+          // lives in the database. Only the schedule knobs remain.
           // Nightly in-container schedule (locked decision: no host cron).
           // intervalHours over cron: one lever, "nightly" is the only named cadence.
           intervalHours: z.number().positive().optional().default(24),

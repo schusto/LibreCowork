@@ -460,17 +460,17 @@ describe('ConfigRegion', () => {
     );
   });
 
-  it('renders provenance labels: shipped text file vs yaml override', async () => {
+  it('MM-63: renders provenance labels: shipped prompt file vs yaml override', async () => {
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-provenance-memory-extraction');
     expect(screen.getByTestId('mm-config-provenance-memory-extraction')).toHaveTextContent(
-      'com_ui_mm_review_config_provenance_file',
+      'com_ui_mm_review_config_provenance_prompt_file',
     );
     expect(screen.getByTestId('mm-config-provenance-agent-improvement')).toHaveTextContent(
       'com_ui_mm_review_config_provenance_yaml',
     );
     expect(screen.getByTestId('mm-config-provenance-personal-learning')).toHaveTextContent(
-      'com_ui_mm_review_config_provenance_file',
+      'com_ui_mm_review_config_provenance_prompt_file',
     );
   });
 

@@ -2,7 +2,9 @@
 # MM nightly ingestion runner.
 # Replays the live work-graph state into the MM store via the import CLI.
 # Installed as a launchd agent (see com.cowork.mm-ingest*.plist). Manual
-# trigger: the Import button in the review UI, or POST /api/mm-memory/ingest.
+# trigger: run this script directly. (MM-63: the old POST /api/mm-memory/ingest
+# replay route and the review UI's Import button are removed; this CLI is the
+# only entry point.)
 #
 # Env (no hardcoded home paths; set per deployment):
 #   MM_MONGO_URI   mongodb://127.0.0.1:27017

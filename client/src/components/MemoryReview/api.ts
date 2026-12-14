@@ -115,16 +115,6 @@ export const mmAssumptions = (body: {
 }): Promise<{ assumptions: MMAssumption[]; total: number }> =>
   request.post('/api/mm-memory/assumptions', body);
 
-export const mmIngest = (body: {
-  ledgerOnly?: boolean;
-  pagesOnly?: boolean;
-  dryRun?: boolean;
-}): Promise<{
-  ledger: { ok: number; skipped: number; dryRun?: boolean; lesson?: number; typed?: number };
-  pages: { ok: number; skipped: number };
-  dryRun: boolean;
-}> => request.post('/api/mm-memory/ingest', body);
-
 // ── prompts / config surface (card MM-40 / UI-4) ─────────────────────────────
 
 /** The three prompt slots the module knows (prompt-store SLOTS). */

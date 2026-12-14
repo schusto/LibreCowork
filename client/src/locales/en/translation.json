@@ -4109,7 +4109,6 @@
   "com_ui_mm_review_help_legend": "Lifecycle states of a memory page. assumption: extracted but not yet confirmed by you. confirmed: reviewed and accepted. superseded: replaced by a newer version. tombstone: a deletion marker; the fact no longer applies.",
   "com_ui_mm_review_help_filters": "The status and lifecycle lists narrow the page table to matching pages. The freshness filter uses each page's newest date: fresh pages were seen or updated recently, stale pages were not, and unknown pages have no usable date at all.",
   "com_ui_mm_review_help_assumptions": "Statements the system inferred from your conversations but is not sure about. They wait here until you confirm, reject, or correct them. Resolving an entry never calls the model.",
-  "com_ui_mm_review_config_provenance_file": "default: shipped text file",
   "com_ui_mm_review_config_provenance_yaml": "default: yaml override",
   "com_ui_mm_review_config_rebuild": "Rebuild",
   "com_ui_mm_review_config_rebuild_cancel": "Cancel",
@@ -4152,9 +4151,6 @@
   "com_ui_mm_review_col_subject": "Subject",
   "com_ui_mm_review_detail_close": "Close",
   "com_ui_mm_review_hits": "{{count}} hits",
-  "com_ui_mm_review_ingest_done": "Imported {{ledger}} ledger rows, {{pages}} pages ({{skipped}} skipped)",
-  "com_ui_mm_review_ingest_failed": "Import failed: {{error}}",
-  "com_ui_mm_review_ingest_tip": "Import live work-graph state",
   "com_ui_mm_review_legend_group": "Lifecycle legend",
   "com_ui_mm_review_lifecycle_any": "any lifecycle",
   "com_ui_mm_review_lifecycle_assumption": "assumption",
@@ -4236,5 +4232,6 @@
   "com_ui_mm_review_detail_refile_suggestion_current": "current",
   "com_ui_mm_review_detail_refile_suggestion_empty": "No matching subjects yet; type a new subject below.",
   "com_ui_mm_review_config_edit_inplace_aria": "Edit the active prompt for {{slot}}",
-  "com_ui_mm_review_config_edit_inplace_placeholder": "Edit the active prompt for {{slot}}; saving appends a new revision"
+  "com_ui_mm_review_config_edit_inplace_placeholder": "Edit the active prompt for {{slot}}; saving appends a new revision",
+  "com_ui_mm_review_config_provenance_prompt_file": "default: shipped prompt file"
 }

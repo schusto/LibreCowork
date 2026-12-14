@@ -480,7 +480,7 @@ export default function ConfigRegion() {
                     {localize(
                       provenance === 'yaml'
                         ? 'com_ui_mm_review_config_provenance_yaml'
-                        : 'com_ui_mm_review_config_provenance_file',
+                        : 'com_ui_mm_review_config_provenance_prompt_file',
                     )}
                   </span>
                 )}
