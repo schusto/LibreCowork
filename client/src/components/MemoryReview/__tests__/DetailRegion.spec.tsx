@@ -1,7 +1,7 @@
 import React from 'react';
 import userEvent from '@testing-library/user-event';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { mmPage, mmAssumptions, mmResolve, mmPages, mmPageRelated } from '../api';
+import { mmPage, mmAssumptions, mmResolve, mmPages, mmPageRelated, mmPageAliases, mmAliasRevoke } from '../api';
 import DetailRegion from '../DetailRegion';
 
 jest.mock('../api', () => ({
@@ -10,6 +10,8 @@ jest.mock('../api', () => ({
   mmResolve: jest.fn(),
   mmPages: jest.fn(),
   mmPageRelated: jest.fn(),
+  mmPageAliases: jest.fn(),
+  mmAliasRevoke: jest.fn(),
 }));
 jest.mock('@librechat/client', () => ({
   Spinner: () => <div data-testid="spinner" />,
@@ -57,6 +59,8 @@ const mockMmAssumptions = mmAssumptions as jest.Mock;
 const mockMmResolve = mmResolve as jest.Mock;
 const mockMmPages = mmPages as jest.Mock;
 const mockMmPageRelated = mmPageRelated as jest.Mock;
+const mockMmPageAliases = mmPageAliases as jest.Mock;
+const mockMmAliasRevoke = mmAliasRevoke as jest.Mock;
 
 const page = { slug: 'alpha', subject: 'Alpha page', lifecycle: 'assumption' };
 const assumption = {
@@ -90,6 +94,19 @@ describe('DetailRegion', () => {
     mockMmAssumptions.mockResolvedValue({ assumptions: [assumption], total: 1 });
     mockMmPages.mockResolvedValue({ pages: [], total: 0 });
     mockMmPageRelated.mockResolvedValue({ slug: 'alpha', see_also: [] });
+    // MM-67: default = not an alias (the Alias section stays hidden unless a
+    // test opts in); revoke never fires by accident.
+    mockMmPageAliases.mockResolvedValue({
+      slug: 'alpha',
+      canonical: 'alpha',
+      isAlias: false,
+      rows: [],
+    });
+    mockMmAliasRevoke.mockResolvedValue({
+      slug: 'alpha',
+      revoked: true,
+      row: { kind: 'alias_revoke', date: '2026-12-15', old: 'alpha', new: 'beta' },
+    });
   });
 
   it('renders the assumption card with quote and bi-temporal fields', async () => {
@@ -506,6 +523,124 @@ describe('DetailRegion', () => {
       expect(
         screen.getByTestId('mm-related-0').querySelector('button'),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  /* MM-67 (scope 4): the Alias section. Shown only when the aliases
+     endpoint says isAlias true; hidden on not-an-alias and on fetch error
+     (same graceful pattern as the Related section); revoke is two-step and
+     refetches the section after the POST. */
+  describe('alias section (MM-67)', () => {
+    const aliasPayload = {
+      slug: 'alpha',
+      canonical: 'beta',
+      isAlias: true,
+      aliasOf: 'beta',
+      rows: [
+        { kind: 'alias', date: '2026-11-02', old: 'alpha', new: 'beta', why: 'same person, merged cluster' },
+      ],
+    };
+
+    it('renders the alias statement with the canonical slug, why and date', async () => {
+      mockMmPageAliases.mockResolvedValue(aliasPayload);
+      const onNavigate = jest.fn();
+      render(<DetailRegion page={page} onClose={jest.fn()} onNavigateToSlug={onNavigate} />);
+      expect(await screen.findByTestId('mm-alias-statement')).toHaveTextContent(
+        'com_ui_mm_review_detail_alias_statement',
+      );
+      expect(screen.getByTestId('mm-detail-region')).toHaveTextContent(
+        'com_ui_mm_review_detail_alias_title',
+      );
+      // the verdict row's why + date render when the ledger carries them.
+      // (The suite's localize mock renders the KEY verbatim: {{why}} is NOT
+      // interpolated, so the why text stays inside the key. The date is a
+      // plain value and renders as-is.)
+      expect(screen.getByTestId('mm-alias-why')).toHaveTextContent('2026-11-02');
+      expect(screen.getByTestId('mm-alias-why')).toHaveTextContent(
+        'com_ui_mm_review_detail_alias_why',
+      );
+
+      // canonical slug navigates via the MM-65 onNavigateToSlug pattern
+      await userEvent.click(screen.getByRole('button', { name: 'com_ui_mm_review_detail_alias_open_aria' }));
+      expect(onNavigate).toHaveBeenCalledWith('beta');
+    });
+
+    it('renders the canonical slug as plain text without a navigation hook', async () => {
+      mockMmPageAliases.mockResolvedValue(aliasPayload);
+      render(<DetailRegion page={page} onClose={jest.fn()} />);
+      expect(await screen.findByTestId('mm-alias-statement')).toBeInTheDocument();
+      // no button anywhere in the alias statement area carrying the slug
+      expect(screen.queryByRole('button', { name: 'com_ui_mm_review_detail_alias_open_aria' })).not.toBeInTheDocument();
+    });
+
+    it('is hidden when the page is not an alias', async () => {
+      render(<DetailRegion page={page} onClose={jest.fn()} />);
+      await screen.findByTestId('mm-assumption-card-a1');
+      expect(screen.queryByTestId('mm-alias-statement')).not.toBeInTheDocument();
+      expect(screen.queryByText('com_ui_mm_review_detail_alias_title')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('mm-alias-revoke')).not.toBeInTheDocument();
+    });
+
+    it('hides the section when the aliases fetch fails and never crashes', async () => {
+      mockMmPageAliases.mockRejectedValue(new Error('not found'));
+      render(<DetailRegion page={page} onClose={jest.fn()} />);
+      // the region itself stays ready (the aliases failure must not flip it)
+      await screen.findByTestId('mm-assumption-card-a1');
+      expect(screen.queryByTestId('mm-detail-error')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('mm-alias-statement')).not.toBeInTheDocument();
+    });
+
+    /** Revoke is two-step (the reject confirm pattern): the POST fires only
+     *  after the confirm click, then the aliases section is refetched. */
+    it('revoke goes through the two-step confirm, POSTs and refetches', async () => {
+      // Queue BEFORE render: call 1 = the initial per-slug load (still an
+      // alias), call 2 = the post-revoke refetch (canonical === slug now, so
+      // the section disappears once the refetch lands).
+      mockMmPageAliases
+        .mockResolvedValueOnce(aliasPayload)
+        .mockResolvedValueOnce({
+          slug: 'alpha',
+          canonical: 'alpha',
+          isAlias: false,
+          rows: [],
+        });
+      render(<DetailRegion page={page} onClose={jest.fn()} />);
+      await screen.findByTestId('mm-alias-statement');
+
+      await userEvent.click(screen.getByTestId('mm-alias-revoke'));
+      expect(screen.getByTestId('mm-alias-revoke-confirm')).toBeInTheDocument();
+      expect(mockMmAliasRevoke).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByTestId('mm-alias-revoke-final'));
+      await waitFor(() => expect(mockMmAliasRevoke).toHaveBeenCalledWith('alpha'));
+      // refetch of the aliases section after the POST (first call = initial
+      // load, second = post-revoke refetch)
+      await waitFor(() => expect(mockMmPageAliases).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(screen.queryByTestId('mm-alias-statement')).not.toBeInTheDocument(),
+      );
+    });
+
+    /** 409 / network error: inline error message, no crash, section stays. */
+    it('shows an inline error when the revoke fails', async () => {
+      mockMmPageAliases.mockResolvedValue(aliasPayload);
+      mockMmAliasRevoke.mockRejectedValue(new Error('no live alias on this slug: nothing to revoke'));
+      render(<DetailRegion page={page} onClose={jest.fn()} />);
+      await screen.findByTestId('mm-alias-statement');
+
+      await userEvent.click(screen.getByTestId('mm-alias-revoke'));
+      await userEvent.click(screen.getByTestId('mm-alias-revoke-final'));
+      // (The localize mock renders the key verbatim, so the rejection message
+      // stays inside the {{error}} slot of the key; the element's presence
+      // with the key proves the inline error rendered. In production the
+      // server message lands in {{error}}.)
+      expect(await screen.findByTestId('mm-alias-revoke-error')).toBeInTheDocument();
+      expect(screen.getByTestId('mm-alias-revoke-error')).toHaveTextContent(
+        'com_ui_mm_review_detail_alias_revoke_failed',
+      );
+      // no crash: the region and the alias section stay rendered
+      expect(screen.getByTestId('mm-detail-region')).toBeInTheDocument();
+      expect(screen.getByTestId('mm-alias-statement')).toBeInTheDocument();
     });
   });
 

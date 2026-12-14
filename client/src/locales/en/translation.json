@@ -4239,5 +4239,15 @@
   "com_ui_mm_review_detail_related_type_related": "related",
   "com_ui_mm_review_detail_related_type_cooccur": "co-occurs",
   "com_ui_mm_review_detail_related_type_supersedes": "supersedes",
-  "com_ui_mm_review_detail_related_type_superseded_by": "superseded by"
+  "com_ui_mm_review_detail_related_type_superseded_by": "superseded by",
+  "com_ui_mm_review_detail_alias_title": "Alias",
+  "com_ui_mm_review_detail_alias_statement": "This page is an alias of {{canonical}}.",
+  "com_ui_mm_review_detail_alias_open_aria": "Open canonical page {{slug}}",
+  "com_ui_mm_review_detail_alias_why": "Merged {{why}}",
+  "com_ui_mm_review_detail_alias_revoke": "Revoke alias",
+  "com_ui_mm_review_detail_alias_revoke_confirm": "Revoke the alias? This page becomes its own page again; the ledger keeps the history.",
+  "com_ui_mm_review_detail_alias_revoke_yes": "Confirm revoke",
+  "com_ui_mm_review_detail_alias_revoke_no": "Cancel",
+  "com_ui_mm_review_detail_alias_revoked": "Alias revoked.",
+  "com_ui_mm_review_detail_alias_revoke_failed": "Revoke failed: {{error}}"
 }

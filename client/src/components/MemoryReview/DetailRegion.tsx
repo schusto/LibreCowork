@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { Button, Spinner, useToastContext } from '@librechat/client';
 import {
+  mmAliasRevoke,
   mmAssumptions,
   mmPages,
   mmPage,
+  mmPageAliases,
   mmPageRelated,
   mmResolve,
+  MMAliasRow,
   MMAssumption,
   MMPage,
   MMRelatedEdge,
@@ -126,6 +129,20 @@ export default function DetailRegion({
    *  slug. Empty array = no edges (section hidden); a fetch failure also
    *  leaves it empty: the section hides, the region never crashes. */
   const [related, setRelated] = useState<MMRelatedEdge[]>([]);
+  /** MM-67 (scope 4): the page's alias state, loaded per selected slug like
+   *  the related edges. `null` = not loaded or fetch failed: the Alias
+   *  section hides, the region never crashes. A fetch failure must not flip
+   *  the region into the error phase (same graceful pattern as Related). */
+  const [aliases, setAliases] = useState<{
+    canonical: string;
+    isAlias: boolean;
+    aliasOf?: string;
+    rows: MMAliasRow[];
+  } | null>(null);
+  /** MM-67: revoke confirm state (two-step, the reject pattern) and the
+   *  inline error slot for a failed revoke (409 / network). */
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const slug = page?.slug ?? null;
 
@@ -172,6 +189,36 @@ export default function DetailRegion({
       })
       .catch(() => {
         if (!cancelled) setRelated([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  /** MM-67 (scope 4): load the alias state per selected slug. Separate from
+   *  load() on purpose: an aliases-fetch failure (including the 404 on an
+   *  unknown slug) must not flip the region into the error phase; the
+   *  section simply does not render. */
+  useEffect(() => {
+    setConfirmingRevoke(false);
+    setRevokeError(null);
+    if (!slug) {
+      setAliases(null);
+      return;
+    }
+    let cancelled = false;
+    mmPageAliases(slug)
+      .then((res) => {
+        if (cancelled) return;
+        setAliases({
+          canonical: res.canonical,
+          isAlias: res.isAlias === true,
+          aliasOf: res.aliasOf,
+          rows: Array.isArray(res.rows) ? res.rows : [],
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setAliases(null);
       });
     return () => {
       cancelled = true;
@@ -339,6 +386,48 @@ export default function DetailRegion({
   /** MM-54: resolve for a ledger row, addressed by its row id. */
   const actRow = (r: MMRow, decision: ResolveDecision, extra?: Record<string, string>) =>
     runResolve(r.id, rowKey(r), decision, extra);
+
+  /** MM-67 (scope 4): revoke the live alias on this slug. POST appends the
+   *  alias_revoke verdict row; on success the aliases section is refetched
+   *  (the section then hides: canonical === slug). On 409 / error an inline
+   *  message shows, the region never crashes. */
+  const doRevokeAlias = () => {
+    if (!slug) return;
+    setBusyKey('alias-revoke');
+    setRevokeError(null);
+    mmAliasRevoke(slug)
+      .then(() => {
+        setConfirmingRevoke(false);
+        showToast({
+          message: localize('com_ui_mm_review_detail_alias_revoked'),
+          status: 'success',
+        });
+        return mmPageAliases(slug);
+      })
+      .then((res) => {
+        setAliases({
+          canonical: res.canonical,
+          isAlias: res.isAlias === true,
+          aliasOf: res.aliasOf,
+          rows: Array.isArray(res.rows) ? res.rows : [],
+        });
+      })
+      .catch((e) => {
+        setRevokeError((e?.message as string) ?? String(e));
+      })
+      .finally(() => setBusyKey(null));
+  };
+
+  /** The verdict row that created THIS page's alias: the newest `kind=alias`
+   *  row naming the canonical as `new` (the absorbed side is this slug).
+   *  Nothing is rendered that is not on the wire: no row -> no why/date. */
+  const aliasVerdictRow = useMemo(() => {
+    if (!aliases?.isAlias || !slug) return undefined;
+    const aliasRows = (aliases.rows ?? []).filter(
+      (r) => r.kind === 'alias' && r.new === aliases.canonical,
+    );
+    return aliasRows.length ? aliasRows[aliasRows.length - 1] : undefined;
+  }, [aliases, slug]);
 
   if (!page) return null;
 
@@ -1241,6 +1330,110 @@ export default function DetailRegion({
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {/* MM-67 (scope 4): Alias — shown ONLY when the aliases endpoint
+              says this page is an alias (isAlias true). States the canonical
+              slug (navigable via the MM-65 onNavigateToSlug pattern when the
+              host provides it), the verdict row's why/date when the ledger
+              carries one, and a two-step Revoke action (the reject confirm
+              pattern). A fetch failure leaves `aliases` null and the section
+              hidden. */}
+          {aliases?.isAlias && (
+            <div className="border-border-medium border-t pt-2">
+              <h4 className="text-text-secondary text-xs font-medium">
+                {localize('com_ui_mm_review_detail_alias_title')}
+              </h4>
+              <p
+                data-testid="mm-alias-statement"
+                className="text-text-primary mt-1 text-xs"
+              >
+                {localize('com_ui_mm_review_detail_alias_statement', {
+                  canonical: aliases.aliasOf ?? aliases.canonical,
+                })}
+              </p>
+              {aliases.aliasOf &&
+                (onNavigateToSlug ? (
+                  <button
+                    type="button"
+                    className="text-text-primary font-mono underline"
+                    aria-label={localize('com_ui_mm_review_detail_alias_open_aria', {
+                      slug: aliases.aliasOf,
+                    })}
+                    onClick={() => onNavigateToSlug(aliases.aliasOf as string)}
+                  >
+                    {aliases.aliasOf}
+                  </button>
+                ) : (
+                  <span className="text-text-primary font-mono">{aliases.aliasOf}</span>
+                ))}
+              {(aliasVerdictRow?.why || aliasVerdictRow?.date) && (
+                <p
+                  data-testid="mm-alias-why"
+                  className="text-text-secondary mt-0.5 text-xs"
+                >
+                  {[
+                    aliasVerdictRow?.date,
+                    aliasVerdictRow?.why
+                      ? localize('com_ui_mm_review_detail_alias_why', { why: aliasVerdictRow.why })
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+              <div className="mt-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-border-medium"
+                  disabled={busyKey === 'alias-revoke'}
+                  data-testid="mm-alias-revoke"
+                  onClick={() => setConfirmingRevoke((v) => !v)}
+                >
+                  {localize('com_ui_mm_review_detail_alias_revoke')}
+                </Button>
+              </div>
+              {confirmingRevoke && (
+                <div
+                  data-testid="mm-alias-revoke-confirm"
+                  className="border-border-medium bg-surface-secondary mt-1 rounded-md border p-2"
+                >
+                  <p className="text-text-primary text-xs">
+                    {localize('com_ui_mm_review_detail_alias_revoke_confirm')}
+                  </p>
+                  <div className="mt-1 flex gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={busyKey === 'alias-revoke'}
+                      data-testid="mm-alias-revoke-final"
+                      onClick={doRevokeAlias}
+                    >
+                      {localize('com_ui_mm_review_detail_alias_revoke_yes')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busyKey === 'alias-revoke'}
+                      data-testid="mm-alias-revoke-cancel"
+                      onClick={() => setConfirmingRevoke(false)}
+                    >
+                      {localize('com_ui_mm_review_detail_alias_revoke_no')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {revokeError && (
+                <p
+                  data-testid="mm-alias-revoke-error"
+                  role="alert"
+                  className="text-text-primary mt-1 text-xs"
+                >
+                  {localize('com_ui_mm_review_detail_alias_revoke_failed', { error: revokeError })}
+                </p>
+              )}
             </div>
           )}
         </>

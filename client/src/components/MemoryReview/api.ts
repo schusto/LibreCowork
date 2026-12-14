@@ -117,6 +117,40 @@ export const mmPage = (slug: string): Promise<{ page: MMPage; rows: MMRow[] }> =
 export const mmPageRelated = (slug: string): Promise<{ slug: string; see_also: MMRelatedEdge[] }> =>
   request.get(`/api/mm-memory/pages/${encodeURIComponent(slug)}/related`);
 
+/** One alias verdict row touching a slug (MM-67 / BE-13). `kind` is
+ *  'alias' (the merge) or 'alias_revoke' (the un-merge); `old` is the
+ *  absorbed side, `new` the canonical side of that verdict (endpoint order,
+ *  alphabetical); rows are oldest first. */
+export interface MMAliasRow {
+  kind: 'alias' | 'alias_revoke' | string;
+  date?: string;
+  old?: string;
+  new?: string;
+  why?: string;
+}
+
+/** GET /api/mm-memory/pages/:slug/aliases (MM-67 / BE-13): the page's alias
+ *  state, resolved live from the ledger verdict rows. `canonical` equals
+ *  `slug` when the page is NOT an alias; `aliasOf` is only present when
+ *  isAlias is true. 404 on an unknown slug (the caller degrades to hiding
+ *  the section, never crashes). */
+export const mmPageAliases = (slug: string): Promise<{
+  slug: string;
+  canonical: string;
+  isAlias: boolean;
+  aliasOf?: string;
+  rows: MMAliasRow[];
+}> => request.get(`/api/mm-memory/pages/${encodeURIComponent(slug)}/aliases`);
+
+/** POST /api/mm-memory/pages/:slug/alias-revoke (MM-67 / BE-13): appends a
+ *  kind=alias_revoke verdict row (the older alias row is never rewritten).
+ *  409 when the slug has no live alias (nothing to revoke); 404 unknown. */
+export const mmAliasRevoke = (slug: string): Promise<{
+  slug: string;
+  revoked: boolean;
+  row: MMAliasRow;
+}> => request.post(`/api/mm-memory/pages/${encodeURIComponent(slug)}/alias-revoke`, {});
+
 export const mmSearch = (body: {
   query: string;
   limit?: number;
