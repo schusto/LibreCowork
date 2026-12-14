@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { Button, Spinner, useToastContext } from '@librechat/client';
-import { mmAssumptions, mmPage, mmResolve, MMAssumption, MMPage, MMRow } from './api';
+import { mmAssumptions, mmPages, mmPage, mmResolve, MMAssumption, MMPage, MMRow } from './api';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
@@ -33,6 +33,12 @@ import { cn } from '~/utils';
  * decision=refile with a title (the target subject); the submit wires through
  * the same act() plumbing as confirm/correct. The former permanent
  * mm-refile-unavailable notice is gone because the gap it described is gone.
+ *
+ * MM-50 (UI-5d): per-statement recurrence display (ids[]/seen_in from the
+ * list_assumptions payload; nothing is rendered that is not on the wire) and
+ * a refile target picker: a datalist-backed input merged with the subjects
+ * from GET /pages, free text allowed, plus the honest relabel note (refile
+ * relabels the entry's subject on the SAME page; it does not move pages).
  */
 
 type LoadPhase = 'loading' | 'ready' | 'error';
@@ -70,6 +76,10 @@ export default function DetailRegion({
   const [showSuperseded, setShowSuperseded] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [ui, setUi] = useState<Record<string, CardUi>>({});
+  /** Page subjects from GET /pages, loaded once per region mount (MM-50).
+   *  A failure here must never block the detail region: the picker then
+   *  simply offers the assumption/page subjects it already has. */
+  const [pageSubjects, setPageSubjects] = useState<string[]>([]);
 
   const slug = page?.slug ?? null;
 
@@ -99,6 +109,28 @@ export default function DetailRegion({
     load();
   }, [load]);
 
+  /** MM-50: load page subjects once per region mount for the refile picker
+   *  (cheap: one GET, capped at the endpoint's default page size). */
+  useEffect(() => {
+    let cancelled = false;
+    mmPages({ limit: 200 })
+      .then((res) => {
+        if (cancelled) return;
+        const set = new Set<string>();
+        for (const pg of res.pages ?? []) {
+          const subj = (pg.subject as string) || (pg.name as string);
+          if (typeof subj === 'string' && subj) set.add(subj);
+        }
+        setPageSubjects(Array.from(set).sort());
+      })
+      .catch(() => {
+        /* picker degrades to the local subjects; never blocks the region */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const keyOf = (a: MMAssumption) => a.id ?? a.slug ?? a.text ?? '';
 
   /** Ledger rows for the selected slug (the endpoint already filters, but we
@@ -127,8 +159,11 @@ export default function DetailRegion({
       if (typeof s === 'string' && s) set.add(s);
     }
     if (page?.subject) set.add(page.subject as string);
+    // MM-50: merge the subjects from GET /pages so the refile picker offers
+    // real existing page subjects, not just the ones on this page.
+    for (const s of pageSubjects) set.add(s);
     return Array.from(set).sort();
-  }, [data.assumptions, pageRows, page]);
+  }, [data.assumptions, pageRows, page, pageSubjects]);
 
   /** Best-effort ledger row for an assumption: match on row id first, then
    *  on ids[], so bi-temporal fields and the quote can be attached. */
@@ -337,6 +372,21 @@ export default function DetailRegion({
                     </p>
                   )}
 
+                  {/* MM-50: recurrence indicator. Only what the payload
+                      actually carries: ids[] length for the statement group,
+                      seen_in conv ids for the conversations. Never invented. */}
+                  {((a.ids && a.ids.length > 1) || (a.seen_in && a.seen_in.length > 1)) && (
+                    <p
+                      data-testid={`mm-recurrence-${key}`}
+                      className="text-text-secondary mt-1 text-xs"
+                    >
+                      {localize('com_ui_mm_review_detail_recurrence', {
+                        count: a.ids?.length ?? a.seen_in?.length ?? 0,
+                        convs: (a.seen_in ?? []).join(', '),
+                      })}
+                    </p>
+                  )}
+
                   {/* actions */}
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     <Button
@@ -470,20 +520,34 @@ export default function DetailRegion({
                       <p className="text-text-secondary mt-0.5 text-xs">
                         {localize('com_ui_mm_review_detail_refile_helper')}
                       </p>
-                      <select
-                        className="border-border-light bg-surface-primary mt-1 h-7 w-full rounded-md border px-1.5 text-xs"
+                      {/* MM-50: honest semantics note (generic wording): the
+                          server relabels entity.subject on the SAME page; the
+                          slug does not change and no page is moved. */}
+                      <p
+                        data-testid={`mm-refile-relabel-note-${key}`}
+                        className="text-text-secondary mt-0.5 text-xs italic"
+                      >
+                        {localize('com_ui_mm_review_detail_refile_relabel_note')}
+                      </p>
+                      {/* MM-50: datalist-backed input (chosen over a custom
+                          dropdown: smallest diff, native suggestions + free
+                          text in one control). The input value is what
+                          submits; refileSubject/refileNote state unchanged. */}
+                      <input
+                        list={`mm-refile-subjects-${key}`}
+                        className="bg-surface-primary text-text-primary mt-1 h-7 w-full rounded-md border border-border-light px-1.5 text-xs"
+                        placeholder={localize('com_ui_mm_review_detail_refile_subject_placeholder')}
+                        aria-label={localize('com_ui_mm_review_detail_refile_subject_label')}
                         value={cardUi.refileSubject ?? ''}
                         onChange={(e) => patchUi(key, { refileSubject: e.target.value })}
-                      >
-                        <option value="">—</option>
+                      />
+                      <datalist id={`mm-refile-subjects-${key}`}>
                         {distinctSubjects.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
+                          <option key={s} value={s} />
                         ))}
-                      </select>
+                      </datalist>
                       <input
-                        className="border-border-light bg-surface-primary mt-1 h-7 w-full rounded-md border px-1.5 text-xs"
+                        className="bg-surface-primary text-text-primary mt-1 h-7 w-full rounded-md border border-border-light px-1.5 text-xs"
                         placeholder={localize('com_ui_mm_review_detail_refile_note_placeholder')}
                         value={cardUi.refileNote ?? ''}
                         onChange={(e) => patchUi(key, { refileNote: e.target.value })}

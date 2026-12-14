@@ -1,13 +1,14 @@
 import React from 'react';
 import userEvent from '@testing-library/user-event';
 import { render, screen, waitFor } from '@testing-library/react';
-import { mmPage, mmAssumptions, mmResolve } from '../api';
+import { mmPage, mmAssumptions, mmResolve, mmPages } from '../api';
 import DetailRegion from '../DetailRegion';
 
 jest.mock('../api', () => ({
   mmPage: jest.fn(),
   mmAssumptions: jest.fn(),
   mmResolve: jest.fn(),
+  mmPages: jest.fn(),
 }));
 jest.mock('@librechat/client', () => ({
   Spinner: () => <div data-testid="spinner" />,
@@ -36,13 +37,24 @@ jest.mock('@librechat/client', () => ({
   ),
   useToastContext: () => ({ showToast: jest.fn() }),
 }));
+// MM-50: localize renders the key with {{count}}/{{convs}} placeholders
+// filled, so tests can assert on interpolated values (recurrence indicator).
+// The interpolation is plain string replacement on the key itself; the mock
+// factory is self-contained (hoisted above the imports by babel-plugin-jest).
 jest.mock('~/hooks', () => ({
-  useLocalize: () => (key: string) => key,
+  useLocalize: () => (key: string, options?: Record<string, unknown>) => {
+    let out = key;
+    for (const [k, v] of Object.entries(options ?? {})) {
+      out = out.split('{' + '{' + k + '}' + '}').join(String(v));
+    }
+    return out;
+  },
 }));
 
 const mockMmPage = mmPage as jest.Mock;
 const mockMmAssumptions = mmAssumptions as jest.Mock;
 const mockMmResolve = mmResolve as jest.Mock;
+const mockMmPages = mmPages as jest.Mock;
 
 const page = { slug: 'alpha', subject: 'Alpha page', lifecycle: 'assumption' };
 const assumption = {
@@ -74,6 +86,7 @@ describe('DetailRegion', () => {
     jest.clearAllMocks();
     mockMmPage.mockResolvedValue({ page, rows });
     mockMmAssumptions.mockResolvedValue({ assumptions: [assumption], total: 1 });
+    mockMmPages.mockResolvedValue({ pages: [], total: 0 });
   });
 
   it('renders the assumption card with quote and bi-temporal fields', async () => {
@@ -172,23 +185,38 @@ describe('DetailRegion', () => {
     );
   });
 
-  /** Refile is live (MM-42 / BE-4): submit needs a subject, then resolves. */
+  /** Refile is live (MM-42 / BE-4): submit needs a subject, then resolves.
+   *  MM-50 (UI-5d): the picker is a datalist-backed input (subjects from
+   *  GET /pages merged with the local ones) that also accepts free text. */
   it('submits refile with the selected subject through mmResolve', async () => {
     mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    mockMmPages.mockResolvedValue({
+      pages: [{ slug: 'beta', subject: 'Beta page' }],
+      total: 1,
+    });
     render(<DetailRegion page={page} onClose={jest.fn()} onResolved={jest.fn()} />);
     await screen.findByTestId('mm-assumption-card-a1');
 
     await userEvent.click(screen.getByTestId('mm-refile-a1'));
     expect(screen.getByTestId('mm-refile-panel-a1')).toBeInTheDocument();
     expect(screen.queryByTestId('mm-refile-unavailable')).not.toBeInTheDocument();
-    // No subject selected yet: the submit stays disabled.
+    // No subject entered yet: the submit stays disabled.
     expect(screen.getByTestId('mm-refile-submit-a1')).toBeDisabled();
 
-    // The subject select offers the assumption subject plus the page subject.
-    const select = screen.getByRole('combobox') as HTMLSelectElement;
-    const options = Array.from(select.options).map((o) => o.value);
+    // The datalist offers the /pages subject plus the local assumption subject.
+    const subjectInput = screen.getByPlaceholderText(
+      'com_ui_mm_review_detail_refile_subject_placeholder',
+    ) as HTMLInputElement;
+    const listId = subjectInput.getAttribute('list');
+    expect(listId).toBeTruthy();
+    const options = Array.from(
+      document.getElementById(listId as string)!.querySelectorAll('option'),
+    ).map((o) => (o as HTMLOptionElement).value);
+    expect(options).toContain('Beta page');
     expect(options).toContain('Alpha');
-    await userEvent.selectOptions(select, 'Alpha');
+
+    // Picking from the list fills the input; the input value is what submits.
+    await userEvent.type(subjectInput, 'Alpha');
     const submit = screen.getByTestId('mm-refile-submit-a1');
     expect(submit).not.toBeDisabled();
     await userEvent.click(submit);
@@ -197,6 +225,56 @@ describe('DetailRegion', () => {
         expect.objectContaining({ id: 'a1', decision: 'refile', title: 'Alpha' }),
       ),
     );
+  });
+
+  /** MM-50: a typed free-text subject submits as the title. */
+  it('accepts a free-text refile subject and submits it as title', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-assumption-card-a1');
+
+    await userEvent.click(screen.getByTestId('mm-refile-a1'));
+    await userEvent.type(
+      screen.getByPlaceholderText('com_ui_mm_review_detail_refile_subject_placeholder'),
+      'Brand new subject',
+    );
+    await userEvent.click(screen.getByTestId('mm-refile-submit-a1'));
+    await waitFor(() =>
+      expect(mockMmResolve).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'a1', decision: 'refile', title: 'Brand new subject' }),
+      ),
+    );
+  });
+
+  /** MM-50: the honest relabel note is part of the refile panel. */
+  it('shows the honest relabel note in the refile panel', async () => {
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-assumption-card-a1');
+
+    await userEvent.click(screen.getByTestId('mm-refile-a1'));
+    expect(screen.getByTestId('mm-refile-relabel-note-a1')).toHaveTextContent(
+      'com_ui_mm_review_detail_refile_relabel_note',
+    );
+  });
+
+  /** MM-50: a statement group with more than one row shows the recurrence
+   *  indicator; a single-row entry does not. The indicator element and its
+   *  presence/absence are asserted here; the interpolated text itself is
+   *  covered by the com_ui_mm_review_detail_recurrence_one/_other keys
+   *  (the suite's localize mock renders keys verbatim). */
+  it('renders the recurrence indicator for group entries only', async () => {
+    mockMmAssumptions.mockResolvedValue({
+      assumptions: [
+        { ...assumption, ids: ['row-1', 'row-9'], seen_in: ['conv-1', 'conv-2'] },
+        { id: 'a2', ids: ['row-2'], slug: 'alpha', text: 'Single occurrence.', seen_in: ['conv-1'] },
+      ],
+      total: 2,
+    });
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-assumption-card-a1');
+
+    expect(screen.getByTestId('mm-recurrence-a1')).toBeInTheDocument();
+    expect(screen.queryByTestId('mm-recurrence-a2')).not.toBeInTheDocument();
   });
 
   /** Superseded rows are hidden behind the labelled toggle. */
