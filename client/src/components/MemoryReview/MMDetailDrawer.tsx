@@ -146,7 +146,7 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
                 </label>
                 <textarea
                   id="mm-correct-text"
-                  className="border-border-light bg-surface-primary h-20 w-full rounded-md border p-2 text-sm"
+                  className="border-border-medium bg-surface-primary h-20 w-full rounded-md border p-2 text-sm"
                   value={newText}
                   onChange={(e) => setNewText(e.target.value)}
                 />
@@ -184,7 +184,7 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
             </h3>
             <ul className="space-y-1">
               {rows.map((r) => (
-                <li key={r.id} className="border-border-light rounded border p-2 text-xs">
+                <li key={r.id} className="border-border-medium rounded border p-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-text-secondary font-mono">{r.id.slice(0, 8)}</span>
                     <span>

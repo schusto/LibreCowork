@@ -122,8 +122,8 @@ function LifecycleChip({
       className={cn(
         'rounded-full border px-2 py-0.5 text-xs',
         active
-          ? 'border-border-light bg-surface-hover text-text-primary'
-          : 'border-border-light text-text-secondary hover:bg-surface-hover',
+          ? 'border-border-medium bg-surface-hover text-text-primary'
+          : 'border-border-medium text-text-secondary hover:bg-surface-hover',
       )}
       onClick={() => onToggle(value)}
     >
@@ -176,7 +176,7 @@ function PagesBody({
       <div
         data-testid="mm-pages-error"
         role="alert"
-        className="border-border-light bg-surface-secondary m-2 rounded-md border p-3 text-center"
+        className="border-border-medium bg-surface-secondary m-2 rounded-md border p-3 text-center"
       >
         <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
         <p className="text-text-primary text-sm">{localize('com_ui_mm_review_load_failed')}</p>

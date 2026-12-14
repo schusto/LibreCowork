@@ -344,6 +344,13 @@ html.high-contrast.dark .btn-neutral:hover {
   }
 }
 
+/* Dark-mode select fill: --select-fill has no .dark override (defaults.css pins it
+ * to --white), so dark-mode selects render white fill with near-white text. Match the
+ * dark control surface instead. Light mode untouched. (MM-53) */
+.dark select {
+  background-color: rgb(var(--surface-secondary));
+}
+
 /* Forced colors computes `background-image` to none unless it holds a `url()`, which
  * removes the gradient arrow; hand the indicator back to the browser. */
 @media (forced-colors: active) {

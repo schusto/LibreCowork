@@ -288,7 +288,7 @@ export default function ConfigRegion() {
       <div
         role="status"
         data-testid="mm-config-loading"
-        className="border-border-light flex h-full items-center justify-center gap-2 rounded-lg border p-4"
+        className="border-border-medium flex h-full items-center justify-center gap-2 rounded-lg border p-4"
       >
         <Spinner size={20} />
         <span className="sr-only">{localize('com_ui_mm_review_config_loading')}</span>
@@ -301,7 +301,7 @@ export default function ConfigRegion() {
       <div
         data-testid="mm-config-error"
         role="alert"
-        className="border-border-light bg-surface-secondary rounded-lg border p-4 text-center"
+        className="border-border-medium bg-surface-secondary rounded-lg border p-4 text-center"
       >
         <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
         <p className="text-text-primary text-sm">{localize('com_ui_mm_review_config_load_failed')}</p>
@@ -316,7 +316,7 @@ export default function ConfigRegion() {
   return (
     <div
       data-testid="mm-config-region"
-      className="border-border-light flex h-full flex-col gap-3 overflow-y-auto rounded-lg border p-4"
+      className="border-border-medium flex h-full flex-col gap-3 overflow-y-auto rounded-lg border p-4"
     >
       <h3 className="text-text-primary text-sm font-medium">
         {localize('com_ui_mm_review_prompts_title')}
@@ -335,7 +335,7 @@ export default function ConfigRegion() {
             <li
               key={slot}
               data-testid={`mm-config-slot-${slot}`}
-              className="border-border-light rounded-md border p-2"
+              className="border-border-medium rounded-md border p-2"
             >
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-text-primary text-sm font-medium">{slotLabel(slot)}</span>
@@ -384,7 +384,7 @@ export default function ConfigRegion() {
                 {defaultText !== null ? (
                   <pre
                     data-testid={`mm-config-default-${slot}`}
-                    className="text-text-secondary mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-dashed border-border-light p-2 font-mono text-xs"
+                    className="text-text-secondary mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-dashed border-border-medium p-2 font-mono text-xs"
                   >
                     {defaultText}
                   </pre>
@@ -401,7 +401,7 @@ export default function ConfigRegion() {
                   <textarea
                     data-testid={`mm-config-textarea-${slot}`}
                     aria-label={localize('com_ui_mm_review_config_edit_aria', { slot: slotLabel(slot) })}
-                    className="border-border-light bg-surface-primary h-16 w-full rounded-md border p-2 text-sm"
+                    className="border-border-medium bg-surface-primary h-16 w-full rounded-md border p-2 text-sm"
                     placeholder={localize('com_ui_mm_review_config_edit_placeholder', {
                       slot: slotLabel(slot),
                     })}
@@ -482,7 +482,7 @@ export default function ConfigRegion() {
 
       {/* ── Per-pass toggles (MM-48): ceiling from deployment config,
           effective state per user; ceiling-disabled passes are locked. ── */}
-      <div className="border-border-light rounded-md border p-2">
+      <div className="border-border-medium rounded-md border p-2">
         <h4 className="text-text-primary text-sm font-medium">
           {localize('com_ui_mm_review_config_passes_title')}
         </h4>
@@ -583,7 +583,7 @@ export default function ConfigRegion() {
 
       {/* ── Rebuild (BE-7): admin-only, estimate-first ── */}
       {isAdmin && (
-        <div className="border-border-light rounded-md border p-2" data-testid="mm-config-rebuild">
+        <div className="border-border-medium rounded-md border p-2" data-testid="mm-config-rebuild">
           <div className="flex items-start gap-1.5">
             <h4 className="text-text-primary text-sm font-medium">
               {localize('com_ui_mm_review_config_rebuild_title')}
