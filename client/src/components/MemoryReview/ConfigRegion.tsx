@@ -9,8 +9,12 @@ import {
   mmPromptHistory,
   mmPromptSave,
   mmConfig,
+  mmPassPrefs,
+  mmPutPassPrefs,
   mmRebuildEstimate,
   mmRebuildRun,
+  MMPassFlags,
+  MMPassPrefsResponse,
   MMPromptEntry,
   MMPromptRevision,
   MMConfigResponse,
@@ -37,9 +41,12 @@ import {
  * "unavailable" note instead of inventing text (same discipline as
  * mm-quote-missing in DetailRegion).
  *
- * Per-pass toggles come from GET /api/mm-memory/config and are rendered
- * as DISABLED switches: they are deployment config
- * (librechat.yaml memory.mm.ingest.passes) with no write endpoint.
+ * Per-pass toggles (MM-48) come from GET /api/mm-memory/pass-prefs: the
+ * deployment config (librechat.yaml memory.mm.ingest.passes) is the ADMIN
+ * CEILING; a config-disabled pass renders as a disabled switch with a
+ * "set by admin" note, a config-enabled pass is a user toggle that PUTs
+ * the new state and reconciles from the response (server clamps to the
+ * ceiling). GET /config still drives the defaults-provenance labels.
  * Defaults provenance (BE-6) labels each slot's default as shipped text
  * file or yaml override.
  *
@@ -94,6 +101,10 @@ export default function ConfigRegion() {
   const [prompts, setPrompts] = useState<MMPromptEntry[]>([]);
   const [overridable, setOverridable] = useState(false);
   const [config, setConfig] = useState<MMConfigResponse | null>(null);
+  /** MM-48 per-user pass preferences: ceiling + effective user state. */
+  const [passPrefs, setPassPrefs] = useState<MMPassPrefsResponse | null>(null);
+  const [savingPass, setSavingPass] = useState<string | null>(null);
+  const [passError, setPassError] = useState<string | null>(null);
   const [histories, setHistories] = useState<Record<string, HistoryState>>({});
   /** Per-slot editor draft + busy flag (only meaningful when overridable). */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -128,6 +139,11 @@ export default function ConfigRegion() {
     mmConfig()
       .then(setConfig)
       .catch(() => setConfig(null));
+    /* MM-48: pass prefs are secondary like config — a failure leaves the
+       section in its explicit "unavailable" state, never a fabricated one. */
+    mmPassPrefs()
+      .then(setPassPrefs)
+      .catch(() => setPassPrefs(null));
   }, []);
 
   useEffect(() => {
@@ -159,6 +175,41 @@ export default function ConfigRegion() {
         ),
       )
       .finally(() => setSavingSlot(null));
+  };
+
+  /** MM-48: optimistic toggle, reconciled with the PUT response's user
+   *  object; on failure the optimistic value is reverted and an error
+   *  note is shown (same discipline as the prompt-save error). */
+  const togglePass = (passKey: keyof MMPassFlags) => {
+    if (!passPrefs) return;
+    const next = !passPrefs.user[passKey];
+    setPassError(null);
+    setSavingPass(passKey);
+    const snapshot = passPrefs.user;
+    setPassPrefs((cur) => (cur ? { ...cur, user: { ...cur.user, [passKey]: next } } : cur));
+    mmPutPassPrefs({ [passKey]: next })
+      .then((res) => {
+        // Reconcile: the server response IS the stored truth (it may differ
+        // from the optimistic value when the server clamped or normalised).
+        setPassPrefs((cur) =>
+          cur
+            ? {
+                ...cur,
+                ceiling: res.ceiling ?? cur.ceiling,
+                user: { ...cur.user, ...res.user },
+              }
+            : cur,
+        );
+      })
+      .catch((e) => {
+        setPassPrefs((cur) => (cur ? { ...cur, user: snapshot } : cur));
+        setPassError(
+          localize('com_ui_mm_review_config_pass_save_failed', {
+            error: (e?.message as string) ?? String(e),
+          }),
+        );
+      })
+      .finally(() => setSavingPass(null));
   };
 
   const toggleHistory = (slot: string) => {
@@ -422,38 +473,63 @@ export default function ConfigRegion() {
         </p>
       )}
 
-      {/* ── Per-pass toggles: deployment config, read-only ── */}
+      {/* ── Per-pass toggles (MM-48): ceiling from deployment config,
+          effective state per user; ceiling-disabled passes are locked. ── */}
       <div className="border-border-light rounded-md border p-2">
         <h4 className="text-text-primary text-sm font-medium">
           {localize('com_ui_mm_review_config_passes_title')}
         </h4>
         <p className="text-text-secondary mt-1 text-xs">{localize('com_ui_mm_review_config_passes_note')}</p>
-        {!config ? (
+        {!passPrefs ? (
           <p data-testid="mm-config-passes-unavailable" className="text-text-secondary mt-2 text-xs">
             {localize('com_ui_mm_review_config_passes_unavailable')}
           </p>
         ) : (
           <ul className="mt-2 space-y-1.5">
             {Object.entries(PASS_LABEL_KEY).map(([passKey, labelKey]) => {
-              const enabled = config.passes[passKey as keyof typeof config.passes] === true;
+              const key = passKey as keyof MMPassFlags;
+              const ceiling = passPrefs.ceiling[key] === true;
+              const enabled = passPrefs.user[key] === true;
+              /** Ceiling-disabled: not clickable, marked "set by admin". */
+              const locked = !ceiling;
+              const busy = savingPass === key;
               return (
                 <li
                   key={passKey}
                   data-testid={`mm-config-pass-${passKey}`}
                   data-enabled={String(enabled)}
+                  data-ceiling={String(ceiling)}
                   className="flex items-center justify-between gap-2"
                 >
                   <span className="text-text-primary text-xs">{localize(labelKey)}</span>
                   <span className="flex items-center gap-1.5">
-                    {/* Disabled switches: deployment config, no write endpoint. */}
+                    {locked && (
+                      <span
+                        data-testid={`mm-config-pass-admin-${passKey}`}
+                        className="text-text-secondary rounded bg-surface-hover px-1.5 py-0.5 text-xs"
+                      >
+                        {localize('com_ui_mm_review_config_pass_admin_set')}
+                      </span>
+                    )}
+                    {busy && (
+                      <span
+                        data-testid={`mm-config-pass-saving-${passKey}`}
+                        role="status"
+                        className="text-text-secondary text-xs"
+                      >
+                        {localize('com_ui_mm_review_config_pass_saving')}
+                      </span>
+                    )}
                     <input
                       type="checkbox"
                       role="switch"
                       aria-checked={enabled}
                       aria-label={localize(labelKey)}
                       checked={enabled}
-                      disabled
-                      data-testid={`mm-config-pass-input-${passKey}`}
+                      disabled={locked}
+                      onChange={() => togglePass(key)}
+                      data-testid={`mm-config-pass-toggle-${passKey}`}
+                      data-ceiling={String(ceiling)}
                       className="peer sr-only"
                     />
                     <span
@@ -474,6 +550,11 @@ export default function ConfigRegion() {
               );
             })}
           </ul>
+        )}
+        {passError && (
+          <p data-testid="mm-config-pass-error" role="alert" className="text-text-secondary mt-2 text-xs">
+            {passError}
+          </p>
         )}
       </div>
 

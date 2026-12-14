@@ -167,6 +167,30 @@ export interface MMConfigResponse {
   defaultsProvenance: Record<string, 'file' | 'yaml'>;
 }
 
+/** The three ingestion pass keys, shared by the ceiling and user objects
+ *  (MM-48). Same keys as MMConfigResponse.passes. */
+export interface MMPassFlags {
+  extraction: boolean;
+  agentImprovement: boolean;
+  personalLearning: boolean;
+}
+
+/** GET /api/mm-memory/pass-prefs (MM-48): the deployment config is the
+ *  admin CEILING; `user` holds the effective booleans for the logged-in
+ *  user (ceiling values when the user has no stored doc). */
+export interface MMPassPrefsResponse {
+  ceiling: MMPassFlags;
+  user: MMPassFlags;
+}
+
+/** PUT /api/mm-memory/pass-prefs response: the server clamps attempts to
+ *  enable a config-disabled pass to false and names them in `clamped`. */
+export interface MMPassPrefsPutResponse {
+  ceiling: MMPassFlags;
+  user: MMPassFlags;
+  clamped: string[];
+}
+
 /** POST /api/mm-memory/rebuild { mode: 'estimate' } response. */
 export interface MMRebuildEstimate {
   mode: 'estimate';
@@ -209,6 +233,15 @@ export const mmPromptSave = (slot: string, text: string): Promise<{ revision: MM
   request.post(`/api/mm-memory/prompts/${encodeURIComponent(slot)}`, { text });
 
 export const mmConfig = (): Promise<MMConfigResponse> => request.get('/api/mm-memory/config');
+
+/** GET /api/mm-memory/pass-prefs — ceiling + effective per-user state (MM-48). */
+export const mmPassPrefs = (): Promise<MMPassPrefsResponse> =>
+  request.get('/api/mm-memory/pass-prefs');
+
+/** PUT /api/mm-memory/pass-prefs — write the user's pass preferences; the
+ *  server clamps to the ceiling and reports forced-off passes in `clamped`. */
+export const mmPutPassPrefs = (passes: Partial<MMPassFlags>): Promise<MMPassPrefsPutResponse> =>
+  request.put('/api/mm-memory/pass-prefs', { passes });
 
 export const mmRebuildEstimate = (): Promise<MMRebuildEstimate> =>
   request.post('/api/mm-memory/rebuild', { mode: 'estimate' });

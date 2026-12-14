@@ -8,6 +8,8 @@ import {
   mmPromptHistory,
   mmPromptSave,
   mmConfig,
+  mmPassPrefs,
+  mmPutPassPrefs,
   mmRebuildEstimate,
   mmRebuildRun,
 } from '../api';
@@ -17,6 +19,8 @@ jest.mock('../api', () => ({
   mmPromptHistory: jest.fn(),
   mmPromptSave: jest.fn(),
   mmConfig: jest.fn(),
+  mmPassPrefs: jest.fn(),
+  mmPutPassPrefs: jest.fn(),
   mmRebuildEstimate: jest.fn(),
   mmRebuildRun: jest.fn(),
 }));
@@ -56,6 +60,8 @@ const mockMmPrompts = mmPrompts as jest.Mock;
 const mockMmPromptHistory = mmPromptHistory as jest.Mock;
 const mockMmPromptSave = mmPromptSave as jest.Mock;
 const mockMmConfig = mmConfig as jest.Mock;
+const mockMmPassPrefs = mmPassPrefs as jest.Mock;
+const mockMmPutPassPrefs = mmPutPassPrefs as jest.Mock;
 const mockMmRebuildEstimate = mmRebuildEstimate as jest.Mock;
 const mockMmRebuildRun = mmRebuildRun as jest.Mock;
 
@@ -71,6 +77,14 @@ const configResponse = () => ({
     'agent-improvement': 'yaml',
     'personal-learning': 'file',
   },
+});
+
+/** MM-48: ceiling mirrors the config; user starts at the ceiling, except
+ *  personalLearning where the user has opted out (exercises the case where
+ *  the effective state differs from the ceiling). */
+const passPrefsResponse = () => ({
+  ceiling: { extraction: true, agentImprovement: false, personalLearning: true },
+  user: { extraction: true, agentImprovement: false, personalLearning: false },
 });
 
 const estimateResponse = () => ({
@@ -112,6 +126,7 @@ describe('ConfigRegion', () => {
     setRole(undefined);
     mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: false });
     mockMmConfig.mockResolvedValue(configResponse());
+    mockMmPassPrefs.mockResolvedValue(passPrefsResponse());
     mockMmPromptHistory.mockResolvedValue({ slot: 'memory-extraction', history: [] });
   });
 
@@ -209,26 +224,78 @@ describe('ConfigRegion', () => {
     expect(await screen.findByTestId('mm-config-history-empty-memory-extraction')).toBeInTheDocument();
   });
 
-  it('renders pass toggles from /config with disabled-pass marking', async () => {
+  it('renders pass toggles from /pass-prefs: user state drives the switch, /config still loads', async () => {
     render(<ConfigRegion />);
-    // Wait for BOTH fetches to settle so the config update lands in act().
     const region = await screen.findByTestId('mm-config-region');
     await screen.findByTestId('mm-config-pass-extraction');
     await waitFor(() => expect(mockMmConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockMmPassPrefs).toHaveBeenCalledTimes(1));
     void region;
 
+    // data-enabled reflects the USER effective state, not the raw config:
+    // personalLearning is ceiling-enabled but the user opted out.
     const extraction = screen.getByTestId('mm-config-pass-extraction');
     expect(extraction).toHaveAttribute('data-enabled', 'true');
     const agentImprovement = screen.getByTestId('mm-config-pass-agentImprovement');
     expect(agentImprovement).toHaveAttribute('data-enabled', 'false');
-    expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'true');
-    // The toggles are deployment config: every switch input is disabled.
-    expect(screen.getByTestId('mm-config-pass-input-extraction')).toBeDisabled();
-    expect(screen.getByTestId('mm-config-pass-input-agentImprovement')).toBeDisabled();
-    expect(screen.getByTestId('mm-config-pass-input-personalLearning')).toBeDisabled();
-    // Disabled passes are visibly marked.
+    expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'false');
+    // Ceiling-enabled passes are user toggles: enabled control.
+    expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toBeEnabled();
+    expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toBeEnabled();
+    // Ceiling-disabled pass: disabled control + admin note.
+    expect(screen.getByTestId('mm-config-pass-toggle-agentImprovement')).toBeDisabled();
+    expect(within(agentImprovement).getByTestId('mm-config-pass-admin-agentImprovement')).toBeInTheDocument();
+    // Enabled/disabled marking follows the effective state.
     expect(within(agentImprovement).getByText('com_ui_mm_review_config_pass_disabled')).toBeInTheDocument();
     expect(within(extraction).getByText('com_ui_mm_review_config_pass_enabled')).toBeInTheDocument();
+  });
+
+  it('ceiling-disabled pass renders disabled with the admin note and is not clickable', async () => {
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-pass-agentImprovement');
+
+    const toggle = screen.getByTestId('mm-config-pass-toggle-agentImprovement');
+    expect(toggle).toBeDisabled();
+    expect(screen.getByTestId('mm-config-pass-admin-agentImprovement')).toBeInTheDocument();
+
+    // A click on a disabled control fires nothing: no PUT, no state change.
+    await userEvent.click(toggle);
+    expect(mockMmPutPassPrefs).not.toHaveBeenCalled();
+    expect(screen.getByTestId('mm-config-pass-agentImprovement')).toHaveAttribute('data-enabled', 'false');
+  });
+
+  it('toggling a ceiling-enabled pass PUTs the new state and reflects the response', async () => {
+    mockMmPutPassPrefs.mockResolvedValue({
+      ceiling: { extraction: true, agentImprovement: false, personalLearning: true },
+      // The server echoes the stored doc: the opt-in stuck.
+      user: { extraction: true, agentImprovement: false, personalLearning: true },
+      clamped: [],
+    });
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-pass-personalLearning');
+
+    // personalLearning: ceiling true, user false -> clicking opts in.
+    await userEvent.click(screen.getByTestId('mm-config-pass-toggle-personalLearning'));
+    await waitFor(() =>
+      expect(mockMmPutPassPrefs).toHaveBeenCalledWith({ personalLearning: true }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'true'),
+    );
+    expect(mockMmPutPassPrefs).toHaveBeenCalledTimes(1);
+  });
+
+  it('reverts the optimistic toggle and shows an error note when the PUT fails', async () => {
+    mockMmPutPassPrefs.mockRejectedValue(new Error('boom'));
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-pass-personalLearning');
+
+    await userEvent.click(screen.getByTestId('mm-config-pass-toggle-personalLearning'));
+    // The error note appears and the switch reverts to the server truth.
+    expect(await screen.findByTestId('mm-config-pass-error')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'false'),
+    );
   });
 
   it('renders provenance labels: shipped text file vs yaml override', async () => {
