@@ -4220,5 +4220,9 @@
   "com_ui_mm_review_drawer_attested": "attested",
   "com_ui_mm_review_drawer_inferred": "inferred",
   "com_ui_mm_review_detail_row_valid_from": "valid_from: {{date}}",
-  "com_ui_mm_review_detail_row_invalid_at": "invalid_at: {{date}}"
+  "com_ui_mm_review_detail_row_invalid_at": "invalid_at: {{date}}",
+  "com_ui_mm_review_assumptions_open_aria": "Open {{text}} in the detail view",
+  "com_ui_mm_review_detail_correct_prefill_note": "Pre-filled with the current statement: applying without edits re-attests the wording as it stands.",
+  "com_ui_mm_review_detail_refile_suggestion_current": "current",
+  "com_ui_mm_review_detail_refile_suggestion_empty": "No matching subjects yet; type a new subject below."
 }

@@ -36,9 +36,20 @@ import { cn } from '~/utils';
  *
  * MM-50 (UI-5d): per-statement recurrence display (ids[]/seen_in from the
  * list_assumptions payload; nothing is rendered that is not on the wire) and
- * a refile target picker: a datalist-backed input merged with the subjects
- * from GET /pages, free text allowed, plus the honest relabel note (refile
- * relabels the entry's subject on the SAME page; it does not move pages).
+ * a refile target picker merged with the subjects from GET /pages, free text
+ * allowed, plus the honest relabel note (refile relabels the entry's subject
+ * on the SAME page; it does not move pages).
+ *
+ * MM-52 (UI-7): this card is now the ONLY decision surface (the center queue
+ * is read-only triage). The correct editor opens pre-filled with the current
+ * statement: the stored attested wording outranks the algorithmic phrasing,
+ * so the user edits the fact instead of retyping it. The MM-50 refile
+ * datalist was REPLACED by a custom suggestion dropdown: a datalist cannot
+ * open programmatically, cannot rank, and cannot annotate, while the
+ * 2026-12-11 finding requires ranked suggestions visible on panel open,
+ * before any typing. Suggestions rank by token overlap with the statement +
+ * subject; free text remains the backup path and the submit path is
+ * unchanged.
  */
 
 type LoadPhase = 'loading' | 'ready' | 'error';
@@ -57,6 +68,11 @@ interface CardUi {
   refileOpen?: boolean;
   refileSubject?: string;
   refileNote?: string;
+  /** MM-52: suggestion dropdown visibility, independent of refileOpen so
+   *  Escape can close the list without closing the panel. */
+  refileListOpen?: boolean;
+  /** MM-52: keyboard-highlighted suggestion index, -1 = none. */
+  refileHighlight?: number;
 }
 
 export default function DetailRegion({
@@ -164,6 +180,40 @@ export default function DetailRegion({
     for (const s of pageSubjects) set.add(s);
     return Array.from(set).sort();
   }, [data.assumptions, pageRows, page, pageSubjects]);
+
+  /** MM-52 (UI-7): ranked refile suggestions for one assumption card.
+   *  Seed = the statement text plus the assumption subject. Rank = token
+   *  overlap (lowercased tokens of length >= 3) between the seed and the
+   *  candidate subject, ties broken alphabetically; top 8. The current page
+   *  subject is kept in the list but marked current, never dropped: it is a
+   *  legitimate relabel target and the annotation is the honest signal.
+   *  Free text in the input remains the backup path for new subjects. */
+  const refileSuggestionsFor = useCallback(
+    (a: MMAssumption): Array<{ subject: string; current: boolean }> => {
+      const tokensOf = (text: string): Set<string> =>
+        new Set(
+          text
+            .toLowerCase()
+            .split(/[^a-z0-9åäöüß]+/)
+            .filter((t) => t.length >= 3),
+        );
+      const seedTokens = tokensOf(
+        ((a.text as string) || (a.statement as string) || '') + ' ' + (a.subject ?? ''),
+      );
+      const currentSubject = (page?.subject as string) ?? '';
+      return distinctSubjects
+        .map((subject) => {
+          let overlap = 0;
+          for (const t of tokensOf(subject)) if (seedTokens.has(t)) overlap += 1;
+          return { subject, overlap, current: subject === currentSubject };
+        })
+        .filter((c) => c.overlap > 0 || c.current)
+        .sort((x, y) => y.overlap - x.overlap || x.subject.localeCompare(y.subject))
+        .slice(0, 8)
+        .map(({ subject, current }) => ({ subject, current }));
+    },
+    [distinctSubjects, page],
+  );
 
   /** Best-effort ledger row for an assumption: match on row id first, then
    *  on ids[], so bi-temporal fields and the quote can be attached. */
@@ -412,7 +462,15 @@ export default function DetailRegion({
                       variant="outline"
                       disabled={busy}
                       data-testid={`mm-correct-${key}`}
-                      onClick={() => patchUi(key, { correcting: !cardUi.correcting })}
+                      // MM-52: open the editor pre-filled with the current
+                      // statement; the stored attested wording outranks the
+                      // algorithmic phrasing, so the user edits the fact.
+                      onClick={() =>
+                        patchUi(key, {
+                          correcting: !cardUi.correcting,
+                          newText: cardUi.correcting ? cardUi.newText : statement,
+                        })
+                      }
                     >
                       {localize('com_ui_mm_review_assumption_correct')}
                     </Button>
@@ -421,7 +479,15 @@ export default function DetailRegion({
                       variant="ghost"
                       disabled={busy}
                       data-testid={`mm-refile-${key}`}
-                      onClick={() => patchUi(key, { refileOpen: !cardUi.refileOpen })}
+                      // MM-52: opening the panel also opens the ranked
+                      // suggestion list (suggestions on open, no typing).
+                      onClick={() =>
+                        patchUi(key, {
+                          refileOpen: !cardUi.refileOpen,
+                          refileListOpen: !cardUi.refileOpen,
+                          refileHighlight: !cardUi.refileOpen ? 0 : -1,
+                        })
+                      }
                     >
                       {localize('com_ui_mm_review_detail_refile')}
                     </Button>
@@ -485,6 +551,13 @@ export default function DetailRegion({
                       <p className="text-text-secondary mt-0.5 text-xs">
                         {localize('com_ui_mm_review_detail_correct_helper')}
                       </p>
+                      {/* MM-52: honest consequence of the pre-fill: the field starts from the stored statement, so applying without edits re-attests the current wording unchanged. */}
+                      <p
+                        data-testid={`mm-correct-prefill-note-${key}`}
+                        className="text-text-secondary mt-0.5 text-xs italic"
+                      >
+                        {localize('com_ui_mm_review_detail_correct_prefill_note')}
+                      </p>
                       <textarea
                         className="border-border-light bg-surface-primary mt-1 h-16 w-full rounded-md border p-1.5 text-xs"
                         placeholder={localize('com_ui_mm_review_assumption_correct_placeholder')}
@@ -529,25 +602,113 @@ export default function DetailRegion({
                       >
                         {localize('com_ui_mm_review_detail_refile_relabel_note')}
                       </p>
-                      {/* MM-50: datalist-backed input (chosen over a custom
-                          dropdown: smallest diff, native suggestions + free
-                          text in one control). The input value is what
-                          submits; refileSubject/refileNote state unchanged. */}
+                      {/* MM-52 (UI-7): custom suggestion dropdown, replacing
+                          the MM-50 datalist. Reason for the replacement: a
+                          datalist cannot open programmatically, cannot rank,
+                          and cannot annotate; the 2026-12-11 finding requires
+                          ranked suggestions visible the moment the panel
+                          opens, before any typing. The input value is still
+                          what submits (free-text new subject stays the
+                          backup path); clicking a suggestion sets the same
+                          refileSubject state the datalist selection used. */}
+                      <div className="relative mt-1">
+                        <input
+                          className="bg-surface-primary text-text-primary border-border-light h-7 w-full rounded-md border px-1.5 text-xs"
+                          placeholder={localize(
+                            'com_ui_mm_review_detail_refile_subject_placeholder',
+                          )}
+                          aria-label={localize('com_ui_mm_review_detail_refile_subject_label')}
+                          role="combobox"
+                          aria-expanded={cardUi.refileListOpen ?? false}
+                          aria-controls={'mm-refile-suggestions-' + key}
+                          aria-activedescendant={
+                            cardUi.refileListOpen && (cardUi.refileHighlight ?? -1) >= 0
+                              ? 'mm-refile-suggestion-' + key + '-' + cardUi.refileHighlight
+                              : undefined
+                          }
+                          value={cardUi.refileSubject ?? ''}
+                          onChange={(e) => patchUi(key, { refileSubject: e.target.value })}
+                          onFocus={() => patchUi(key, { refileListOpen: true })}
+                          onKeyDown={(e) => {
+                            const list = refileSuggestionsFor(a);
+                            if (e.key === 'Escape') {
+                              if (cardUi.refileListOpen) {
+                                e.stopPropagation();
+                                patchUi(key, { refileListOpen: false, refileHighlight: -1 });
+                              }
+                              return;
+                            }
+                            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              if (!list.length) return;
+                              const cur = cardUi.refileHighlight ?? -1;
+                              const next =
+                                e.key === 'ArrowDown'
+                                  ? (cur + 1) % list.length
+                                  : (cur - 1 + list.length) % list.length;
+                              patchUi(key, { refileListOpen: true, refileHighlight: next });
+                              return;
+                            }
+                            if (e.key === 'Enter') {
+                              const idx = cardUi.refileHighlight ?? -1;
+                              if (cardUi.refileListOpen && idx >= 0 && list[idx]) {
+                                e.preventDefault();
+                                patchUi(key, {
+                                  refileSubject: list[idx].subject,
+                                  refileListOpen: false,
+                                  refileHighlight: -1,
+                                });
+                              }
+                            }
+                          }}
+                        />
+                        {cardUi.refileListOpen && (
+                          <ul
+                            id={'mm-refile-suggestions-' + key}
+                            role="listbox"
+                            data-testid={'mm-refile-suggestions-' + key}
+                            className="border-border-light bg-surface-primary absolute z-10 mt-0.5 max-h-48 w-full overflow-y-auto rounded-md border shadow-md"
+                          >
+                            {refileSuggestionsFor(a).map((sug, idx) => (
+                              <li
+                                key={sug.subject}
+                                id={'mm-refile-suggestion-' + key + '-' + idx}
+                                role="option"
+                                aria-selected={idx === (cardUi.refileHighlight ?? -1)}
+                                data-testid={'mm-refile-suggestion-' + key + '-' + idx}
+                                className={cn(
+                                  'flex cursor-pointer items-center justify-between gap-2 px-1.5 py-1 text-xs',
+                                  idx === (cardUi.refileHighlight ?? -1)
+                                    ? 'bg-surface-hover text-text-primary'
+                                    : 'text-text-primary hover:bg-surface-hover',
+                                )}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  patchUi(key, {
+                                    refileSubject: sug.subject,
+                                    refileListOpen: false,
+                                    refileHighlight: -1,
+                                  });
+                                }}
+                              >
+                                <span className="truncate">{sug.subject}</span>
+                                {sug.current && (
+                                  <span className="text-text-secondary shrink-0 text-[10px] uppercase">
+                                    {localize('com_ui_mm_review_detail_refile_suggestion_current')}
+                                  </span>
+                                )}
+                              </li>
+                            ))}
+                            {refileSuggestionsFor(a).length === 0 && (
+                              <li className="text-text-secondary px-1.5 py-1 text-xs">
+                                {localize('com_ui_mm_review_detail_refile_suggestion_empty')}
+                              </li>
+                            )}
+                          </ul>
+                        )}
+                      </div>
                       <input
-                        list={`mm-refile-subjects-${key}`}
-                        className="bg-surface-primary text-text-primary mt-1 h-7 w-full rounded-md border border-border-light px-1.5 text-xs"
-                        placeholder={localize('com_ui_mm_review_detail_refile_subject_placeholder')}
-                        aria-label={localize('com_ui_mm_review_detail_refile_subject_label')}
-                        value={cardUi.refileSubject ?? ''}
-                        onChange={(e) => patchUi(key, { refileSubject: e.target.value })}
-                      />
-                      <datalist id={`mm-refile-subjects-${key}`}>
-                        {distinctSubjects.map((s) => (
-                          <option key={s} value={s} />
-                        ))}
-                      </datalist>
-                      <input
-                        className="bg-surface-primary text-text-primary mt-1 h-7 w-full rounded-md border border-border-light px-1.5 text-xs"
+                        className="bg-surface-primary text-text-primary border-border-light mt-1 h-7 w-full rounded-md border px-1.5 text-xs"
                         placeholder={localize('com_ui_mm_review_detail_refile_note_placeholder')}
                         value={cardUi.refileNote ?? ''}
                         onChange={(e) => patchUi(key, { refileNote: e.target.value })}

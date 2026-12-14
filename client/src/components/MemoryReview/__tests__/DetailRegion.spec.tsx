@@ -1,6 +1,6 @@
 import React from 'react';
 import userEvent from '@testing-library/user-event';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { mmPage, mmAssumptions, mmResolve, mmPages } from '../api';
 import DetailRegion from '../DetailRegion';
 
@@ -151,20 +151,26 @@ describe('DetailRegion', () => {
 
     await userEvent.click(screen.getByTestId('mm-correct-a1'));
     const apply = screen.getByTestId('mm-correct-apply-a1');
-    expect(apply).toBeDisabled();
-
-    await userEvent.type(
-      screen.getByPlaceholderText('com_ui_mm_review_assumption_correct_placeholder'),
-      'new wording',
-    );
+    // MM-52: the editor opens PRE-FILLED with the current statement (the
+    // stored attested wording outranks the algorithmic phrasing), so the
+    // apply button is enabled immediately and the honest pre-fill note is
+    // shown. Typing appends to the seeded wording.
+    const editor = screen.getByPlaceholderText(
+      'com_ui_mm_review_assumption_correct_placeholder',
+    ) as HTMLTextAreaElement;
+    expect(editor.value).toBe('Alpha is a hypothesis.');
+    expect(screen.getByTestId('mm-correct-prefill-note-a1')).toBeInTheDocument();
     expect(apply).not.toBeDisabled();
+
+    await userEvent.type(editor, ' new wording');
+    expect(editor.value).toBe('Alpha is a hypothesis. new wording');
     await userEvent.click(apply);
     await waitFor(() =>
       expect(mockMmResolve).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'a1',
           decision: 'correct',
-          new_text: 'new wording',
+          new_text: 'Alpha is a hypothesis. new wording',
           quote: 'verbatim source quote',
         }),
       ),
@@ -186,9 +192,10 @@ describe('DetailRegion', () => {
   });
 
   /** Refile is live (MM-42 / BE-4): submit needs a subject, then resolves.
-   *  MM-50 (UI-5d): the picker is a datalist-backed input (subjects from
-   *  GET /pages merged with the local ones) that also accepts free text. */
-  it('submits refile with the selected subject through mmResolve', async () => {
+   *  MM-52 (UI-7): the MM-50 datalist was replaced by a custom suggestion
+   *  dropdown that is visible the moment the panel opens (no typing). The
+   *  input value is still what submits; free text stays the backup path. */
+  it('shows ranked suggestions on open and submits the picked subject', async () => {
     mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
     mockMmPages.mockResolvedValue({
       pages: [{ slug: 'beta', subject: 'Beta page' }],
@@ -203,28 +210,62 @@ describe('DetailRegion', () => {
     // No subject entered yet: the submit stays disabled.
     expect(screen.getByTestId('mm-refile-submit-a1')).toBeDisabled();
 
-    // The datalist offers the /pages subject plus the local assumption subject.
+    // MM-52: the suggestion list is present WITHOUT any typing. The seed is
+    // the statement + subject, so 'Alpha' (token overlap) ranks first and
+    // the current page subject 'Alpha page' is kept and marked current.
+    expect(screen.getByTestId('mm-refile-suggestions-a1')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-refile-suggestion-a1-0')).toHaveTextContent('Alpha');
+    const currentRow = screen.getByTestId('mm-refile-suggestion-a1-1');
+    expect(currentRow).toHaveTextContent('Alpha page');
+    expect(currentRow).toHaveTextContent('com_ui_mm_review_detail_refile_suggestion_current');
+
+    // Clicking a suggestion fills the input; the input value is what submits.
+    await userEvent.click(screen.getByTestId('mm-refile-suggestion-a1-0'));
     const subjectInput = screen.getByPlaceholderText(
       'com_ui_mm_review_detail_refile_subject_placeholder',
     ) as HTMLInputElement;
-    const listId = subjectInput.getAttribute('list');
-    expect(listId).toBeTruthy();
-    const options = Array.from(
-      document.getElementById(listId as string)!.querySelectorAll('option'),
-    ).map((o) => (o as HTMLOptionElement).value);
-    expect(options).toContain('Beta page');
-    expect(options).toContain('Alpha');
-
-    // Picking from the list fills the input; the input value is what submits.
-    await userEvent.type(subjectInput, 'Alpha');
-    const submit = screen.getByTestId('mm-refile-submit-a1');
-    expect(submit).not.toBeDisabled();
-    await userEvent.click(submit);
+    expect(subjectInput.value).toBe('Alpha');
+    expect(screen.getByTestId('mm-refile-submit-a1')).not.toBeDisabled();
+    await userEvent.click(screen.getByTestId('mm-refile-submit-a1'));
     await waitFor(() =>
       expect(mockMmResolve).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'a1', decision: 'refile', title: 'Alpha' }),
       ),
     );
+  });
+
+  /** MM-52: keyboard navigation of the suggestion list: ArrowDown moves the
+   *  highlight, Enter selects, Escape closes only the list (panel stays). */
+  it('navigates refile suggestions with the keyboard', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    mockMmPages.mockResolvedValue({
+      pages: [{ slug: 'beta', subject: 'Beta page' }],
+      total: 1,
+    });
+    render(<DetailRegion page={page} onClose={jest.fn()} />);
+    await screen.findByTestId('mm-assumption-card-a1');
+
+    await userEvent.click(screen.getByTestId('mm-refile-a1'));
+    const subjectInput = screen.getByPlaceholderText(
+      'com_ui_mm_review_detail_refile_subject_placeholder',
+    );
+
+    // First suggestion is highlighted on open; ArrowDown moves to the second.
+    await userEvent.type(subjectInput, '{ArrowDown}');
+    expect(subjectInput).toHaveAttribute('aria-activedescendant', 'mm-refile-suggestion-a1-1');
+
+    // Enter selects the highlighted suggestion into the input.
+    await userEvent.type(subjectInput, '{Enter}');
+    expect((subjectInput as HTMLInputElement).value).toBe('Alpha page');
+    expect(screen.queryByTestId('mm-refile-suggestions-a1')).not.toBeInTheDocument();
+
+    // Reopen via focus; Escape closes the list but NOT the panel.
+    // (fireEvent.focus: the list opens synchronously on the focus event.)
+    fireEvent.focus(subjectInput);
+    expect(screen.getByTestId('mm-refile-suggestions-a1')).toBeInTheDocument();
+    await userEvent.type(subjectInput, '{Escape}');
+    expect(screen.queryByTestId('mm-refile-suggestions-a1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mm-refile-panel-a1')).toBeInTheDocument();
   });
 
   /** MM-50: a typed free-text subject submits as the title. */
@@ -266,7 +307,13 @@ describe('DetailRegion', () => {
     mockMmAssumptions.mockResolvedValue({
       assumptions: [
         { ...assumption, ids: ['row-1', 'row-9'], seen_in: ['conv-1', 'conv-2'] },
-        { id: 'a2', ids: ['row-2'], slug: 'alpha', text: 'Single occurrence.', seen_in: ['conv-1'] },
+        {
+          id: 'a2',
+          ids: ['row-2'],
+          slug: 'alpha',
+          text: 'Single occurrence.',
+          seen_in: ['conv-1'],
+        },
       ],
       total: 2,
     });

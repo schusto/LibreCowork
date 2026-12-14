@@ -351,10 +351,6 @@ export default function MMReviewPanel({
     }
   };
 
-  const handleQueueResolved = () => {
-    loadPages();
-  };
-
   const handleQueueCount = (count: number) => {
     setQueueCount(count);
     if (!queueInitRef.current) {
@@ -545,7 +541,7 @@ export default function MMReviewPanel({
         </button>
         {!queueCollapsed && (
           <div className="max-h-48 overflow-y-auto">
-            <AssumptionsQueue onResolved={handleQueueResolved} onCount={handleQueueCount} />
+            <AssumptionsQueue onCount={handleQueueCount} onSelectPage={handleRowClick} />
           </div>
         )}
       </div>
