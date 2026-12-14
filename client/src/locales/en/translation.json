@@ -4233,5 +4233,11 @@
   "com_ui_mm_review_detail_refile_suggestion_empty": "No matching subjects yet; type a new subject below.",
   "com_ui_mm_review_config_edit_inplace_aria": "Edit the active prompt for {{slot}}",
   "com_ui_mm_review_config_edit_inplace_placeholder": "Edit the active prompt for {{slot}}; saving appends a new revision",
-  "com_ui_mm_review_config_provenance_prompt_file": "default: shipped prompt file"
+  "com_ui_mm_review_config_provenance_prompt_file": "default: shipped prompt file",
+  "com_ui_mm_review_detail_related_title": "Related",
+  "com_ui_mm_review_detail_related_open_aria": "Open related page {{slug}}",
+  "com_ui_mm_review_detail_related_type_related": "related",
+  "com_ui_mm_review_detail_related_type_cooccur": "co-occurs",
+  "com_ui_mm_review_detail_related_type_supersedes": "supersedes",
+  "com_ui_mm_review_detail_related_type_superseded_by": "superseded by"
 }

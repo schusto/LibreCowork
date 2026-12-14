@@ -47,6 +47,22 @@ export default function MemoryReviewPage() {
   const [selectedPage, setSelectedPage] = useState<MMPage | null>(null);
   /** Bumped after every resolve in DetailRegion so the center table reloads. */
   const [refreshKey, setRefreshKey] = useState(0);
+  /** MM-65 (scope D): the panel's loaded pages, kept so related-page slug
+   *  navigation can select a real MMPage (subject/lifecycle included) when
+   *  the target is in the table; otherwise a minimal page object is used. */
+  const [tablePages, setTablePages] = useState<MMPage[]>([]);
+  const handlePagesLoaded = useCallback((pages: MMPage[]) => setTablePages(pages), []);
+
+  /** MM-65 (scope D): the detail region asks to navigate to a related page
+   *  by slug. Prefer the real page from the center table; fall back to a
+   *  minimal object (the detail region re-fetches everything by slug). */
+  const navigateToSlug = useCallback(
+    (slug: string) => {
+      const known = tablePages.find((p) => p.slug === slug);
+      setSelectedPage(known ?? ({ slug } as MMPage));
+    },
+    [tablePages],
+  );
 
   /** The state probe is the module's own availability signal: the endpoint
    *  404s whenever the MM module is not enabled, which is exactly the
@@ -100,7 +116,11 @@ export default function MemoryReviewPage() {
     >
       {/* Center: the review panel; row clicks drive the right region */}
       <section aria-label={localize('com_ui_mm_review')} className="min-h-0 overflow-hidden">
-        <MMReviewPanel onSelectRow={setSelectedPage} refreshKey={refreshKey} />
+        <MMReviewPanel
+          onSelectRow={setSelectedPage}
+          refreshKey={refreshKey}
+          onPagesLoaded={handlePagesLoaded}
+        />
       </section>
 
       {/* Right: detail / lifecycle (MM-37). onResolved refreshes the center
@@ -111,6 +131,7 @@ export default function MemoryReviewPage() {
             page={selectedPage}
             onClose={() => setSelectedPage(null)}
             onResolved={() => setRefreshKey((k) => k + 1)}
+            onNavigateToSlug={navigateToSlug}
           />
         ) : (
           <RegionPlaceholder

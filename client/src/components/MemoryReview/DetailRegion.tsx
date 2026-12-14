@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { Button, Spinner, useToastContext } from '@librechat/client';
-import { mmAssumptions, mmPages, mmPage, mmResolve, MMAssumption, MMPage, MMRow } from './api';
+import {
+  mmAssumptions,
+  mmPages,
+  mmPage,
+  mmPageRelated,
+  mmResolve,
+  MMAssumption,
+  MMPage,
+  MMRelatedEdge,
+  MMRow,
+} from './api';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
@@ -54,6 +64,17 @@ import { cn } from '~/utils';
 
 type LoadPhase = 'loading' | 'ready' | 'error';
 
+/** MM-65 (scope D): explicit map from see_also edge type to its i18n key,
+ *  so the localize() call stays type-checked (template-literal keys are not
+ *  assignable to TranslationKeys). An unknown edge type falls back to the
+ *  generic 'related' label rather than rendering a raw key. */
+const RELATED_TYPE_KEY: Record<string, string> = {
+  related: 'com_ui_mm_review_detail_related_type_related',
+  cooccur: 'com_ui_mm_review_detail_related_type_cooccur',
+  supersedes: 'com_ui_mm_review_detail_related_type_supersedes',
+  superseded_by: 'com_ui_mm_review_detail_related_type_superseded_by',
+};
+
 interface DetailData {
   rows: MMRow[];
   assumptions: MMAssumption[];
@@ -79,10 +100,15 @@ export default function DetailRegion({
   page,
   onClose,
   onResolved,
+  onNavigateToSlug,
 }: {
   page: MMPage | null;
   onClose: () => void;
   onResolved?: () => void;
+  /** MM-65 (scope D): optional host hook that navigates the selection to a
+   *  related page by slug (see_also row click). When absent, related slugs
+   *  render as plain text instead of buttons. */
+  onNavigateToSlug?: (slug: string) => void;
 }) {
   const localize = useLocalize();
   const { showToast } = useToastContext();
@@ -96,6 +122,10 @@ export default function DetailRegion({
    *  A failure here must never block the detail region: the picker then
    *  simply offers the assumption/page subjects it already has. */
   const [pageSubjects, setPageSubjects] = useState<string[]>([]);
+  /** MM-65 (scope D): the page's derived see_also edges, loaded per selected
+   *  slug. Empty array = no edges (section hidden); a fetch failure also
+   *  leaves it empty: the section hides, the region never crashes. */
+  const [related, setRelated] = useState<MMRelatedEdge[]>([]);
 
   const slug = page?.slug ?? null;
 
@@ -124,6 +154,29 @@ export default function DetailRegion({
     setUi({});
     load();
   }, [load]);
+
+  /** MM-65 (scope D): load the see_also edges per selected slug. Separate
+   *  from load() on purpose: a related-fetch failure (including the 404 on
+   *  an unknown slug) must not flip the region into the error phase; the
+   *  section simply does not render. */
+  useEffect(() => {
+    if (!slug) {
+      setRelated([]);
+      return;
+    }
+    let cancelled = false;
+    mmPageRelated(slug)
+      .then((res) => {
+        if (cancelled) return;
+        setRelated(Array.isArray(res.see_also) ? res.see_also : []);
+      })
+      .catch(() => {
+        if (!cancelled) setRelated([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
 
   /** MM-50: load page subjects once per region mount for the refile picker
    *  (cheap: one GET, capped at the endpoint's default page size). */
@@ -1131,6 +1184,63 @@ export default function DetailRegion({
                   })}
                 </button>
               )}
+            </div>
+          )}
+
+          {/* MM-65 (scope D): Related — the page's derived see_also edges.
+              Rendered ONLY when edges exist (no empty-state noise); a fetch
+              failure leaves the list empty and the section hidden. Each row:
+              target slug (a button navigating via the host selection when
+              onNavigateToSlug is provided), the edge type as a small label,
+              and the why text truncated. */}
+          {related.length > 0 && (
+            <div className="border-border-medium border-t pt-2">
+              <h4 className="text-text-secondary text-xs font-medium">
+                {localize('com_ui_mm_review_detail_related_title')}
+              </h4>
+              <ul className="text-text-primary mt-1 space-y-1.5">
+                {related.map((edge, idx) => (
+                  <li
+                    key={`${edge.type}:${edge.to}:${idx}`}
+                    data-testid={`mm-related-${idx}`}
+                    className="border-border-medium rounded-md border p-1.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onNavigateToSlug ? (
+                        <button
+                          type="button"
+                          className="text-text-primary font-mono underline"
+                          aria-label={localize('com_ui_mm_review_detail_related_open_aria', {
+                            slug: edge.to,
+                          })}
+                          onClick={() => onNavigateToSlug(edge.to)}
+                        >
+                          {edge.to}
+                        </button>
+                      ) : (
+                        <span className="text-text-primary font-mono">{edge.to}</span>
+                      )}
+                      <span className="bg-surface-hover text-text-primary rounded-full px-1.5 py-0.5">
+                        {localize(
+                          (RELATED_TYPE_KEY[edge.type] ??
+                            'com_ui_mm_review_detail_related_type_related') as Parameters<
+                            typeof localize
+                          >[0],
+                        )}
+                      </span>
+                    </div>
+                    {edge.why && (
+                      <p
+                        data-testid={`mm-related-why-${idx}`}
+                        className="text-text-secondary mt-0.5 truncate"
+                        title={edge.why}
+                      >
+                        {edge.why}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </>

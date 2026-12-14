@@ -199,11 +199,16 @@ function PagesBody({
 export default function MMReviewPanel({
   onSelectRow,
   refreshKey,
+  onPagesLoaded,
 }: {
   onSelectRow?: (page: MMPage) => void;
   /** Bumped by the host (e.g. after a resolve in DetailRegion) to reload the
    *  page table; any change triggers the loadPages effect. */
   refreshKey?: number;
+  /** MM-65 (scope D): the host receives the loaded pages so it can resolve
+   *  a related-page slug to a real MMPage when the detail region navigates.
+   *  Purely additive; the panel's own behavior is unchanged. */
+  onPagesLoaded?: (pages: MMPage[]) => void;
 } = {}) {
   const localize = useLocalize();
   const headingId = useId();
@@ -262,6 +267,12 @@ export default function MMReviewPanel({
     // refreshKey is an external reload trigger; its value is not read here.
     loadPages();
   }, [loadPages, refreshKey]);
+
+  /** MM-65 (scope D): hand the loaded pages to the host so related-page
+   *  navigation can resolve a slug to a real MMPage. */
+  useEffect(() => {
+    onPagesLoaded?.(pages);
+  }, [pages, onPagesLoaded]);
 
   const handleSearch = () => {
     const q = searchQuery.trim();

@@ -43,6 +43,15 @@ export interface MMRow {
   [key: string]: unknown;
 }
 
+/** One derived see_also edge on a page (MM-65 / BE-12). `type` is the edge
+ *  kind the work-graph link layer assigns; `why` is the human-readable
+ *  reason the edge exists (may be absent when the projection carries none). */
+export interface MMRelatedEdge {
+  type: 'related' | 'cooccur' | 'supersedes' | 'superseded_by' | string;
+  to: string;
+  why?: string;
+}
+
 export interface MMState {
   mmEnabled: boolean;
   frozenAt?: string;
@@ -101,6 +110,12 @@ export const mmPages = (params: {
 
 export const mmPage = (slug: string): Promise<{ page: MMPage; rows: MMRow[] }> =>
   request.get(`/api/mm-memory/page${qs({ slug })}`);
+
+/** GET /api/mm-memory/pages/:slug/related (MM-65 / BE-12): the page's derived
+ *  see_also edges from the work-graph link layer. Read-only; 404 on an
+ *  unknown slug (the caller degrades to hiding the section, never crashes). */
+export const mmPageRelated = (slug: string): Promise<{ slug: string; see_also: MMRelatedEdge[] }> =>
+  request.get(`/api/mm-memory/pages/${encodeURIComponent(slug)}/related`);
 
 export const mmSearch = (body: {
   query: string;

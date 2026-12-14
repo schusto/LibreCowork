@@ -10,6 +10,7 @@ jest.mock('../api', () => ({
   mmPage: jest.fn(),
   mmAssumptions: jest.fn(),
   mmResolve: jest.fn(),
+  mmPageRelated: jest.fn(),
 }));
 /** The panel is mocked to a button that emits a row selection, proving the
  *  onSelectRow contract between panel and page without loading the real one.

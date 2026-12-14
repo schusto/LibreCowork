@@ -1,7 +1,7 @@
 import React from 'react';
 import userEvent from '@testing-library/user-event';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { mmPage, mmAssumptions, mmResolve, mmPages } from '../api';
+import { mmPage, mmAssumptions, mmResolve, mmPages, mmPageRelated } from '../api';
 import DetailRegion from '../DetailRegion';
 
 jest.mock('../api', () => ({
@@ -9,6 +9,7 @@ jest.mock('../api', () => ({
   mmAssumptions: jest.fn(),
   mmResolve: jest.fn(),
   mmPages: jest.fn(),
+  mmPageRelated: jest.fn(),
 }));
 jest.mock('@librechat/client', () => ({
   Spinner: () => <div data-testid="spinner" />,
@@ -55,6 +56,7 @@ const mockMmPage = mmPage as jest.Mock;
 const mockMmAssumptions = mmAssumptions as jest.Mock;
 const mockMmResolve = mmResolve as jest.Mock;
 const mockMmPages = mmPages as jest.Mock;
+const mockMmPageRelated = mmPageRelated as jest.Mock;
 
 const page = { slug: 'alpha', subject: 'Alpha page', lifecycle: 'assumption' };
 const assumption = {
@@ -87,6 +89,7 @@ describe('DetailRegion', () => {
     mockMmPage.mockResolvedValue({ page, rows });
     mockMmAssumptions.mockResolvedValue({ assumptions: [assumption], total: 1 });
     mockMmPages.mockResolvedValue({ pages: [], total: 0 });
+    mockMmPageRelated.mockResolvedValue({ slug: 'alpha', see_also: [] });
   });
 
   it('renders the assumption card with quote and bi-temporal fields', async () => {
@@ -437,6 +440,73 @@ describe('DetailRegion', () => {
     expect(screen.queryByTestId('mm-row-reject-row-t')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mm-row-supersede-row-t')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mm-row-move-row-t')).not.toBeInTheDocument();
+  });
+
+  /** MM-65 (scope D): the Related section renders only when see_also edges
+   *  exist. Each row shows the target slug, the edge type label and the
+   *  (truncated) why text; the slug navigates via onNavigateToSlug. */
+  describe('related section (MM-65)', () => {
+    it('renders see_also edges with type label and why text', async () => {
+      mockMmPageRelated.mockResolvedValue({
+        slug: 'alpha',
+        see_also: [
+          { type: 'cooccur', to: 'beta', why: 'shared conversations in the last 90 days' },
+          { type: 'supersedes', to: 'gamma' },
+        ],
+      });
+      const onNavigate = jest.fn();
+      render(<DetailRegion page={page} onClose={jest.fn()} onNavigateToSlug={onNavigate} />);
+      expect(await screen.findByTestId('mm-related-0')).toBeInTheDocument();
+      expect(screen.getByTestId('mm-related-0')).toHaveTextContent('beta');
+      expect(screen.getByTestId('mm-related-0')).toHaveTextContent(
+        'com_ui_mm_review_detail_related_type_cooccur',
+      );
+      expect(screen.getByTestId('mm-related-why-0')).toHaveTextContent(
+        'shared conversations in the last 90 days',
+      );
+      // second edge: no why on the wire -> no why paragraph rendered
+      expect(screen.getByTestId('mm-related-1')).toHaveTextContent('gamma');
+      expect(screen.getByTestId('mm-related-1')).toHaveTextContent(
+        'com_ui_mm_review_detail_related_type_supersedes',
+      );
+      expect(screen.queryByTestId('mm-related-why-1')).not.toBeInTheDocument();
+      expect(screen.getByTestId('mm-detail-region')).toHaveTextContent(
+        'com_ui_mm_review_detail_related_title',
+      );
+
+      await userEvent.click(screen.getByText('beta'));
+      expect(onNavigate).toHaveBeenCalledWith('beta');
+    });
+
+    it('renders nothing when see_also is empty', async () => {
+      mockMmPageRelated.mockResolvedValue({ slug: 'alpha', see_also: [] });
+      render(<DetailRegion page={page} onClose={jest.fn()} />);
+      await screen.findByTestId('mm-assumption-card-a1');
+      expect(screen.queryByTestId('mm-related-0')).not.toBeInTheDocument();
+      expect(screen.queryByText('com_ui_mm_review_detail_related_title')).not.toBeInTheDocument();
+    });
+
+    it('hides the section when the related fetch fails and never crashes', async () => {
+      mockMmPageRelated.mockRejectedValue(new Error('not found'));
+      render(<DetailRegion page={page} onClose={jest.fn()} />);
+      // the region itself stays ready (the related failure must not flip it)
+      await screen.findByTestId('mm-assumption-card-a1');
+      expect(screen.queryByTestId('mm-detail-error')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('mm-related-0')).not.toBeInTheDocument();
+    });
+
+    it('renders related slugs as plain text when no navigation hook is given', async () => {
+      mockMmPageRelated.mockResolvedValue({
+        slug: 'alpha',
+        see_also: [{ type: 'related', to: 'beta', why: 'same subject' }],
+      });
+      render(<DetailRegion page={page} onClose={jest.fn()} />);
+      expect(await screen.findByTestId('mm-related-0')).toBeInTheDocument();
+      expect(screen.getByTestId('mm-related-0')).toHaveTextContent('beta');
+      expect(
+        screen.getByTestId('mm-related-0').querySelector('button'),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it('calls onClose from the Close button and nothing when page is null', async () => {
