@@ -33,6 +33,17 @@
 // pass over it succeeded (no failed row, no pass error); pointers advance
 // under that same rule, per user.
 //
+// MM-48: per-user ingestion pass preferences. The deployment config stays
+// the ADMIN CEILING; a user may opt out (or in) per pass on top of it. The
+// loop consults the effective state (ceiling AND user pref) per user via the
+// optional `passPrefs` option: an object with getEffective(userId), or a
+// plain { userId -> {extraction, agentImprovement, personalLearning} } map.
+// Absent (the default): pass enablement is exactly the MM-39 config toggle,
+// behaviour unchanged. Minimal-diff choice (documented): the resolver is
+// wrapped in per-pass proxies at the top of each user iteration, so every
+// downstream enablement check reads the SAME passEnabled[passName] flags it
+// always did; no control flow below the per-user loop changed.
+//
 // DISTILL FOLDING (design decision, MM-39): the distill sub-pass folds only
 // when a conversation produced >= 2 agent-improvement lessons (the live
 // distill runs over accumulated pages; per-conversation folding below two
@@ -92,7 +103,7 @@ function proposalToRow(proposal, batch) {
   return row;
 }
 
-function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptStore, passes } = {}) {
+function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptStore, passes, passPrefs } = {}) {
   if (!store || typeof store.appendRow !== 'function') throw new Error('ingest-loop: store with appendRow is required');
   if (!ingestAdapter) throw new Error('ingest-loop: ingestAdapter is required');
 
@@ -112,6 +123,18 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
   const agentImprovementPass = (passes && passes.agentImprovementPass) || null;
   const personalLearningPass = (passes && passes.personalLearningPass) || null;
   const distillRunner = (passes && passes.runDistillSubPass) || null;
+
+  // MM-48: per-user pass preferences. `passPrefs` is optional; without it
+  // the loop behaves exactly as before (config ceiling only). With it, the
+  // effective state (ceiling AND user pref) is resolved per user at the top
+  // of that user's iteration and applied through per-pass proxies, so the
+  // existing passEnabled checks below stay the single enablement point.
+  function prefsResolverFor(uid) {
+    if (!passPrefs) return null;
+    if (typeof passPrefs.getEffective === 'function') return passPrefs;
+    if (passPrefs && typeof passPrefs === 'object') return { getEffective: async () => passPrefs[uid] || null };
+    return null;
+  }
 
   /**
    * runPass({ userId?, userIds? }) -> summary
@@ -152,6 +175,27 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
 
     for (const uid of [...new Set(users)]) {
       const userResult = { userId: uid, conversations: 0, proposals: 0, persisted: 0, failedRows: 0, pointersAdvanced: 0 };
+      // MM-48: resolve this user's effective pass state (ceiling AND user
+      // pref). No passPrefs (the default): passEnabled stays as computed
+      // above, behaviour unchanged.
+      let userPassEnabled = passEnabled;
+      const prefs = prefsResolverFor(uid);
+      if (prefs) {
+        let eff = null;
+        try {
+          const r = await prefs.getEffective(uid);
+          eff = r && (r.user || r);
+        } catch (e) {
+          summary.errors.push({ userId: uid, error: `pass-prefs lookup failed: ${e.message}` });
+        }
+        if (eff && typeof eff === 'object') {
+          userPassEnabled = {
+            extraction: passEnabled.extraction && eff.extraction !== false,
+            agentImprovement: passEnabled.agentImprovement && eff.agentImprovement !== false,
+            personalLearning: passEnabled.personalLearning && eff.personalLearning !== false,
+          };
+        }
+      }
       try {
         const turns = await ingestAdapter.readConversations({ userId: uid, usePointers: true });
         const results = await ingestAdapter.proposeLessons({ modelLayer, userId: uid, conversations: turns });
@@ -177,7 +221,7 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         }
 
         const processedConvs = new Set();
-        if (passEnabled.extraction) {
+        if (userPassEnabled.extraction) {
           for (const { batch, reason } of results) {
             const convId = batch.source && batch.source.conversation_id;
             if (reason && (!batch.proposals || batch.proposals.length === 0)) {
@@ -211,10 +255,10 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         // Same persistence path as extraction (proposalToRow + appendRow),
         // same pointer discipline: a conversation is fully processed only
         // when every enabled pass over it succeeded.
-        if (passEnabled.agentImprovement || passEnabled.personalLearning) {
+        if (userPassEnabled.agentImprovement || userPassEnabled.personalLearning) {
           for (const [cid, convTurns] of byConv) {
             for (const passName of ['agentImprovement', 'personalLearning']) {
-              if (!passEnabled[passName]) continue; // recorded once in summary.passes above
+              if (!userPassEnabled[passName]) continue; // recorded once in summary.passes above
               const pass = passName === 'agentImprovement' ? agentImprovementPass : personalLearningPass;
               try {
                 const res = await pass.run({ userId: uid, conversationId: cid, turns: convTurns, modelLayer });

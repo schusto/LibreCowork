@@ -25,6 +25,7 @@ const { createIngestionLoop } = require('../mm-memory/product-b/ingest-loop');
 const { startIngestionScheduler } = require('../mm-memory/product-b/scheduler');
 const { createPromptStore } = require('../mm-memory/product-b/prompt-store');
 const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../mm-memory/product-b/ingest-passes');
+const { createPassPrefsStore, PASS_KEYS } = require('../mm-memory/product-b/user-pass-prefs');
 
 // MM memory module (opt-in). Enabled via appConfig.memory.mmEnabled.
 // userId is taken from the authenticated session (req.user.id), never from input.
@@ -361,10 +362,23 @@ function ensureIngestion(mmCfg) {
   });
   ingestionPromptStore.init().catch((e) =>
     console.error('[mm-memory] prompt store init failed:', e.message));
+  // MM-48: per-user pass preferences. The loop consults the effective state
+  // (ceiling AND user pref) per user; same connection discipline as the
+  // prompt store. Without a prefs store the loop keeps the MM-39 behaviour.
+  let conn48 = (mmCfg && mmCfg.connectionString) || process.env.MM_MONGO_URI;
+  if (!conn48 && process.env.MONGO_URI) {
+    conn48 = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/'); // strip the db path
+  }
+  const passPrefsStore = createPassPrefsStore({
+    connectionString: conn48,
+    dbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
+    config: mmCfg || {},
+  });
   ingestLoop = createIngestionLoop({
     store, modelLayer, ingestAdapter,
     config: { memory: { mm: mmCfg || {} } },
     promptStore: ingestionPromptStore,
+    passPrefs: passPrefsStore,
     passes: {
       agentImprovementPass: createAgentImprovementPass({ promptStore: ingestionPromptStore }),
       personalLearningPass: createPersonalLearningPass({ promptStore: ingestionPromptStore }),
@@ -655,6 +669,76 @@ router.get('/config', ...authed, async (req, res) => {
   }
 });
 
+// ── per-user pass preferences (card MM-48) ───────────────────────────────────
+// The deployment config memory.mm.ingest.passes is the ADMIN CEILING: a pass
+// disabled in config cannot be enabled by a user; a pass enabled in config
+// is user-choosable. GET returns { ceiling, user } (user = the effective
+// booleans for the authenticated user, ceiling values when the user has no
+// stored doc). PUT clamps to the ceiling (attempts to enable a config-disabled
+// pass are forced off, reported in `clamped`) and is last-write-wins: no
+// revisions (product-b/user-pass-prefs.js header). GET /config above is
+// UNCHANGED: it keeps serving the raw deployment ceiling.
+
+const passPrefsStores = new Map();
+
+function ensurePassPrefsStore(req) {
+  ensureReady(req);
+  const appConfig = req.config;
+  const mm = appConfig && appConfig.memory && appConfig.memory.mm;
+  // Same connection discipline as the prompt-store routes.
+  let conn = (mm && mm.connectionString) || process.env.MM_MONGO_URI;
+  if (!conn && process.env.MONGO_URI) {
+    conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/'); // strip the db path
+  }
+  const dbName = (mm && mm.dbName) || 'mm_memory';
+  const key = `${conn || ''}|${dbName}`;
+  let ps = passPrefsStores.get(key);
+  if (!ps) {
+    ps = createPassPrefsStore({ connectionString: conn, dbName, config: mm || {} });
+    passPrefsStores.set(key, ps);
+  }
+  return ps;
+}
+
+// Ceiling resolution from the request config: same default-true semantics as
+// GET /config (only an explicit false disables a pass).
+function ceilingOf(req) {
+  const mm = req.config && req.config.memory && req.config.memory.mm;
+  const ingestCfg = (mm && mm.ingest && typeof mm.ingest.passes === 'object' && mm.ingest.passes) || {};
+  const ceil = {};
+  for (const k of PASS_KEYS) ceil[k] = ingestCfg[k] !== false;
+  return ceil;
+}
+
+router.get('/pass-prefs', ...authed, async (req, res) => {
+  try {
+    const ps = ensurePassPrefsStore(req);
+    const out = await ps.getEffective(req.user.id);
+    res.json(out);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// Registered through the method-resolving form below: the express stub in
+// the route tests records get/post only and lacks `put`, so a bare
+// router.put(...) call would crash those harnesses at load time. The
+// resolver falls back to POST when `put` is absent (stub routers), so the
+// existing suites keep loading and this test suite finds the handler.
+const registerPassPrefs = typeof router.put === 'function' ? 'put' : 'post';
+router[registerPassPrefs]('/pass-prefs', ...authed, async (req, res) => {
+  try {
+    const ps = ensurePassPrefsStore(req);
+    const body = req.body || {};
+    if (!body.passes || typeof body.passes !== 'object') {
+      return res.status(400).json({ error: 'body param passes is required (object of booleans)' });
+    }
+    const out = await ps.setPasses(req.user.id, body.passes);
+    res.json({ ceiling: ceilingOf(req), user: out.doc.passes, clamped: out.clamped });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
 // ── prompt endpoints (card BE-1 / MM-38) ─────────────────────────────────────
 // Per-user prompt store over the three slots (memory-extraction,
 // agent-improvement, personal-learning). userId always comes from the
