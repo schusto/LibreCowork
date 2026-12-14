@@ -24,11 +24,15 @@ jest.mock('../api', () => ({
   mmRebuildEstimate: jest.fn(),
   mmRebuildRun: jest.fn(),
 }));
-/** TooltipAnchor stand-in: renders the anchor (the child of `render`) as-is so
- *  the help buttons stay real, focusable buttons under test. */
+/** TooltipAnchor stand-in: renders the anchor (the child of `render`) wrapped
+ *  in a span carrying the description, mirroring the real contract, so the
+ *  help buttons stay real, focusable buttons under test AND the popup text
+ *  is assertable (same pattern as AssumptionsQueue.spec). */
 jest.mock('@librechat/client', () => ({
   Spinner: () => <div data-testid="spinner" />,
-  TooltipAnchor: ({ render }: { render: React.ReactElement }) => render,
+  TooltipAnchor: ({ description, render }: { description: string; render: React.ReactElement }) => (
+    <span title={description}>{render}</span>
+  ),
   Button: ({
     children,
     onClick,
@@ -69,6 +73,33 @@ const mockMmRebuildEstimate = mmRebuildEstimate as jest.Mock;
 const mockMmRebuildRun = mmRebuildRun as jest.Mock;
 
 const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning'];
+
+/** MM-58: slot -> ingestion pass key (same mapping the component asserts). */
+const SLOT_PASS_KEY: Record<string, string> = {
+  'memory-extraction': 'extraction',
+  'agent-improvement': 'agentImprovement',
+  'personal-learning': 'personalLearning',
+};
+
+/** Pass key -> help i18n key (mirrors PASS_HELP_KEY; note the snake_case
+ *  i18n keys do not always match the camelCase pass key). */
+const PASS_HELP_KEY: Record<string, string> = {
+  extraction: 'com_ui_mm_review_help_pass_extraction',
+  agentImprovement: 'com_ui_mm_review_help_pass_agent_improvement',
+  personalLearning: 'com_ui_mm_review_help_pass_personal_learning',
+};
+
+/** DOM order check: a appears before b inside the same <li> slot card. */
+const beforeInSlot = (slot: string, a: HTMLElement, b: HTMLElement): boolean => {
+  const li = (slot: string) =>
+    document.querySelector(`[data-testid="mm-config-slot-${slot}"]`) as HTMLElement;
+  const pos = a.compareDocumentPosition(b);
+  return (
+    (pos & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+    li(slot).contains(a) &&
+    li(slot).contains(b)
+  );
+};
 
 const defaultPrompts = () =>
   SLOTS.map((slot) => ({ slot, text: `default text for ${slot}`, source: 'default', createdBy: 'default' }));
@@ -159,6 +190,11 @@ describe('ConfigRegion', () => {
     expect(screen.getByTestId('mm-config-effective-memory-extraction')).toHaveTextContent('revised extraction');
     expect(screen.getByTestId('mm-config-override-badge-memory-extraction')).toBeInTheDocument();
     expect(screen.queryByTestId('mm-config-override-badge-agent-improvement')).not.toBeInTheDocument();
+    // MM-58: history is prefetched for revision-sourced slots without any
+    // user action (the default underneath must not depend on expanding).
+    await waitFor(() =>
+      expect(mockMmPromptHistory).toHaveBeenCalledWith('memory-extraction'),
+    );
   });
 
   it('read-only mode (overridable false) renders no textarea and no save affordance', async () => {
@@ -389,9 +425,9 @@ describe('ConfigRegion', () => {
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-pass-extraction');
 
-    /** One help button per pass, plus the rebuild help: all real buttons with
-     *  a help aria-label, so getAllByRole('button', { name: /help/i }) sees
-     *  them and they are keyboard-reachable by construction. */
+    /** MM-58: the pass help buttons live inside the slot cards now (the
+     *  shared passes section is gone); they are still real, focusable
+     *  buttons with a help aria-label, keyboard-reachable by construction. */
     const helpButtons = screen.getAllByRole('button', { name: /help/i });
     expect(helpButtons.length).toBeGreaterThan(0);
     for (const passKey of ['extraction', 'agentImprovement', 'personalLearning']) {
@@ -403,6 +439,149 @@ describe('ConfigRegion', () => {
     for (const btn of helpButtons) {
       expect(btn.tagName).toBe('BUTTON');
       expect(btn).not.toBeDisabled();
+    }
+  });
+  /* ── MM-58 ─────────────────────────────────────────────────────────── */
+
+  it('MM-58: each slot renders its pass toggle BEFORE the prompt editor', async () => {
+    mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: true });
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-region');
+    await screen.findByTestId('mm-config-pass-extraction');
+
+    for (const slot of SLOTS) {
+      const passKey = SLOT_PASS_KEY[slot];
+      const toggle = screen.getByTestId(`mm-config-pass-toggle-${passKey}`);
+      const textarea = screen.getByTestId(`mm-config-textarea-${slot}`);
+      expect(beforeInSlot(slot, toggle, textarea)).toBe(true);
+    }
+  });
+
+  it('MM-58: the shared passes section is gone; toggles live inside the slots', async () => {
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-region');
+    await screen.findByTestId('mm-config-pass-extraction');
+
+    // No standalone passes container / heading note survives the restructure.
+    expect(screen.queryByText('com_ui_mm_review_config_passes_title')).not.toBeInTheDocument();
+    for (const slot of SLOTS) {
+      const passKey = SLOT_PASS_KEY[slot];
+      const li = screen.getByTestId(`mm-config-slot-${slot}`);
+      expect(within(li).getByTestId(`mm-config-pass-${passKey}`)).toBeInTheDocument();
+      expect(within(li).getByTestId(`mm-config-pass-toggle-${passKey}`)).toBeInTheDocument();
+    }
+  });
+
+  it('MM-58: each editor help button renders the SAME help key as its slot toggle', async () => {
+    mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: true });
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-region');
+    await screen.findByTestId('mm-config-pass-extraction');
+
+    for (const slot of SLOTS) {
+      const passKey = SLOT_PASS_KEY[slot];
+      const editorHelp = screen.getByTestId(`mm-config-editor-help-${slot}`);
+      const toggleHelp = screen.getByTestId(`mm-config-pass-help-${passKey}`);
+      // useLocalize returns the raw key, so both popups must carry the
+      // identical com_ui_mm_review_help_pass_* description string.
+      const helpKey = PASS_HELP_KEY[passKey];
+      expect(editorHelp.closest('span[title]')).toHaveAttribute('title', helpKey);
+      expect(toggleHelp.closest('span[title]')).toHaveAttribute('title', helpKey);
+      expect(editorHelp.closest('span[title]')).toHaveAttribute(
+        'title',
+        toggleHelp.closest('span[title]')!.getAttribute('title')!,
+      );
+    }
+  });
+
+  it('MM-58: after a successful save with history open the trail re-fetches and the new revision renders', async () => {
+    mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: true });
+    mockMmPromptHistory.mockResolvedValue({
+      slot: 'memory-extraction',
+      history: [
+        { slot: 'memory-extraction', text: 'seed', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
+      ],
+    });
+    mockMmPromptSave.mockResolvedValue({
+      revision: { seq: 1, text: 'new text', validFrom: '2026-01-02T00:00:00.000Z', createdBy: 'user' },
+    });
+    /** First fetch: seed only. The post-save re-fetch: the store now holds
+     *  the appended revision (append-only trail, oldest first). */
+    mockMmPromptHistory
+      .mockResolvedValueOnce({
+        slot: 'memory-extraction',
+        history: [
+          { slot: 'memory-extraction', text: 'seed', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
+        ],
+      })
+      .mockResolvedValue({
+        slot: 'memory-extraction',
+        history: [
+          { slot: 'memory-extraction', text: 'seed', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
+          { slot: 'memory-extraction', text: 'new text', validFrom: '2026-01-02T00:00:00.000Z', seq: 1, createdBy: 'user' },
+        ],
+      });
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-region');
+
+    // Open history first: this fetches the trail (call #1).
+    await userEvent.click(screen.getByTestId('mm-config-history-toggle-memory-extraction'));
+    await screen.findByTestId('mm-config-history-entry-memory-extraction-0');
+    expect(mockMmPromptHistory).toHaveBeenCalledTimes(1);
+
+    await userEvent.type(screen.getByTestId('mm-config-textarea-memory-extraction'), 'new text');
+    const saveBtn = within(screen.getByTestId('mm-config-slot-memory-extraction'))
+      .getByText('com_ui_mm_review_config_save')
+      .closest('button')!;
+    await userEvent.click(saveBtn);
+
+    // The open history re-fetches WITHOUT manual toggling (call #2) and the
+    // new revision renders immediately.
+    await waitFor(() => expect(mockMmPromptHistory).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByTestId('mm-config-history-entry-memory-extraction-1'),
+    ).toHaveTextContent('2026-01-02T00:00:00.000Z');
+  });
+
+  it('MM-58: a revision-sourced slot shows its default WITHOUT expanding history', async () => {
+    mockMmPrompts.mockResolvedValue({
+      prompts: [
+        { slot: 'memory-extraction', text: 'revised', source: 'revision', createdBy: 'user' },
+        { slot: 'agent-improvement', text: 'd', source: 'default' },
+        { slot: 'personal-learning', text: 'd', source: 'default' },
+      ],
+      overridable: true,
+    });
+    mockMmPromptHistory.mockResolvedValue({
+      slot: 'memory-extraction',
+      history: [
+        { slot: 'memory-extraction', text: 'the seed default', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
+        { slot: 'memory-extraction', text: 'revised', validFrom: '2026-01-01T00:00:00.000Z', seq: 1, createdBy: 'user' },
+      ],
+    });
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-region');
+
+    // History was NEVER expanded in this test, yet the prefetched oldest
+    // row renders as the default underneath the override.
+    const defaultBlock = await screen.findByTestId('mm-config-default-memory-extraction');
+    expect(defaultBlock).toHaveTextContent('the seed default');
+    expect(screen.queryByTestId('mm-config-default-unavailable-memory-extraction')).not.toBeInTheDocument();
+    expect(mockMmPromptHistory).toHaveBeenCalledWith('memory-extraction');
+  });
+
+  it('MM-58: prefs-unavailable renders an honest note per slot, never a fake switch', async () => {
+    mockMmPassPrefs.mockRejectedValue(new Error('boom'));
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-region');
+
+    for (const slot of SLOTS) {
+      const passKey = SLOT_PASS_KEY[slot];
+      const li = screen.getByTestId(`mm-config-slot-${slot}`);
+      // The pass row exists but carries the unavailable NOTE, not a control.
+      expect(within(li).getByText('com_ui_mm_review_config_passes_unavailable')).toBeInTheDocument();
+      expect(within(li).queryByTestId(`mm-config-pass-toggle-${passKey}`)).not.toBeInTheDocument();
+      expect(within(li).queryByRole('switch')).not.toBeInTheDocument();
     }
   });
 });
