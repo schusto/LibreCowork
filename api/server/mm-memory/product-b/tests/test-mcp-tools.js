@@ -53,6 +53,13 @@ function findAjv() {
     'mcp/kaneo/node_modules/ajv',
     'mcp/web-recipe/node_modules/ajv',
     'mcp/desktop-commander/node_modules/ajv',
+    // Fork-tree fallback: the fork's own node_modules carries ajv at the repo
+    // root (LibreCowork/node_modules/ajv). REPO_ROOT here is api/server, so the
+    // repo-root candidate is two levels up. Without this, findAjv returns null
+    // in the fork tree and the ajv schema test fails for environmental reasons
+    // (orchestrator verification 2026-12-14). The canonical tree has no fork
+    // node_modules; the candidate simply misses there, as before.
+    '../../node_modules/ajv',
   ]) candidates.push(path.join(REPO_ROOT, t));
   for (const c of candidates) {
     try {
