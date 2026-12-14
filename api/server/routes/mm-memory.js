@@ -617,6 +617,44 @@ router.post('/rebuild', ...authed, async (req, res) => {
   }
 });
 
+// ── config surface (card MM-40 / UI-4) ───────────────────────────────────────
+// Read-only deployment-config surfacing: NO module behavior change. The
+// per-pass toggles mirror the ingest loop's own resolution exactly
+// (product-b/ingest-loop.js: passesCfg[key] !== false, default true), and
+// defaultsProvenance mirrors admin-defaults.js loadDefaults precedence:
+// a non-empty string under memory.mm.prompts.defaults[slot] (librechat.yaml)
+// is a 'yaml' default, otherwise the shipped text file is the default.
+// Deliberately NOT admin-gated: this is non-secret deployment metadata the
+// review UI renders for every user (no userId involved).
+
+router.get('/config', ...authed, async (req, res) => {
+  try {
+    const appConfig = req.config;
+    const mm = appConfig && appConfig.memory && appConfig.memory.mm;
+    if (!mm || !mm.enabled) {
+      return res.status(404).json({ error: 'MM memory module is not enabled' });
+    }
+    const ingestCfg = (mm.ingest && typeof mm.ingest.passes === 'object' && mm.ingest.passes) || {};
+    // Same default-true semantics as the ingest loop's toggle(): only an
+    // explicit false disables a pass.
+    const passes = {
+      extraction: ingestCfg.extraction !== false,
+      agentImprovement: ingestCfg.agentImprovement !== false,
+      personalLearning: ingestCfg.personalLearning !== false,
+    };
+    const defaultsCfg = (mm.prompts && typeof mm.prompts.defaults === 'object' && mm.prompts.defaults) || {};
+    const defaultsProvenance = {};
+    for (const slot of ['memory-extraction', 'agent-improvement', 'personal-learning']) {
+      const override = defaultsCfg[slot];
+      defaultsProvenance[slot] =
+        typeof override === 'string' && override.trim().length > 0 ? 'yaml' : 'file';
+    }
+    res.json({ passes, defaultsProvenance });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
 // ── prompt endpoints (card BE-1 / MM-38) ─────────────────────────────────────
 // Per-user prompt store over the three slots (memory-extraction,
 // agent-improvement, personal-learning). userId always comes from the

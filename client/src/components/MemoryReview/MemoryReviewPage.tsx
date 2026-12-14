@@ -4,13 +4,15 @@ import { Button, Spinner } from '@librechat/client';
 import { useDocumentTitle, useLocalize } from '~/hooks';
 import MMReviewPanel from './MMReviewPanel';
 import DetailRegion from './DetailRegion';
+import ConfigRegion from './ConfigRegion';
 import { mmState, MMPage } from './api';
 
 /**
  * The routed MM review surface (/memory-review): a three-region shell.
  *
- * The left (prompts/config) region is a placeholder until MM-40 lands. The
- * right region renders the selection contract: clicking a table row in the
+ * The left (prompts/config) region is ConfigRegion (MM-40 / UI-4): the three
+ * prompt slots, per-pass deployment toggles and the admin rebuild action.
+ * The right region renders the selection contract: clicking a table row in the
  * center panel sets the selected page and the right region shows
  * DetailRegion (MM-37): assumption cards, lifecycle actions, ledger rows.
  * After any resolve inside DetailRegion, onResolved bumps refreshKey which
@@ -96,12 +98,9 @@ export default function MemoryReviewPage() {
       data-testid="memory-review-page"
       className="bg-surface-canvas grid h-full w-full grid-cols-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(220px,1fr)_minmax(0,2.5fr)_minmax(220px,1fr)]"
     >
-      {/* Left: prompts / configuration (placeholder until MM-40) */}
+      {/* Left: prompts / configuration (MM-40 / UI-4) */}
       <section aria-label={localize('com_ui_mm_review_prompts_title')} className="min-h-0">
-        <RegionPlaceholder
-          title={localize('com_ui_mm_review_prompts_title')}
-          body={localize('com_ui_mm_review_prompts_body')}
-        />
+        <ConfigRegion />
       </section>
 
       {/* Center: the review panel; row clicks drive the right region */}

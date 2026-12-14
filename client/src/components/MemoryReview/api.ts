@@ -125,6 +125,97 @@ export const mmIngest = (body: {
   dryRun: boolean;
 }> => request.post('/api/mm-memory/ingest', body);
 
+// ── prompts / config surface (card MM-40 / UI-4) ─────────────────────────────
+
+/** The three prompt slots the module knows (prompt-store SLOTS). */
+export type MMPromptSlot = 'memory-extraction' | 'agent-improvement' | 'personal-learning';
+
+export interface MMPromptEntry {
+  slot: MMPromptSlot | string;
+  text: string;
+  /** 'revision' means a user/admin revision supersedes the default. */
+  source: 'default' | 'revision';
+  createdBy?: string;
+  validFrom?: string | null;
+  [key: string]: unknown;
+}
+
+/** GET /api/mm-memory/prompts — `overridable` IS the adminEditable flag. */
+export interface MMPromptsResponse {
+  prompts: MMPromptEntry[];
+  overridable: boolean;
+}
+
+/** A stored revision row (prompt-store doc shape: seq-ordered, oldest first
+ *  from getHistory). The seq-0 'seed' row IS the default text. */
+export interface MMPromptRevision {
+  slot?: string;
+  text: string;
+  validFrom: string;
+  seq: number;
+  createdBy: 'seed' | 'admin' | 'user' | string;
+  [key: string]: unknown;
+}
+
+export interface MMPromptSlotLabelKey {
+  slot: MMPromptSlot | string;
+}
+
+/** GET /api/mm-memory/config — read-only deployment config (MM-40). */
+export interface MMConfigResponse {
+  passes: { extraction: boolean; agentImprovement: boolean; personalLearning: boolean };
+  defaultsProvenance: Record<string, 'file' | 'yaml'>;
+}
+
+/** POST /api/mm-memory/rebuild { mode: 'estimate' } response. */
+export interface MMRebuildEstimate {
+  mode: 'estimate';
+  scope: 'user' | 'all';
+  users: number;
+  totals: {
+    conversations: number;
+    estimated_new_calls: number;
+    estimated_input_tokens: number;
+    estimated_output_tokens: number;
+    estimated_total_tokens: number;
+  };
+  plans: unknown;
+  requires_confirmation: boolean;
+  note: string;
+}
+
+/** POST /api/mm-memory/rebuild { confirm: true } run summary (per-user rows). */
+export interface MMRebuildSummary {
+  status: string;
+  mode: 'run';
+  users: Array<{
+    userId: string;
+    conversations: number;
+    proposals: number;
+    persisted: number;
+    failedRows: number;
+    pointersReStamped: number;
+  }>;
+  meter: unknown;
+  note: string;
+}
+
+export const mmPrompts = (): Promise<MMPromptsResponse> => request.get('/api/mm-memory/prompts');
+
+export const mmPromptHistory = (slot: string): Promise<{ slot: string; history: MMPromptRevision[] }> =>
+  request.get(`/api/mm-memory/prompts/${encodeURIComponent(slot)}/history`);
+
+export const mmPromptSave = (slot: string, text: string): Promise<{ revision: MMPromptRevision }> =>
+  request.post(`/api/mm-memory/prompts/${encodeURIComponent(slot)}`, { text });
+
+export const mmConfig = (): Promise<MMConfigResponse> => request.get('/api/mm-memory/config');
+
+export const mmRebuildEstimate = (): Promise<MMRebuildEstimate> =>
+  request.post('/api/mm-memory/rebuild', { mode: 'estimate' });
+
+export const mmRebuildRun = (): Promise<MMRebuildSummary> =>
+  request.post('/api/mm-memory/rebuild', { confirm: true });
+
 export const mmResolve = (body: {
   id?: string;
   slug?: string;

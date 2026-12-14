@@ -61,6 +61,13 @@ jest.mock('../DetailRegion', () => ({
       </div>
     ) : null,
 }));
+/** ConfigRegion is mocked to a minimal stand-in exposing its region testid,
+ *  so the page-level left-region contract is tested without loading the real
+ *  component (covered by ConfigRegion.spec). */
+jest.mock('../ConfigRegion', () => ({
+  __esModule: true,
+  default: () => <div data-testid="mm-config-region" />,
+}));
 jest.mock('@librechat/client', () => ({
   Spinner: () => <div data-testid="spinner" />,
   Button: ({
@@ -93,9 +100,8 @@ describe('MemoryReviewPage shell', () => {
 
     expect(await screen.findByTestId('memory-review-page')).toBeInTheDocument();
     expect(screen.getByTestId('mm-review-panel')).toBeInTheDocument();
-    /** Left: prompts/config placeholder, right: detail/lifecycle placeholder. */
-    expect(screen.getByText('com_ui_mm_review_prompts_title')).toBeInTheDocument();
-    expect(screen.getByText('com_ui_mm_review_prompts_body')).toBeInTheDocument();
+    /** Left: the MM-40 config region, right: detail/lifecycle placeholder. */
+    expect(screen.getByTestId('mm-config-region')).toBeInTheDocument();
     expect(screen.getByText('com_ui_mm_review_detail_title')).toBeInTheDocument();
     /** Before any selection the right region shows the plain placeholder. */
     expect(screen.queryByTestId('mm-detail-region')).not.toBeInTheDocument();
