@@ -24,8 +24,11 @@ jest.mock('../api', () => ({
   mmRebuildEstimate: jest.fn(),
   mmRebuildRun: jest.fn(),
 }));
+/** TooltipAnchor stand-in: renders the anchor (the child of `render`) as-is so
+ *  the help buttons stay real, focusable buttons under test. */
 jest.mock('@librechat/client', () => ({
   Spinner: () => <div data-testid="spinner" />,
+  TooltipAnchor: ({ render }: { render: React.ReactElement }) => render,
   Button: ({
     children,
     onClick,
@@ -379,5 +382,27 @@ describe('ConfigRegion', () => {
     await userEvent.click(screen.getByTestId('mm-config-history-toggle-memory-extraction'));
     expect(await screen.findByTestId('mm-config-default-unavailable-memory-extraction')).toBeInTheDocument();
     expect(screen.queryByTestId('mm-config-default-memory-extraction')).not.toBeInTheDocument();
+  });
+
+  it('renders keyboard-reachable help buttons for each pass toggle (MM-49 / UI-5c)', async () => {
+    setRole('ADMIN');
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-pass-extraction');
+
+    /** One help button per pass, plus the rebuild help: all real buttons with
+     *  a help aria-label, so getAllByRole('button', { name: /help/i }) sees
+     *  them and they are keyboard-reachable by construction. */
+    const helpButtons = screen.getAllByRole('button', { name: /help/i });
+    expect(helpButtons.length).toBeGreaterThan(0);
+    for (const passKey of ['extraction', 'agentImprovement', 'personalLearning']) {
+      expect(screen.getByTestId(`mm-config-pass-help-${passKey}`)).toBeInTheDocument();
+    }
+    // Rebuild section help exists for admins.
+    expect(screen.getByTestId('mm-config-rebuild-help')).toBeInTheDocument();
+    // Every help control is a focusable <button>, not a decorative span.
+    for (const btn of helpButtons) {
+      expect(btn.tagName).toBe('BUTTON');
+      expect(btn).not.toBeDisabled();
+    }
   });
 });

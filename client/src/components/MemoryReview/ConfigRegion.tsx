@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
-import { Button, Spinner } from '@librechat/client';
+import { AlertCircle, ChevronDown, ChevronRight, CircleHelp } from 'lucide-react';
+import { Button, Spinner, TooltipAnchor } from '@librechat/client';
 import { SystemRoles } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks/useLocalize';
 import { useLocalize, useAuthContext } from '~/hooks';
@@ -71,6 +71,13 @@ const PASS_LABEL_KEY: Record<string, TranslationKeys> = {
   extraction: 'com_ui_mm_review_config_pass_extraction',
   agentImprovement: 'com_ui_mm_review_config_pass_agent_improvement',
   personalLearning: 'com_ui_mm_review_config_pass_personal_learning',
+};
+
+/** Pass key -> i18n help-popup key (MM-49 / UI-5c). */
+const PASS_HELP_KEY: Record<string, TranslationKeys> = {
+  extraction: 'com_ui_mm_review_help_pass_extraction',
+  agentImprovement: 'com_ui_mm_review_help_pass_agent_improvement',
+  personalLearning: 'com_ui_mm_review_help_pass_personal_learning',
 };
 
 type LoadPhase = 'loading' | 'ready' | 'error';
@@ -503,6 +510,22 @@ export default function ConfigRegion() {
                 >
                   <span className="text-text-primary text-xs">{localize(labelKey)}</span>
                   <span className="flex items-center gap-1.5">
+                    <TooltipAnchor
+                      description={localize(PASS_HELP_KEY[passKey])}
+                      side="top"
+                      render={
+                        <button
+                          type="button"
+                          className="text-text-secondary hover:text-text-primary rounded p-0.5"
+                          aria-label={localize('com_ui_mm_review_help_aria', {
+                            target: localize(labelKey),
+                          })}
+                          data-testid={`mm-config-pass-help-${passKey}`}
+                        >
+                          <CircleHelp className="size-3.5" aria-hidden="true" />
+                        </button>
+                      }
+                    />
                     {locked && (
                       <span
                         data-testid={`mm-config-pass-admin-${passKey}`}
@@ -561,9 +584,27 @@ export default function ConfigRegion() {
       {/* ── Rebuild (BE-7): admin-only, estimate-first ── */}
       {isAdmin && (
         <div className="border-border-light rounded-md border p-2" data-testid="mm-config-rebuild">
-          <h4 className="text-text-primary text-sm font-medium">
-            {localize('com_ui_mm_review_config_rebuild_title')}
-          </h4>
+          <div className="flex items-start gap-1.5">
+            <h4 className="text-text-primary text-sm font-medium">
+              {localize('com_ui_mm_review_config_rebuild_title')}
+            </h4>
+            <TooltipAnchor
+              description={localize('com_ui_mm_review_help_rebuild')}
+              side="top"
+              render={
+                <button
+                  type="button"
+                  className="text-text-secondary hover:text-text-primary rounded p-0.5"
+                  aria-label={localize('com_ui_mm_review_help_aria', {
+                    target: localize('com_ui_mm_review_config_rebuild_title'),
+                  })}
+                  data-testid="mm-config-rebuild-help"
+                >
+                  <CircleHelp className="size-3.5" aria-hidden="true" />
+                </button>
+              }
+            />
+          </div>
           <p className="text-text-secondary mt-1 text-xs">{localize('com_ui_mm_review_config_rebuild_note')}</p>
 
           {rebuildError && (

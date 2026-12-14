@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, useToastContext } from '@librechat/client';
+import { Button, TooltipAnchor, useToastContext } from '@librechat/client';
+import { CircleHelp } from 'lucide-react';
 import { mmAssumptions, mmResolve, MMAssumption } from './api';
 import { useLocalize } from '~/hooks';
 
@@ -96,7 +97,30 @@ export default function AssumptionsQueue({
   }
 
   return (
-    <ul className="space-y-2 p-3">
+    <div>
+      {/* Queue help (MM-49 / UI-5c): one (?) explaining what the queue is. */}
+      <div className="flex items-center gap-1 px-3 pt-2">
+        <span className="text-text-secondary text-xs font-medium">
+          {localize('com_ui_mm_review_assumptions_title', { count: items.length })}
+        </span>
+        <TooltipAnchor
+          description={localize('com_ui_mm_review_help_assumptions')}
+          side="top"
+          render={
+            <button
+              type="button"
+              className="text-text-secondary hover:text-text-primary rounded p-0.5"
+              aria-label={localize('com_ui_mm_review_help_aria', {
+                target: localize('com_ui_mm_review_assumptions_title'),
+              })}
+              data-testid="mm-assumptions-help"
+            >
+              <CircleHelp className="size-3.5" aria-hidden="true" />
+            </button>
+          }
+        />
+      </div>
+      <ul className="space-y-2 p-3">
       {items.map((a) => {
         const k = keyOf(a);
         const text = (a.text as string) || (a.statement as string) || k;
@@ -162,6 +186,7 @@ export default function AssumptionsQueue({
           </li>
         );
       })}
-    </ul>
+      </ul>
+    </div>
   );
 }

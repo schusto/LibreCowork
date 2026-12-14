@@ -1,6 +1,14 @@
 import { useMemo, useState, useEffect, useId, useCallback, useRef } from 'react';
 import { Button, FilterInput, TooltipAnchor, useToastContext } from '@librechat/client';
-import { Search, RefreshCw, Download, AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
+import {
+  Search,
+  RefreshCw,
+  Download,
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import { mmState, mmPages, mmSearch, mmIngest, MMPage, MMSearchHit, MMState } from './api';
@@ -121,6 +129,29 @@ function LifecycleChip({
     >
       {localize(`com_ui_mm_review_lifecycle_${value}` as TranslationKeys)} ({count})
     </button>
+  );
+}
+
+/** Small (?) help control (MM-49 / UI-5c): a real focusable button wrapped in
+ *  the repo's TooltipAnchor, so hover AND keyboard focus both reveal the copy.
+ *  Usage pattern mirrors the header icon tooltips below. */
+function HelpButton({ helpKey, targetKey }: { helpKey: TranslationKeys; targetKey: TranslationKeys }) {
+  const localize = useLocalize();
+  return (
+    <TooltipAnchor
+      description={localize(helpKey)}
+      side="top"
+      render={
+        <button
+          type="button"
+          className="text-text-secondary hover:text-text-primary rounded p-0.5"
+          aria-label={localize('com_ui_mm_review_help_aria', { target: localize(targetKey) })}
+          data-testid={`mm-help-${helpKey}`}
+        >
+          <CircleHelp className="size-3.5" aria-hidden="true" />
+        </button>
+      }
+    />
   );
 }
 
@@ -447,6 +478,10 @@ export default function MMReviewPanel({
               </option>
             ))}
           </select>
+          <HelpButton
+            helpKey="com_ui_mm_review_help_filters"
+            targetKey="com_ui_mm_review_status_filter"
+          />
           <span className="text-text-secondary ms-auto text-xs">
             {searchHits
               ? localize('com_ui_mm_review_hits', { count: displayed.length })
@@ -468,6 +503,10 @@ export default function MMReviewPanel({
               onToggle={(value) => setLifecycleFilter((cur) => (cur === value ? '' : value))}
             />
           ))}
+          <HelpButton
+            helpKey="com_ui_mm_review_help_legend"
+            targetKey="com_ui_mm_review_legend_group"
+          />
         </div>
       </PanelHeader>
 
