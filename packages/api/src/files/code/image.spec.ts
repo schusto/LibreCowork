@@ -416,4 +416,24 @@ describe('buildSandboxImageReaderCode', () => {
       chunk: 48,
     });
   });
+
+  it('is a single-quoted python3 -c script, never a heredoc (COW-82)', () => {
+    /* The blocked-command check in front of /exec parses command text with
+     * a bash parser that refuses heredoc-shaped commands, so a heredoc
+     * reader never ran. The reader must stay a single-quoted python3 -c
+     * script: no "<<" redirection, exactly two single quotes (the shell
+     * word delimiters), and no single quote in the Python body, which
+     * would terminate the shell word early. */
+    const code = buildSandboxImageReaderCode({
+      filePath: '/mnt/data/photo.png',
+      limit: 1024,
+      offset: 0,
+      chunkBytes: 48,
+    });
+
+    expect(code.startsWith("python3 -c '")).toBe(true);
+    expect(code).not.toContain('<<');
+    expect(code.split("'").length - 1).toBe(2);
+    expect(code.trimEnd().endsWith("'"));
+  });
 });

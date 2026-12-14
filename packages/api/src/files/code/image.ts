@@ -168,6 +168,14 @@ export function narrowSandboxImageChunkBytes(
  * a single JSON line the transport hands back as a {@link SandboxImageChunk}.
  * The parameters travel base64-encoded so neither the path nor the numbers
  * are interpolated into shell syntax.
+ *
+ * The command is a single-quoted `python3 -c` script, NOT a heredoc: the
+ * blocked-command check in front of `/exec` parses the command text with a
+ * bash parser that refuses heredoc-shaped commands ("expected ')' to close
+ * subshell"), so a heredoc reader never ran at all (COW-82). Every string
+ * literal in the script is double-quoted so the whole body can sit inside
+ * one single-quoted shell word; the only interpolated value is the
+ * base64 payload, which is alphanumeric and safe inside single quotes.
  */
 export function buildSandboxImageReaderCode(params: {
   filePath: string;
@@ -185,36 +193,34 @@ export function buildSandboxImageReaderCode(params: {
     'utf8',
   ).toString('base64');
   return [
-    "python3 - <<'PY'",
-    'import base64, json, os, stat',
+    `python3 -c 'import base64, json, os, stat`,
     `payload = ${JSON.stringify(payload)}`,
-    "data = json.loads(base64.b64decode(payload).decode('utf-8'))",
-    "p = data['file_path']",
-    "limit = data['limit']",
-    "offset = data['offset']",
-    "chunk = data['chunk']",
-    'try:',
-    '    st = os.stat(p)',
-    'except OSError as e:',
-    '    print(json.dumps({"error": str(e)}))',
-    '    raise SystemExit(0)',
+    `data = json.loads(base64.b64decode(payload).decode("utf-8"))`,
+    `p = data["file_path"]`,
+    `limit = data["limit"]`,
+    `offset = data["offset"]`,
+    `chunk = data["chunk"]`,
+    `try:`,
+    `    st = os.stat(p)`,
+    `except OSError as e:`,
+    `    print(json.dumps({"error": str(e)}))`,
+    `    raise SystemExit(0)`,
     // Reject FIFOs, sockets, and device files (e.g. a symlink to /dev/zero):
     // os.stat can report a small/zero size while an unbounded read blocks or
     // streams forever until the request times out.
-    'if not stat.S_ISREG(st.st_mode):',
-    '    print(json.dumps({"error": "not a regular file"}))',
-    '    raise SystemExit(0)',
-    'if st.st_size > limit:',
-    '    print(json.dumps({"too_large": True, "bytes": st.st_size}))',
-    '    raise SystemExit(0)',
+    `if not stat.S_ISREG(st.st_mode):`,
+    `    print(json.dumps({"error": "not a regular file"}))`,
+    `    raise SystemExit(0)`,
+    `if st.st_size > limit:`,
+    `    print(json.dumps({"too_large": True, "bytes": st.st_size}))`,
+    `    raise SystemExit(0)`,
     // Read only this window. The whole base64 payload cannot be emitted in
     // one shot: the runner caps stdout at SANDBOX_OUTPUT_MAX_SIZE and
     // SIGKILLs the job on overflow, which truncates the JSON mid-string.
-    "with open(p, 'rb') as f:",
-    '    f.seek(offset)',
-    '    raw = f.read(chunk)',
-    'print(json.dumps({"total": st.st_size, "n": len(raw), "b64": base64.b64encode(raw).decode("ascii")}))',
-    'PY',
+    `with open(p, "rb") as f:`,
+    `    f.seek(offset)`,
+    `    raw = f.read(chunk)`,
+    `print(json.dumps({"total": st.st_size, "n": len(raw), "b64": base64.b64encode(raw).decode("ascii")}))'`,
   ].join('\n');
 }
 
