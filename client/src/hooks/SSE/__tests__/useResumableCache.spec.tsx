@@ -88,5 +88,8 @@ describe('useResumableCache - optimistic active-jobs writers preserve waitingInp
 
     const cached = queryClient.getQueryData<ActiveJobsResponse>(activeJobsKey);
     expect(cached?.activeJobIds).not.toContain('waiting-1');
+    /* The waiting id must also be cleared: leaving it in waitingInputIds keeps the
+       tab-badge count inflated after the waiting job finishes (COW-84 bug). */
+    expect(cached?.waitingInputIds).not.toContain('waiting-1');
   });
 });

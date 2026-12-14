@@ -56,7 +56,9 @@ export default function useResumableCache(
     (jobId: string) => {
       queryClient.setQueryData<ActiveJobsResponse>([QueryKeys.activeJobs], (old) => ({
         activeJobIds: (old?.activeJobIds ?? []).filter((id) => id !== jobId),
-        waitingInputIds: old?.waitingInputIds,
+        /* Also drop the id from waitingInputIds: when the waiting job itself finishes,
+           its id must not linger and keep the tab-badge count inflated (COW-84 bug). */
+        waitingInputIds: (old?.waitingInputIds ?? []).filter((id) => id !== jobId),
       }));
     },
     [queryClient],
