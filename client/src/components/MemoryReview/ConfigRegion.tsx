@@ -645,11 +645,12 @@ export default function ConfigRegion() {
                   >
                     {localize('com_ui_mm_review_config_save')}
                   </Button>
-                  {/* MM-58: help at the editor, same i18n keys as the pass
-                      toggle's help popup, right next to the Save button. */}
+                  {/* MM-62 (UI-13): the Save-row (?) carries the no-rebuild
+                      disclosure (NEW key), not the frozen MM-49 pass help the
+                      toggle's (?) already shows. The duplicate is gone. */}
                   {passKey && (
                     <TooltipAnchor
-                      description={localize(PASS_HELP_KEY[passKey])}
+                      description={localize('com_ui_mm_review_config_save_help')}
                       side="top"
                       render={
                         <button

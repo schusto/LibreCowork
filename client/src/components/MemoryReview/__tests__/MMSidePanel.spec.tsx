@@ -34,6 +34,12 @@ jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,
   useDocumentTitle: () => {},
 }));
+/** MM-61: the panel's "Open full review" link uses useNavigate; mock it so
+ *  the spec can assert the navigation target without a router. */
+const mockNavigate = jest.fn();
+jest.mock('react-router-dom', () => ({
+  useNavigate: () => mockNavigate,
+}));
 
 const mockMmState = mmState as jest.Mock;
 
@@ -80,5 +86,30 @@ describe('MMSidePanel (left-panel MM config region, MM-59)', () => {
 
     expect(await screen.findByTestId('mm-config-region')).toBeInTheDocument();
     expect(mockMmState).toHaveBeenCalledTimes(1);
+  });
+
+  /** MM-61 (UI-12): the routed /memory-review page was orphaned by the MM-59
+   *  move; the panel must carry an explicit path to the full review surface. */
+  it('MM-61: renders an "Open full review" link in the ready state that navigates to /memory-review', async () => {
+    mockMmState.mockResolvedValue({});
+    render(<MMSidePanel />);
+
+    await screen.findByTestId('mm-config-region');
+    const link = screen.getByTestId('mm-open-full-review');
+    expect(link).toBeInTheDocument();
+    expect(link).toHaveTextContent('com_ui_mm_review_open_full_review');
+
+    await userEvent.click(link);
+    expect(mockNavigate).toHaveBeenCalledWith('/memory-review');
+  });
+
+  it('MM-61: renders the "Open full review" link in the disabled state too', async () => {
+    mockMmState.mockRejectedValue(
+      Object.assign(new Error('Not Found'), { response: { status: 404 } }),
+    );
+    render(<MMSidePanel />);
+
+    await screen.findByText('com_ui_mm_review_disabled_title');
+    expect(screen.getByTestId('mm-open-full-review')).toBeInTheDocument();
   });
 });

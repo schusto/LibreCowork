@@ -596,7 +596,7 @@ describe('ConfigRegion', () => {
     }
   });
 
-  it('MM-58: each editor help button renders the SAME help key as its slot toggle', async () => {
+  it('MM-62: each editor help button shows the no-rebuild disclosure, not the frozen pass help (UI-13)', async () => {
     mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: true });
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
@@ -606,12 +606,15 @@ describe('ConfigRegion', () => {
       const passKey = SLOT_PASS_KEY[slot];
       const editorHelp = screen.getByTestId(`mm-config-editor-help-${slot}`);
       const toggleHelp = screen.getByTestId(`mm-config-pass-help-${passKey}`);
-      // useLocalize returns the raw key, so both popups must carry the
-      // identical com_ui_mm_review_help_pass_* description string.
-      const helpKey = PASS_HELP_KEY[passKey];
-      expect(editorHelp.closest('span[title]')).toHaveAttribute('title', helpKey);
-      expect(toggleHelp.closest('span[title]')).toHaveAttribute('title', helpKey);
+      // MM-62: the Save-row (?) carries the NEW save-revision disclosure key;
+      // the toggle's (?) keeps the frozen MM-49 pass help text. The duplicate
+      // is gone: the two popups must differ.
       expect(editorHelp.closest('span[title]')).toHaveAttribute(
+        'title',
+        'com_ui_mm_review_config_save_help',
+      );
+      expect(toggleHelp.closest('span[title]')).toHaveAttribute('title', PASS_HELP_KEY[passKey]);
+      expect(editorHelp.closest('span[title]')).not.toHaveAttribute(
         'title',
         toggleHelp.closest('span[title]')!.getAttribute('title')!,
       );
