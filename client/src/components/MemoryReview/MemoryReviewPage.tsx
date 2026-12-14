@@ -85,7 +85,7 @@ export default function MemoryReviewPage() {
           <p className="text-text-secondary text-sm">
             {localize('com_ui_mm_review_disabled_body')}
           </p>
-          <Button variant="outline" size="sm" onClick={probe}>
+          <Button variant="outline" size="sm" className="border-border-medium" onClick={probe}>
             {localize('com_ui_mm_review_retry')}
           </Button>
         </div>
@@ -96,7 +96,7 @@ export default function MemoryReviewPage() {
   return (
     <div
       data-testid="memory-review-page"
-      className="bg-surface-canvas grid h-full w-full grid-cols-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(0,2.5fr)_minmax(220px,1fr)]"
+      className="bg-surface-canvas text-text-primary grid h-full w-full grid-cols-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(0,2.5fr)_minmax(220px,1fr)]"
     >
       {/* Center: the review panel; row clicks drive the right region */}
       <section aria-label={localize('com_ui_mm_review')} className="min-h-0 overflow-hidden">

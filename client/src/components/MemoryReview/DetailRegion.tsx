@@ -335,7 +335,7 @@ export default function DetailRegion({
             {localize('com_ui_mm_review_detail_load_failed')}
           </p>
           {error && <p className="text-text-secondary mt-1 text-xs">{error}</p>}
-          <Button size="sm" variant="outline" className="mt-2" onClick={load}>
+          <Button size="sm" variant="outline" className="border-border-medium mt-2" onClick={load}>
             {localize('com_ui_mm_review_retry')}
           </Button>
         </div>
@@ -350,7 +350,7 @@ export default function DetailRegion({
           )}
 
           {/* Assumption detail cards */}
-          <ul className="space-y-3">
+          <ul className="text-text-primary space-y-3">
             {data.assumptions.map((a) => {
               const key = keyOf(a);
               const row = rowForAssumption(a);
@@ -364,14 +364,14 @@ export default function DetailRegion({
                   data-testid={`mm-assumption-card-${key}`}
                   className="border-border-medium rounded-md border p-2"
                 >
-                  <p className="text-sm">{statement}</p>
+                  <p className="text-text-primary text-sm">{statement}</p>
 
                   {/* kind + lifecycle chip */}
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="text-text-secondary">
                       {localize('com_ui_mm_review_detail_kind')}
                     </span>
-                    <span className="bg-surface-hover rounded-full px-1.5 py-0.5">
+                    <span className="bg-surface-hover text-text-primary rounded-full px-1.5 py-0.5">
                       {localize('com_ui_mm_review_detail_kind_assumption')}
                     </span>
                     <span className="text-text-secondary">
@@ -379,7 +379,7 @@ export default function DetailRegion({
                     </span>
                     <span
                       data-testid={`mm-lifecycle-chip-${a.lifecycle ?? 'unknown'}`}
-                      className="bg-surface-hover rounded-full px-1.5 py-0.5"
+                      className="bg-surface-hover text-text-primary rounded-full px-1.5 py-0.5"
                     >
                       {a.lifecycle ?? '—'}
                     </span>
@@ -469,6 +469,7 @@ export default function DetailRegion({
                     <Button
                       size="sm"
                       variant="outline"
+                      className="border-border-medium"
                       disabled={busy}
                       data-testid={`mm-confirm-${key}`}
                       onClick={() => act(a, 'confirm', quote ? { quote } : undefined)}
@@ -478,6 +479,7 @@ export default function DetailRegion({
                     <Button
                       size="sm"
                       variant="outline"
+                      className="border-border-medium"
                       disabled={busy}
                       data-testid={`mm-reject-${key}`}
                       onClick={() => patchUi(key, { confirmingReject: !cardUi.confirmingReject })}
@@ -487,6 +489,7 @@ export default function DetailRegion({
                     <Button
                       size="sm"
                       variant="outline"
+                      className="border-border-medium"
                       disabled={busy}
                       data-testid={`mm-correct-${key}`}
                       // MM-52: open the editor pre-filled with the current
@@ -504,6 +507,7 @@ export default function DetailRegion({
                     <Button
                       size="sm"
                       variant="outline"
+                      className="border-border-medium"
                       disabled={busy}
                       data-testid={`mm-refile-${key}`}
                       // MM-52: opening the panel also opens the ranked
@@ -718,7 +722,7 @@ export default function DetailRegion({
                                   });
                                 }}
                               >
-                                <span className="truncate">{sug.subject}</span>
+                                <span className="text-text-primary truncate">{sug.subject}</span>
                                 {sug.current && (
                                   <span className="text-text-secondary shrink-0 text-[10px] uppercase">
                                     {localize('com_ui_mm_review_detail_refile_suggestion_current')}
@@ -772,7 +776,7 @@ export default function DetailRegion({
               <h4 className="text-text-secondary text-xs font-medium">
                 {localize('com_ui_mm_review_detail_rows_title')}
               </h4>
-              <ul className="mt-1 space-y-1.5">
+              <ul className="text-text-primary mt-1 space-y-1.5">
                 {visibleRows.map((r) => {
                   const superseded = r.lifecycle === 'superseded';
                   const key = rowKey(r);
@@ -799,7 +803,7 @@ export default function DetailRegion({
                       </p>
                       <div className="text-text-secondary mt-0.5 flex flex-wrap items-center gap-1.5">
                         {r.lifecycle && (
-                          <span className="bg-surface-hover rounded-full px-1.5 py-0.5">
+                          <span className="bg-surface-hover text-text-primary rounded-full px-1.5 py-0.5">
                             {r.lifecycle}
                           </span>
                         )}
@@ -829,6 +833,7 @@ export default function DetailRegion({
                             <Button
                               size="sm"
                               variant="outline"
+                              className="border-border-medium"
                               disabled={busy}
                               data-testid={`mm-row-reject-${r.id}`}
                               onClick={() =>
@@ -840,6 +845,7 @@ export default function DetailRegion({
                             <Button
                               size="sm"
                               variant="outline"
+                              className="border-border-medium"
                               disabled={busy}
                               data-testid={`mm-row-supersede-${r.id}`}
                               onClick={() =>
@@ -854,6 +860,7 @@ export default function DetailRegion({
                             <Button
                               size="sm"
                               variant="outline"
+                              className="border-border-medium"
                               disabled={busy}
                               data-testid={`mm-row-move-${r.id}`}
                               onClick={() =>
@@ -1061,7 +1068,9 @@ export default function DetailRegion({
                                           });
                                         }}
                                       >
-                                        <span className="truncate">{sug.subject}</span>
+                                        <span className="text-text-primary truncate">
+                                          {sug.subject}
+                                        </span>
                                         {sug.current && (
                                           <span className="text-text-secondary shrink-0 text-[10px] uppercase">
                                             {localize(

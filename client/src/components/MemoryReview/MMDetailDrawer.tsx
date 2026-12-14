@@ -86,7 +86,9 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
       >
         <div className="mb-3 flex items-start justify-between">
           <div>
-            <h2 className="text-base font-semibold">{(page?.subject as string) || slug}</h2>
+            <h2 className="text-text-primary text-base font-semibold">
+              {(page?.subject as string) || slug}
+            </h2>
             <p className="text-text-secondary text-xs">{slug}</p>
           </div>
           <Button
@@ -104,12 +106,12 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
         {!loading && page && (
           <>
             <div className="mb-3 flex flex-wrap gap-1 text-xs">
-              <span className="bg-surface-hover rounded px-2 py-0.5">
+              <span className="bg-surface-hover text-text-primary rounded px-2 py-0.5">
                 {localize('com_ui_mm_review_drawer_status_label', {
                   value: (page.status as string) || '—',
                 })}
               </span>
-              <span className="bg-surface-hover rounded px-2 py-0.5">
+              <span className="bg-surface-hover text-text-primary rounded px-2 py-0.5">
                 {localize('com_ui_mm_review_drawer_lifecycle_label', {
                   value: (page.lifecycle as string) || '—',
                 })}
@@ -121,17 +123,25 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
               <Button
                 size="sm"
                 variant="outline"
+                className="border-border-medium"
                 disabled={busy}
                 onClick={() => resolve('confirm')}
               >
                 {localize('com_ui_mm_review_assumption_confirm')}
               </Button>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => resolve('reject')}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-border-medium"
+                disabled={busy}
+                onClick={() => resolve('reject')}
+              >
                 {localize('com_ui_mm_review_assumption_reject')}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
+                className="border-border-medium"
                 disabled={busy}
                 onClick={() => setCorrecting((v) => !v)}
               >
@@ -141,7 +151,10 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
 
             {correcting && (
               <div className="mb-4">
-                <label className="mb-1 block text-xs font-medium" htmlFor="mm-correct-text">
+                <label
+                  className="text-text-primary mb-1 block text-xs font-medium"
+                  htmlFor="mm-correct-text"
+                >
                   {localize('com_ui_mm_review_detail_correct_label')}
                 </label>
                 <textarea
@@ -165,7 +178,7 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
             <h3 className="text-text-secondary mb-1 text-xs font-semibold uppercase">
               {localize('com_ui_mm_review_drawer_facts_title')}
             </h3>
-            <ul className="mb-4 space-y-1">
+            <ul className="text-text-primary mb-4 space-y-1">
               {(page.facts ?? []).map((f, i) => (
                 <li key={i} className="bg-surface-hover rounded p-2 text-sm">
                   {(f.statement as string) || (f.lesson as string) || JSON.stringify(f)}
@@ -182,19 +195,19 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
             <h3 className="text-text-secondary mb-1 text-xs font-semibold uppercase">
               {localize('com_ui_mm_review_drawer_ledger_title', { count: rows.length })}
             </h3>
-            <ul className="space-y-1">
+            <ul className="text-text-primary space-y-1">
               {rows.map((r) => (
                 <li key={r.id} className="border-border-medium rounded border p-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-text-secondary font-mono">{r.id.slice(0, 8)}</span>
-                    <span>
+                    <span className="text-text-secondary">
                       {r.attested
                         ? localize('com_ui_mm_review_drawer_attested')
                         : localize('com_ui_mm_review_drawer_inferred')}
                       {r.lifecycle ? ` · ${r.lifecycle}` : ''}
                     </span>
                   </div>
-                  <div className="mt-0.5">
+                  <div className="text-text-primary mt-0.5">
                     {(r.lesson as string) || (r.statement as string) || r.kind || '—'}
                   </div>
                 </li>

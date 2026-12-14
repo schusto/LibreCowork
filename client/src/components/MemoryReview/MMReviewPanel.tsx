@@ -181,7 +181,7 @@ function PagesBody({
         <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
         <p className="text-text-primary text-sm">{localize('com_ui_mm_review_load_failed')}</p>
         <p className="text-text-secondary mt-1 text-xs">{loadError}</p>
-        <Button size="sm" variant="outline" className="mt-2" onClick={onRetry}>
+        <Button size="sm" variant="outline" className="border-border-medium mt-2" onClick={onRetry}>
           {localize('com_ui_mm_review_retry')}
         </Button>
       </div>
@@ -423,7 +423,7 @@ export default function MMReviewPanel({
           <Button
             size="sm"
             variant="outline"
-            className="shrink-0"
+            className="border-border-medium shrink-0"
             onClick={handleSearch}
             aria-label={localize('com_ui_mm_review_search_action')}
           >
@@ -593,15 +593,21 @@ export default function MMReviewPanel({
                   onClick={() => handleRowClick(p)}
                 >
                   <td className="py-1.5 pe-2">
-                    <span className="font-medium">{(p.subject as string) || p.slug}</span>
+                    <span className="text-text-primary font-medium">
+                      {(p.subject as string) || p.slug}
+                    </span>
                     <span className="text-text-secondary ms-1 text-xs">{p.slug}</span>
                   </td>
-                  <td className="py-1.5 pe-2 text-xs">{(p.status as string) || '—'}</td>
-                  <td className="py-1.5 pe-2 text-xs">{(p.lifecycle as string) || '—'}</td>
-                  <td className="py-1.5 pe-2 text-xs">
+                  <td className="text-text-secondary py-1.5 pe-2 text-xs">
+                    {(p.status as string) || '—'}
+                  </td>
+                  <td className="text-text-secondary py-1.5 pe-2 text-xs">
+                    {(p.lifecycle as string) || '—'}
+                  </td>
+                  <td className="text-text-secondary py-1.5 pe-2 text-xs">
                     {Array.isArray(p.facts) ? p.facts.length : 0}
                   </td>
-                  <td className="py-1.5 text-xs">
+                  <td className="text-text-secondary py-1.5 text-xs">
                     {localize(`com_ui_mm_review_staleness_${stalenessOf(p)}`)}
                   </td>
                 </tr>

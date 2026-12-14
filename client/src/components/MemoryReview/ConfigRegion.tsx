@@ -427,7 +427,7 @@ export default function ConfigRegion() {
         <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
         <p className="text-text-primary text-sm">{localize('com_ui_mm_review_config_load_failed')}</p>
         {error && <p className="text-text-secondary mt-1 text-xs">{error}</p>}
-        <Button size="sm" variant="outline" className="mt-2" onClick={load}>
+        <Button size="sm" variant="outline" className="border-border-medium mt-2" onClick={load}>
           {localize('com_ui_mm_review_retry')}
         </Button>
       </div>
@@ -762,7 +762,12 @@ export default function ConfigRegion() {
           )}
 
           {rebuildPhase === 'idle' && (
-            <Button size="sm" variant="outline" className="mt-2" onClick={startEstimate}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-border-medium mt-2"
+              onClick={startEstimate}
+            >
               {localize('com_ui_mm_review_config_rebuild')}
             </Button>
           )}
@@ -800,6 +805,7 @@ export default function ConfigRegion() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="border-border-medium"
                   onClick={() => {
                     setRebuildPhase('idle');
                     setEstimate(null);
