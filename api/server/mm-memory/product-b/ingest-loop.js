@@ -33,6 +33,13 @@
 // pass over it succeeded (no failed row, no pass error); pointers advance
 // under that same rule, per user.
 //
+// MM-58: the extraction call carries the per-user 'memory-extraction' prompt
+// hash in the memo key, same discipline as the BE-2 passes: editing the
+// extraction prompt (prompt-store appendRevision) rotates the key and
+// invalidates cached extraction verdicts. Resolved per user from the injected
+// promptStore; with no promptStore injected (pre-MM-39 wiring) the call
+// carries no promptHash and the key is byte-identical to before.
+//
 // MM-48: per-user ingestion pass preferences. The deployment config stays
 // the ADMIN CEILING; a user may opt out (or in) per pass on top of it. The
 // loop consults the effective state (ceiling AND user pref) per user via the
@@ -196,9 +203,20 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
           };
         }
       }
+      // MM-58: the extraction prompt identity for this user's memo key.
+      // No promptStore injected (pre-MM-39 wiring): undefined => the key is
+      // the pre-MM-58 construction, behaviour unchanged.
+      let extractionPromptHash;
+      if (promptStore) {
+        try {
+          extractionPromptHash = await promptStore.promptHash(uid, 'memory-extraction');
+        } catch (e) {
+          summary.errors.push({ userId: uid, error: `memory-extraction promptHash lookup failed: ${e.message}` });
+        }
+      }
       try {
         const turns = await ingestAdapter.readConversations({ userId: uid, usePointers: true });
-        const results = await ingestAdapter.proposeLessons({ modelLayer, userId: uid, conversations: turns });
+        const results = await ingestAdapter.proposeLessons({ modelLayer, userId: uid, conversations: turns, promptHash: extractionPromptHash });
 
         // proposeLessons DROPS deterministically-filtered conversations from
         // its results entirely (no batch, no reason). Re-apply the same filter

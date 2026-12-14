@@ -349,7 +349,7 @@ function createIngestAdapter(opts = {}) {
   // ── proposeLessons ─────────────────────────────────────────────────────────
 
   /**
-   * proposeLessons({ modelLayer, userId, conversations })
+   * proposeLessons({ modelLayer, userId, conversations, promptHash? })
    *   -> [{ batch: IngestionBatch, reason: string|null }]
    *
    * Groups the normalized turns by conversationId, applies the deterministic
@@ -360,6 +360,13 @@ function createIngestAdapter(opts = {}) {
    * contract-valid batch, but with ZERO proposals and a reason code
    * ('zero-llm-no-transport'). Honest default: no transport, no proposals.
    *
+   * promptHash (MM-58, OPTIONAL): the per-user 'memory-extraction' prompt
+   * identity, passed through to modelLayer.call so it joins the memo key
+   * (core/model.js memoKey). Same discipline as the BE-2 passes
+   * (ingest-passes.js) and rebuild.js: an edited extraction prompt must
+   * rotate the memo key and invalidate cached verdicts. Absent => the key is
+   * byte-identical to the pre-MM-58 construction (backward compatible).
+   *
    * With a transport: the verdict's proposals are mapped to contract-shaped
    * proposed rows, verification_status 'unverified' until attested.
    *
@@ -368,7 +375,7 @@ function createIngestAdapter(opts = {}) {
    * caller's job via store.appendRow.
    */
   async function proposeLessons(opts = {}) {
-    const { modelLayer, userId, conversations } = opts;
+    const { modelLayer, userId, conversations, promptHash } = opts;
     if (!modelLayer || typeof modelLayer.call !== 'function') {
       throw new Error('proposeLessons: modelLayer with a call() method is required');
     }
@@ -409,7 +416,7 @@ function createIngestAdapter(opts = {}) {
         verification: { quote_verified: false, verifier: 'none' },
       };
 
-      const { verdict } = await modelLayer.call('extraction', { input: shaped, userId });
+      const { verdict } = await modelLayer.call('extraction', { input: shaped, userId, promptHash });
 
       let reason = null;
       if (verdict && verdict.disabled) {

@@ -82,8 +82,8 @@ function stubTransport() {
   return {
     calls,
     countFor: (tier) => calls.filter((c) => c.tier === tier).length,
-    async call({ tier, model, input }) {
-      calls.push({ tier, model, input });
+    async call({ tier, model, input, key }) {
+      calls.push({ tier, model, input, key });
       if (tier === 'extraction') {
         return {
           verdict: { verdict: 'ok', proposals: [{ lesson: 'User requires the build to be verified before a fix is claimed.', kind: 'preference', quote: Q_PREFERENCE, scope: 'collaboration' }] },
@@ -377,6 +377,81 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const personalCalls = t6.calls.filter((c) => c.tier === 'personal').length;
     assert.strictEqual(personalCalls, 2, `personal tier called again after the prompt edit (got ${personalCalls})`);
     assert.strictEqual(t6.calls.length, afterFirst + 1, 'only the personal-tier input changed');
+  });
+
+  // ── MM-58: extraction-prompt edit must invalidate cached extraction verdicts ──
+
+  await test('MM-58: extraction memo key carries the memory-extraction promptHash and rotates on appendRevision', async () => {
+    // Fresh user + conversation: this test edits a prompt, so it runs on its
+    // own user (USER_A's revision trail is asserted by other tests).
+    const USER_D = 'b9-synthetic-d';
+    await libDb.collection('conversations').insertOne(convoDoc(USER_D, 'conv-d-memo'));
+    await libDb.collection('messages').insertMany(
+      momentConvoMessages('conv-d-memo').map((m) => Object.assign({}, m, { conversationId: 'conv-d-memo', messageId: m.messageId.replace('conv-a-moment', 'conv-d-memo') })),
+    );
+    await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
+
+    // ONE model layer (default in-memory memo) across all three runs: the
+    // memo must survive the runs, and the edited prompt must miss it.
+    const t9 = stubTransport();
+    const layer9 = createModelLayer({ transport: t9, tiers: ALL_TIERS });
+    const loop9 = createIngestionLoop({
+      store, modelLayer: layer9, ingestAdapter: adapter, promptStore,
+      passes: {
+        agentImprovementPass: passesMod.createAgentImprovementPass({ promptStore }),
+        personalLearningPass: passesMod.createPersonalLearningPass({ promptStore }),
+        runDistillSubPass: passesMod.runDistillSubPass,
+      },
+    });
+
+    // Hash H1: the effective 'memory-extraction' prompt BEFORE any edit.
+    const h1 = await promptStore.promptHash(USER_D, 'memory-extraction');
+
+    // Run 1: every verdict (extraction included) is memoised under its key.
+    await loop9.runPass({ userIds: [USER_D] });
+    const ext1 = t9.calls.filter((c) => c.tier === 'extraction');
+    assert.strictEqual(ext1.length, 1, `one extraction call in run 1 (got ${ext1.length})`);
+    assert.ok(ext1[0].key, 'the transport received the memo key');
+    const keyH1 = ext1[0].key;
+    const callsAfterRun1 = t9.calls.length;
+
+    // Run 2, prompts UNCHANGED, SAME layer (same memo): every verdict must
+    // be a memo HIT (zero new transport calls, zero new LLM calls, the
+    // meter counts the cache hits).
+    // Run 2 re-reads the SAME conversation (pointers rewound, like every
+    // other memo test in this suite): identical input + unchanged prompt =>
+    // every verdict must be a memo HIT (zero transport calls, meter counts
+    // the cache hits).
+    await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
+    layer9.meter.resetRun();
+    await loop9.runPass({ userIds: [USER_D] });
+    assert.strictEqual(t9.calls.length, callsAfterRun1, `run 2: zero new transport calls, everything from the memo (got ${t9.calls.length - callsAfterRun1} new)`);
+    const snap9b = layer9.meter.snapshot();
+    assert.strictEqual(snap9b.llmCalls, 0, 'run 2: zero LLM calls');
+    assert.ok(snap9b.cacheHits >= callsAfterRun1, `run 2: every call served from the memo (cacheHits=${snap9b.cacheHits} for ${callsAfterRun1} calls)`);
+
+    // The edit: append a revision => promptHash rotates H1 -> H2.
+    await promptStore.appendRevision(USER_D, 'memory-extraction', 'Synthetic revision: also capture project-state corrections.', 'admin');
+    const h2 = await promptStore.promptHash(USER_D, 'memory-extraction');
+    assert.notStrictEqual(h1, h2, 'the revision rotated the prompt hash');
+
+    // Run 3, same input, edited prompt, SAME memo: the extraction call must
+    // be a MISS (the model layer calls the transport again) under a NEW key.
+    await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
+    layer9.meter.resetRun();
+    await loop9.runPass({ userIds: [USER_D] });
+    const ext3 = t9.calls.filter((c) => c.tier === 'extraction');
+    assert.strictEqual(ext3.length, 2, `extraction called again after the prompt edit (got ${ext3.length} calls)`);
+    assert.notStrictEqual(ext3[1].key, keyH1, 'the memo key rotated with the prompt hash');
+
+    // Negative control: the key material really is (tier + input + hash).
+    // The pre-MM-58 key (no promptHash) differs from both, proving the hash
+    // is what joined the key, not an incidental difference.
+    const { memoKey } = require(path.join(MM_DIR, 'core', 'model.js'));
+    const shaped = ext3[0].input; // the transport already received the shaped input
+    assert.strictEqual(memoKey('extraction', shaped, h1), keyH1, 'key equals memoKey(tier, shaped, H1)');
+    assert.strictEqual(memoKey('extraction', shaped, h2), ext3[1].key, 'key equals memoKey(tier, shaped, H2)');
+    assert.notStrictEqual(memoKey('extraction', shaped, undefined), keyH1, 'the no-promptHash key is a different construction');
   });
 
   // ── user isolation ────────────────────────────────────────────────────────
