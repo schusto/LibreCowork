@@ -503,7 +503,7 @@ export default function DetailRegion({
                     </Button>
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="outline"
                       disabled={busy}
                       data-testid={`mm-refile-${key}`}
                       // MM-52: opening the panel also opens the ranked
@@ -853,7 +853,7 @@ export default function DetailRegion({
                             </Button>
                             <Button
                               size="sm"
-                              variant="ghost"
+                              variant="outline"
                               disabled={busy}
                               data-testid={`mm-row-move-${r.id}`}
                               onClick={() =>
