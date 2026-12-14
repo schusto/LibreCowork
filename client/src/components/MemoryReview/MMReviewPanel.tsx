@@ -438,46 +438,64 @@ export default function MMReviewPanel({
               {localize('com_ui_mm_review_clear')}
             </Button>
           )}
-          <select
-            className="bg-surface-secondary text-text-primary h-8 w-auto max-w-full rounded-md px-2 text-xs"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label={localize('com_ui_mm_review_status_filter')}
-          >
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s
-                  ? localize(`com_ui_mm_review_status_${s}` as TranslationKeys)
-                  : localize('com_ui_mm_review_status_any')}
-              </option>
-            ))}
-          </select>
-          <select
-            className="bg-surface-secondary text-text-primary h-8 w-auto max-w-full rounded-md px-2 text-xs"
-            value={lifecycleFilter}
-            onChange={(e) => setLifecycleFilter(e.target.value)}
-            aria-label={localize('com_ui_mm_review_lifecycle_filter')}
-          >
-            {LIFECYCLES.map((l) => (
-              <option key={l} value={l}>
-                {l
-                  ? localize(`com_ui_mm_review_lifecycle_${l}` as TranslationKeys)
-                  : localize('com_ui_mm_review_lifecycle_any')}
-              </option>
-            ))}
-          </select>
-          <select
-            className="bg-surface-secondary text-text-primary h-8 w-auto max-w-full rounded-md px-2 text-xs"
-            value={stalenessFilter}
-            onChange={(e) => setStalenessFilter(e.target.value as StalenessFilter)}
-            aria-label={localize('com_ui_mm_review_staleness_filter')}
-          >
-            {STALENESS.map((s) => (
-              <option key={s} value={s}>
-                {localize(`com_ui_mm_review_staleness_${s}`)}
-              </option>
-            ))}
-          </select>
+          <div className="relative inline-flex items-center">
+            <select
+              className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label={localize('com_ui_mm_review_status_filter')}
+            >
+              {STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s
+                    ? localize(`com_ui_mm_review_status_${s}` as TranslationKeys)
+                    : localize('com_ui_mm_review_status_any')}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="text-text-secondary pointer-events-none absolute end-2 size-3.5"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="relative inline-flex items-center">
+            <select
+              className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
+              value={lifecycleFilter}
+              onChange={(e) => setLifecycleFilter(e.target.value)}
+              aria-label={localize('com_ui_mm_review_lifecycle_filter')}
+            >
+              {LIFECYCLES.map((l) => (
+                <option key={l} value={l}>
+                  {l
+                    ? localize(`com_ui_mm_review_lifecycle_${l}` as TranslationKeys)
+                    : localize('com_ui_mm_review_lifecycle_any')}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="text-text-secondary pointer-events-none absolute end-2 size-3.5"
+              aria-hidden="true"
+            />
+          </div>
+          <div className="relative inline-flex items-center">
+            <select
+              className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
+              value={stalenessFilter}
+              onChange={(e) => setStalenessFilter(e.target.value as StalenessFilter)}
+              aria-label={localize('com_ui_mm_review_staleness_filter')}
+            >
+              {STALENESS.map((s) => (
+                <option key={s} value={s}>
+                  {localize(`com_ui_mm_review_staleness_${s}`)}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="text-text-secondary pointer-events-none absolute end-2 size-3.5"
+              aria-hidden="true"
+            />
+          </div>
           <HelpButton
             helpKey="com_ui_mm_review_help_filters"
             targetKey="com_ui_mm_review_status_filter"
@@ -511,7 +529,7 @@ export default function MMReviewPanel({
       </PanelHeader>
 
       {/* Assumptions queue (m4): above the table, collapsible. */}
-      <div className="border-border-light border-b">
+      <div className="border-border-medium border-b">
         <button
           type="button"
           className="text-text-secondary hover:text-text-primary flex w-full items-center gap-1 px-3 py-1.5 text-xs font-medium"
@@ -575,7 +593,7 @@ export default function MMReviewPanel({
                 <tr
                   key={p.slug}
                   data-testid={`mm-page-row-${p.slug}`}
-                  className="border-border-light hover:bg-surface-hover cursor-pointer border-t"
+                  className="border-border-medium hover:bg-surface-hover cursor-pointer border-t"
                   onClick={() => handleRowClick(p)}
                 >
                   <td className="py-1.5 pe-2">

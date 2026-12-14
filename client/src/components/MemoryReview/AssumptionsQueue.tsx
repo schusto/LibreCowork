@@ -125,7 +125,7 @@ export default function AssumptionsQueue({
         const k = keyOf(a);
         const text = (a.text as string) || (a.statement as string) || k;
         return (
-          <li key={k} className="border-border-light rounded-md border p-2">
+          <li key={k} className="border-border-medium rounded-md border p-2">
             <div className="text-sm">{text}</div>
             <div className="text-text-secondary mt-1 flex items-center gap-2 text-xs">
               <span>
