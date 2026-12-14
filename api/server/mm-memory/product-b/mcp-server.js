@@ -131,14 +131,18 @@ async function resolveUserId(opts) {
     let conn = process.env.MM_MONGO_URI;
     if (!conn && process.env.MONGO_URI) conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/');
     conn = conn || 'mongodb://127.0.0.1:27017';
-    // Host db = the db path on the URI (if any); the users collection lives
-    // there, NOT in the mm db.
-    const hostDbName = (process.env.MM_HOST_DB_NAME) ||
-      (conn.match(/mongodb:\/\/[^/]+\/([^/?]+)/) || [])[1] || '';
+    // Host db = resolveLibDbName() (MM_HOST_DB_NAME, else the db path on the
+    // URI, else 'LibreChat'). The users collection lives in the HOST db, NOT
+    // in the mm db. BUG FIX 2026-12-14: the old inline regex defaulted to ''
+    // when the URI had no db path (e.g. mongodb://mongodb:27017), causing
+    // client.db() to fall through to the 'test' database where no users exist.
+    // resolveLibDbName() defaults to 'LibreChat', matching the conversation
+    // tools which already use it.
+    const hostDbName = resolveLibDbName();
     const client = new MongoClient(conn, { serverSelectionTimeoutMS: 5000 });
     await client.connect();
     try {
-      const hostDb = hostDbName ? client.db(hostDbName) : client.db();
+      const hostDb = client.db(hostDbName);
       const user = await hostDb.collection('users').findOne({}, { projection: { _id: 1 } });
       if (user && user._id !== undefined && user._id !== null) {
         cachedUserId = String(user._id);

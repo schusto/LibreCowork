@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ExternalLink } from 'lucide-react';
 import { Button, Spinner } from '@librechat/client';
 import { useLocalize } from '~/hooks';
@@ -44,6 +44,19 @@ export default function MMSidePanel() {
   useEffect(() => {
     probe();
   }, [probe]);
+
+  /** Erik 2026-12-14: clicking the memory sidebar entry should open BOTH the
+   *  side panel (config) AND the /memory-review page in the main area, in one
+   *  click. The side panel is independent of the route, so navigating here
+   *  does not close it. The ref ensures we navigate only on the first mount
+   *  (the panel opening), not on every re-render. */
+  const hasNavigated = useRef(false);
+  useEffect(() => {
+    if (!hasNavigated.current) {
+      hasNavigated.current = true;
+      navigate('/memory-review', { replace: true });
+    }
+  }, [navigate]);
 
   /** MM-61: the path to the full review surface, present in every phase so
    *  the table+detail are reachable even while the module state is unknown
