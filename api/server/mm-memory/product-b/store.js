@@ -426,6 +426,11 @@ function createStore(opts) {
 
   return {
     dbName,
+    // MM-68 (BE-14): the raw Database handle for the MM db. Read-only use by
+    // the semantic-leg wiring (embeddings.js createSemanticLeg writes to its
+    // OWN mm_embeddings collection through it); the contract-collection hatch
+    // above stays the restricted surface for everything else.
+    db,
     connect,
     close,
     init,

@@ -64,7 +64,13 @@ function rowToDoc(row) {
     lifecycle: row.lifecycle,
     ...(row.attested === true ? { attested: true } : {}),
     ...(row.attested_from ? { attested_from: row.attested_from } : {}),
-    sources: 1, // per-row corroboration; refined below from recurrence
+    ...(row.provenance ? { provenance: row.provenance } : {}),
+    // MM-68 (BE-14): rankWeight inputs. `rowSources` is the ROW-level
+    // corroboration count the core fuses on; `sources` is the page-level
+    // usage count stamped from the page projection below, carried for
+    // display only (projectHit), never for ranking. No sources default here:
+    // a row-only document has no page yet, so it carries neither count.
+    rowSources: 1, // per-row corroboration; refined below from recurrence
     applies_when: e.applies_when,
     keywords: Array.isArray(e.keywords) ? e.keywords : undefined,
   };
@@ -87,7 +93,23 @@ function createMcpTools(opts) {
   if (!store || typeof store.listRows !== "function" || typeof store.listPages !== "function") {
     throw new Error("mcp-tools: a store (product-b store.js createStore) is required");
   }
-  const vectorSearch = typeof options.vectorSearch === "function" ? options.vectorSearch : null;
+  // MM-68 (BE-14): the semantic leg is injected either as a bare function
+  // (query, limit) -> hits or as an adapter object with .query (the shape
+  // core/vector-search.js returns; an object carries .status for observable
+  // degradation state). Anything else is ignored: keyword-only, no throw.
+  const vsRaw = options.vectorSearch;
+  const vectorSearch = typeof vsRaw === "function"
+    ? vsRaw
+    : (vsRaw && typeof vsRaw.query === "function" ? vsRaw.query.bind(vsRaw) : null);
+  // MM-68 (BE-14): the embedder (product-b/embeddings.js) drives the
+  // projection-side embedding writes on republish. Optional and config-gated
+  // (memory.mm.embeddings.enabled, DEFAULT OFF): absent or disabled => no
+  // embedding writes, keyword-only search. The semantic leg itself is the
+  // injected vectorSearch adapter; the two are independent inputs so a test
+  // can inject one without the other.
+  const embedder = options.embedder && typeof options.embedder.upsertPage === "function"
+    ? options.embedder
+    : null;
 
   // ── search_work_graph ─────────────────────────────────────────────────────
   /**
@@ -128,6 +150,7 @@ function createMcpTools(opts) {
       const doc = rowToDoc(row);
       const canon = aliasCanon.has(doc.slug) ? aliasCanon.get(doc.slug) : doc.slug;
       doc.slug = canon;
+      doc.fromRow = true; // MM-68: page refinement must not reset row corroboration
       documents[canon] = doc;
       const key = String(row.lesson || "").toLowerCase();
       if (!recurrence.has(key)) recurrence.set(key, new Set());
@@ -144,7 +167,16 @@ function createMcpTools(opts) {
       // document; its projection content folds into the canonical document.
       const canonP = aliasCanon.has(p.slug) ? aliasCanon.get(p.slug) : p.slug;
       const doc = documents[canonP] || { slug: canonP, name: p.name || canonP };
-      if (typeof p.sources === "number") doc.sources = p.sources;
+      // MM-68 (BE-14): the page's `sources` is usage telemetry (how often the
+      // page was surfaced). It stays on the document for DISPLAY (projectHit
+      // emits it) but never touches rowSources: a page's own popularity must
+      // not outrank a semantically exact hit in the fused ranking. A page
+      // that refined a ROW document does NOT reset that row's corroboration
+      // count (rowSources stays the row's own signal).
+      if (typeof p.sources === "number") {
+        doc.sources = p.sources;
+        if (doc.fromRow !== true) doc.rowSources = p.sources;
+      }
       if (p.lifecycle) doc.lifecycle = p.lifecycle;
       if (p.scope) doc.scope = p.scope;
       if (!doc.type && p.type) doc.type = p.type;
@@ -170,7 +202,10 @@ function createMcpTools(opts) {
       const convs = recurrence.get(key);
       if (convs && convs.size >= 2) {
         const doc = documents[(row.entity || {}).slug || row.id];
-        if (doc) doc.sources = Math.max(doc.sources || 1, convs.size);
+        if (doc) {
+          doc.rowSources = Math.max(doc.rowSources || 1, convs.size);
+          doc.sources = Math.max(doc.sources || 1, convs.size);
+        }
       }
     }
 
@@ -200,8 +235,29 @@ function createMcpTools(opts) {
       }
     }
     const deps = { documents, supersedeEdges: dedupeEdges(edges), relatedEdges };
-    if (vectorSearch) deps.vectorSearch = vectorSearch;
+    // MM-68 (BE-14): the semantic leg is scoped to the candidate documents.
+    // The adapter returns slugs; a slug with no document (no page projection
+    // and no lesson row for this user) cannot be projected as a hit, so the
+    // wrapper filters it here rather than letting hybridSearch drop it after
+    // fusion (the fused rank of an unprojectable id would otherwise be
+    // wasted). An injected adapter that returns nothing usable degrades the
+    // search to keyword-only; hybridSearch never throws on a failing leg.
+    if (vectorSearch) {
+      const rawVectorSearch = vectorSearch;
+      deps.vectorSearch = async (q, l) => {
+        const raw = await rawVectorSearch(q, l);
+        return (Array.isArray(raw) ? raw : []).filter((h) => h && documents[h.id]);
+      };
+    }
     const result = await hybridSearch(request, deps);
+    // MM-68 (BE-14): observable degradation state. The semantic leg is ON
+    // only when an adapter was injected AND it contributed at least one hit
+    // to this result (an unreachable endpoint or an empty index both degrade
+    // to keyword-only, which hybridSearch already guarantees by never
+    // throwing). Additive field on the tool result; SearchHit is unchanged.
+    result.semantic_search_enabled = Boolean(vectorSearch) && (result.hits || []).some(
+      (h) => h && typeof h.matched_via === "string" && h.matched_via.indexOf("semantic") !== -1,
+    );
 
     // MM-41 (BE-3, contract v1.2.0): a returned hit IS the usage event (the
     // page was surfaced for this query). Stamp `last_used` on each hit's page
@@ -636,6 +692,14 @@ function createMcpTools(opts) {
       },
     };
     await store.upsertPage(userId, page);
+    // MM-68 (BE-14): projection-side embedding write. Best-effort and AFTER
+    // the projection is stored: a disabled/absent embedder writes nothing,
+    // and an endpoint failure must never fail a republish (the page keeps its
+    // old vector or none; the semantic leg degrades to keyword-only, the
+    // honest state). Idempotent: same text+model replaces, never duplicates.
+    if (embedder && embedder.enabled !== false && typeof embedder.upsertPage === "function") {
+      try { await embedder.upsertPage(userId, page); } catch (_) { /* best-effort */ }
+    }
     return page;
   }
 
@@ -854,8 +918,9 @@ function toolSchemas() {
 // confirm/reject/correct (400 validation, 404 not found). userId stays
 // session-injected; the attestation discipline is unchanged (a refile carries
 // no quote obligation: the move preserves the row's own attestation state).
-function createResolveTools({ store }) {
-  const base = createMcpTools({ store });
+function createResolveTools({ store, vectorSearch, embedder }) {
+  // MM-68 (BE-14): both optional injections pass through to createMcpTools.
+  const base = createMcpTools({ store, vectorSearch, embedder });
 
   async function resolveAssumption(args) {
     const a = args || {};

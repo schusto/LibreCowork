@@ -45,6 +45,9 @@
 const readline = require('readline');
 const crypto = require('crypto');
 const { createResolveTools, createConversationTools, LOAD_CONVERSATION_INPUT_SCHEMA, SEARCH_CONVERSATION_INPUT_SCHEMA } = require('./mcp-tools');
+// MM-68 (BE-14): the Mongo-native semantic search leg (config-gated, DEFAULT
+// OFF; degrades to keyword-only, never throws).
+const { createSemanticLeg } = require('./embeddings');
 const { createStore, checkLedgerRow } = require('./store');
 const { resolveSlug } = require('../core/alias.js'); // MM-67 (BE-13)
 
@@ -344,8 +347,46 @@ function slugifyInline(name) {
   return s || 'agent-proposals';
 }
 
-function buildTools(store, userIdResolver, convDbFactory) {
-  const tools = createResolveTools({ store });
+function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
+  // MM-68 (BE-14): the semantic leg is constructed from the same
+  // memory.mm.embeddings config shape as the route, but the MCP server has
+  // no librechat.yaml, so the config arrives via env:
+  //   MM_EMBEDDINGS_ENABLED=true   (the toggle; DEFAULT OFF)
+  //   MM_EMBED_URL / EMBED_URL     (the OpenAI-style endpoint)
+  //   MM_EMBED_MODEL               (the embedding model)
+  // semanticLegFactory (optional 4th argument) lets tests inject a leg (or
+  // force the degraded null) instead of env construction. Any construction
+  // failure degrades to keyword-only: null leg, no throw.
+  let semanticLeg = null;
+  try {
+    if (typeof semanticLegFactory === 'function') {
+      semanticLeg = semanticLegFactory(store) || null;
+    } else {
+      const appConfig = {
+        memory: {
+          mm: {
+            embeddings: {
+              enabled: process.env.MM_EMBEDDINGS_ENABLED === 'true',
+              ...(process.env.MM_EMBED_MODEL ? { model: process.env.MM_EMBED_MODEL } : {}),
+            },
+          },
+        },
+      };
+      // store.db() builds the handle lazily (no connection yet); the driver
+      // connects on first operation, so an unreachable Mongo surfaces inside
+      // createSemanticLeg's try/catch and degrades, never throws.
+      semanticLeg = createSemanticLeg({ db: store.db(), appConfig });
+    }
+  } catch (e) {
+    process.stderr.write(`[mm-memory-mcp] semantic leg not constructed (${e.message}); staying keyword-only\n`);
+    semanticLeg = null;
+  }
+  if (semanticLeg) {
+    process.stderr.write('[mm-memory-mcp] semantic search leg enabled (embeddings on)\n');
+  }
+  const tools = createResolveTools(semanticLeg
+    ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder }
+    : { store });
   // MM-56: conversation tools over the HOST db. convDbFactory (optional third
   // argument) lets tests inject an isolated db; production falls back to the
   // lazily-cached getConvDb. Existing two-argument callers keep working.

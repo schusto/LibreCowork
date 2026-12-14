@@ -99,6 +99,13 @@ function fuse(semanticHits, keywordHits, opts = {}) {
   const k = Number.isFinite(opts.k) ? opts.k : cfg.rrfK;
   const weights = { ...cfg.legWeights, ...(opts.weights || {}) };
   const rowWeight = typeof opts.rowWeight === 'function' ? opts.rowWeight : () => 1;
+  // MM-68 (BE-14): deterministic tie-break. The fused score is a sum of
+  // rationals; without a stable comparator, equal scores fall back to Map
+  // insertion order (semantic leg first), which varies with leg composition.
+  // Ties now break by id ascending, so identical index state yields a
+  // byte-identical ranking (same determinism doctrine as the adapter's
+  // {score: -1, slug: 1} sort).
+  const byIdAsc = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
   const merged = new Map();
   const legs = [
@@ -110,12 +117,13 @@ function fuse(semanticHits, keywordHits, opts = {}) {
       const id = item && item.id;
       if (id === undefined || id === null) return;
       const entry = merged.get(id) || { id, score: 0, matchedVia: [] };
-      entry.score += (leg.w * rowWeight(id)) / (k + rank + 1);
+      const contrib = (leg.w * rowWeight(id)) / (k + rank + 1);
+      entry.score += contrib;
       entry.matchedVia.push(listIdx);
       merged.set(id, entry);
     });
   });
-  return [...merged.values()].sort((a, b) => b.score - a.score);
+  return [...merged.values()].sort((a, b) => (b.score - a.score) || byIdAsc(a, b));
 }
 
 // ── rankWeight ───────────────────────────────────────────────────────────────
@@ -260,7 +268,24 @@ async function hybridSearch(request, deps = {}) {
   }
 
   // Fusion with per-row rankWeight applied to both legs' contributions.
-  const rowWeight = (id) => rankWeight(documents[id]);
+  // MM-68 (BE-14): the weight is derived from the CONTRACT row fields
+  // (attested / provenance / lifecycle / sources) -- never from operational
+  // page state. The page projection's `sources` (how often the page was
+  // surfaced by search, stamp-marked via markPageUsed on every hit) is
+  // usage telemetry, not evidence: folding it into rankWeight let a page's
+  // own popularity outrank a semantically exact hit (observed in the MM-68
+  // gating test: alpha-team's usage-inflated weight beat the rank-1 semantic
+  // hit). The page-side `sources` count still flows to the SearchHit as
+  // display data (projectHit), it just no longer ranks.
+  const rowWeight = (id) => {
+    const d = documents[id] || {};
+    return rankWeight({
+      attested: d.attested,
+      provenance: d.provenance,
+      lifecycle: d.lifecycle,
+      sources: d.rowSources, // set by the product from the lesson row, not the page
+    });
+  };
   const fused = fuse(semantic, keyword, { k: cfg.rrfK, rowWeight });
 
   // Superseded handling (contract §5.4 invariant): superseded rows are

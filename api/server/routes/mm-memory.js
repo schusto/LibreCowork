@@ -17,6 +17,10 @@ const { requireJwtAuth, configMiddleware } = require('~/server/middleware');
 const authed = [requireJwtAuth, configMiddleware];
 const { createResolveTools } = require('../mm-memory/product-b/mcp-tools');
 const { createStore } = require('../mm-memory/product-b/store');
+// MM-68 (BE-14): the Mongo-native semantic search leg. Config-gated
+// (memory.mm.embeddings.enabled, DEFAULT OFF); absent/disabled/unreachable =>
+// keyword-only, never fatal.
+const { createSemanticLeg } = require('../mm-memory/product-b/embeddings');
 const { resolveSlug, aliasRowId, aliasRows } = require('../mm-memory/core/alias.js'); // MM-67 (BE-13)
 const { createCoexistenceSwitch } = require('../mm-memory/product-b/coexistence');
 const { createModelLayer } = require('../mm-memory/core/model');
@@ -60,9 +64,27 @@ function ensureReady(req) {
       connectionString: conn,
       dbName: mm.dbName || 'mm_memory',
     });
+    // MM-68 (BE-14): config-gated semantic leg construction. The embeddings
+    // block (memory.mm.embeddings) must be explicitly enabled AND the store
+    // must expose a db handle; any failure degrades to keyword-only (the
+    // helper logs and returns null, never throws). The leg is injected into
+    // the tool factory so search_work_graph fuses it with the keyword leg.
+    let semanticLeg = null;
+    try {
+      const dbHandle = store.db();
+      semanticLeg = createSemanticLeg({ db: dbHandle, appConfig });
+    } catch (e) {
+      console.error('[mm-memory] semantic leg construction failed, staying keyword-only:', e.message);
+    }
+    if (semanticLeg) {
+      console.error('[mm-memory] semantic search leg enabled (embeddings: ' +
+        JSON.stringify(semanticLeg.status().embedder || {}) + ')');
+    }
     // createResolveTools wraps createMcpTools and adds the refile decision
     // (MM-42 / BE-4) with sibling-consistent status mapping.
-    tools = createResolveTools({ store });
+    tools = createResolveTools(semanticLeg
+      ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder }
+      : { store });
     if (!modelLayer) {
       // Transport resolution (handover 2026-12 Part A): memory.mm.extractionBaseUrl
       // / .extractionModel / .extractionApiKey win; when the base URL is unset,
