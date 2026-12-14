@@ -148,6 +148,23 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
   };
   const ensureLinkGrowth = () => linkGrowthPass || createLinkGrowth({ store, modelLayer });
 
+  // MM-67 (BE-13): the nightly alias/subject-cluster merge sub-pass (the
+  // person-alias pattern). Deterministic (zero-LLM: exact normalized subject
+  // match + low source count). Toggle: memory.mm.ingest.passes.aliasMerge
+  // (or passes.aliasMerge), DEFAULT OFF - same discipline as linkGrowth: an
+  // un-attended new writer must not silently change runs. A failure never
+  // fails the ingestion run: it is recorded in summary.aliasMerge.
+  const aliasMergePass = (passes && passes.aliasMergePass) || null;
+  const aliasMergeEnabled = () => {
+    if (passes && typeof passes.aliasMerge === 'boolean') return passes.aliasMerge;
+    return passesCfg.aliasMerge === true;
+  };
+  const ensureAliasMerge = () => {
+    if (aliasMergePass) return aliasMergePass;
+    const { createAliasMerge } = require('./alias-merge.js');
+    return createAliasMerge({ store });
+  };
+
   // MM-48: per-user pass preferences. `passPrefs` is optional; without it
   // the loop behaves exactly as before (config ceiling only). With it, the
   // effective state (ceiling AND user pref) is resolved per user at the top
@@ -368,6 +385,24 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
       }
     } else if (users.length) {
       summary.linkGrowth = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.linkGrowth)' };
+    }
+
+    // MM-67 (BE-13): the nightly alias-merge sub-pass (all requested users).
+    // Append-only ledger writes through store.appendRow; idempotent replays.
+    // Default off: disabled runs record the reason and touch nothing.
+    if (users.length && aliasMergeEnabled()) {
+      summary.aliasMerge = [];
+      for (const uid of [...new Set(users)]) {
+        try {
+          const am = await ensureAliasMerge();
+          const r = await am.runPass({ userId: uid });
+          summary.aliasMerge.push({ userId: uid, proposed: r.proposed, merged: r.merged, skipped: r.skipped, errors: r.errors });
+        } catch (e) {
+          summary.aliasMerge.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (users.length) {
+      summary.aliasMerge = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)' };
     }
 
     if (modelLayer && modelLayer.meter) summary.meter = modelLayer.meter.snapshot();

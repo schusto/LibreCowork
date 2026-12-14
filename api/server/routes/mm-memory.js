@@ -17,6 +17,7 @@ const { requireJwtAuth, configMiddleware } = require('~/server/middleware');
 const authed = [requireJwtAuth, configMiddleware];
 const { createResolveTools } = require('../mm-memory/product-b/mcp-tools');
 const { createStore } = require('../mm-memory/product-b/store');
+const { resolveSlug, aliasRowId, aliasRows } = require('../mm-memory/core/alias.js'); // MM-67 (BE-13)
 const { createCoexistenceSwitch } = require('../mm-memory/product-b/coexistence');
 const { createModelLayer } = require('../mm-memory/core/model');
 const { createExtractionTransport } = require('../mm-memory/product-b/transport');
@@ -275,6 +276,86 @@ router.get('/pages/:slug/related', ...authed, async (req, res) => {
       return;
     }
     res.json({ slug, see_also: page.see_also || [] });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// MM-67 (BE-13): the page's alias state (subject-cluster merge, the
+// person-alias pattern). Read-only; the review UI shows the merge and offers
+// revoke (POST below). The ledger is the source of truth: `canonical` is
+// resolved live from the alias/alias_revoke verdict rows (core/alias.js).
+router.get('/pages/:slug/aliases', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    const slug = req.params.slug;
+    if (typeof slug !== 'string' || !slug) {
+      res.status(400).json({ error: 'path param slug is required' });
+      return;
+    }
+    const page = await store.getPage(req.user.id, { slug });
+    if (!page) {
+      res.status(404).json({ error: 'page not found: ' + slug });
+      return;
+    }
+    const rows = await store.listRows(req.user.id, {});
+    const canonical = resolveSlug(rows, slug);
+    // Every verdict row touching this slug (alias or alias_revoke, either
+    // direction), oldest first - the review surface shows the full history.
+    const touching = aliasRows(rows).filter((r) => r.old === slug || r.new === slug);
+    res.json({
+      slug,
+      canonical,
+      isAlias: canonical !== slug,
+      aliasOf: canonical !== slug ? canonical : undefined,
+      rows: touching.map((r) => ({ kind: r.kind, date: r.date, old: r.old, new: r.new, why: r.why })),
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// MM-67 (BE-13): revoke a live alias on this slug. The routes have no generic
+// row-append endpoint (POST /resolve is decision-scoped), so the revoke gets
+// its own route: it APPENDS a kind=alias_revoke row (deterministic id, the
+// reference person-alias formula) - the older alias row is never rewritten.
+// Revoking a slug with no live alias is a 409 (nothing to revoke).
+router.post('/pages/:slug/alias-revoke', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    const slug = req.params.slug;
+    if (typeof slug !== 'string' || !slug) {
+      res.status(400).json({ error: 'path param slug is required' });
+      return;
+    }
+    const page = await store.getPage(req.user.id, { slug });
+    if (!page) {
+      res.status(404).json({ error: 'page not found: ' + slug });
+      return;
+    }
+    const rows = await store.listRows(req.user.id, {});
+    const canonical = resolveSlug(rows, slug);
+    if (canonical === slug) {
+      res.status(409).json({ error: 'no live alias on this slug: nothing to revoke' });
+      return;
+    }
+    // The verdict row keeps the reference endpoint order (old = absorbed
+    // side, new = canonical side) with a deterministic id, so a replay
+    // appends nothing new (store.appendRow dedupes on (userId, id)).
+    const [lo, hi] = slug < canonical ? [slug, canonical] : [canonical, slug];
+    const today = new Date().toISOString().slice(0, 10);
+    const why = typeof req.body && typeof req.body.why === 'string' && req.body.why.trim()
+      ? req.body.why.trim().slice(0, 200) : 'manual revoke via review UI';
+    const row = {
+      id: aliasRowId('alias_revoke', lo, hi),
+      kind: 'alias_revoke',
+      date: today,
+      old: lo, // absorbed side
+      new: hi, // canonical side
+      why,
+    };
+    const appended = await store.appendRow(req.user.id, row);
+    res.json({ slug, revoked: true, row: { kind: appended.kind, date: appended.date, old: appended.old, new: appended.new, why: appended.why } });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }

@@ -46,6 +46,7 @@ const readline = require('readline');
 const crypto = require('crypto');
 const { createResolveTools, createConversationTools, LOAD_CONVERSATION_INPUT_SCHEMA, SEARCH_CONVERSATION_INPUT_SCHEMA } = require('./mcp-tools');
 const { createStore, checkLedgerRow } = require('./store');
+const { resolveSlug } = require('../core/alias.js'); // MM-67 (BE-13)
 
 // ── store construction (same resolution order as routes/mm-memory.js) ───────
 
@@ -387,6 +388,21 @@ function buildTools(store, userIdResolver, convDbFactory) {
     // rows = live lesson rows; tombstones excluded unless the page is missing
     // (then the not-found branch above already returned).
     rows = rows.filter((r) => r.kind === undefined && r.lifecycle !== 'tombstone');
+    // MM-67 (BE-13): alias resolution info. When the page IS an alias, the
+    // response names its canonical identity (additive field; the canonical
+    // page carries no aliasOf). The ledger is the truth: a stored aliasOf
+    // (set by republish) is only reported when the live verdicts agree; a
+    // revoked verdict strips a stale marker.
+    const allRows = await store.listRows(userId, {});
+    const canon = resolveSlug(allRows, slug);
+    if (canon !== slug) {
+      return { page: Object.assign({}, page, { aliasOf: canon }), rows };
+    }
+    if (page && page.aliasOf) {
+      const cleaned = Object.assign({}, page);
+      delete cleaned.aliasOf; // stale alias marker: the verdict was revoked
+      return { page: cleaned, rows };
+    }
     return { page, rows };
   }
 

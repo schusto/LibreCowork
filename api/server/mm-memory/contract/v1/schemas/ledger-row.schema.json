@@ -214,7 +214,9 @@
             "link_reject",
             "fact_reject",
             "link_invalidate",
-            "status-decision"
+            "status-decision",
+            "alias",
+            "alias_revoke"
           ]
         },
         "old": {

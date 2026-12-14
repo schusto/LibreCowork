@@ -27,6 +27,7 @@
 const path = require("path");
 const { hybridSearch } = require(path.resolve(__dirname, "..", "core", "search.js"));
 const { buildSeeAlso } = require(path.resolve(__dirname, "..", "core", "see-also.js")); // MM-65 (BE-12)
+const { resolveSlug, aliasMap } = require(path.resolve(__dirname, "..", "core", "alias.js")); // MM-67 (BE-13)
 const lifecycle = require(path.resolve(__dirname, "..", "core", "lifecycle.js"));
 
 const DEFAULT_LIMIT = 4;   // live-server parity: search_work_graph defaults to 4
@@ -114,13 +115,20 @@ function createMcpTools(opts) {
 
     // Candidate documents: lesson rows, tombstones excluded (a tombstoned
     // statement never surfaces as a hit; the veto is structural here).
+    // MM-67 (BE-13): alias indirection. An absorbed (alias) slug never
+    // surfaces as its own hit: its documents fold into the canonical slug's
+    // document (the canonical page's projection wins on collisions), so a
+    // search that would have hit the alias surfaces the canonical page.
+    const aliasCanon = aliasMap(rows);
     const documents = {};
     const recurrence = new Map(); // lesson text -> distinct conv ids
     for (const row of rows) {
       if (row.kind !== undefined || !row.entity) continue; // bookkeeping only
       if (row.lifecycle === "tombstone") continue;
       const doc = rowToDoc(row);
-      documents[doc.slug] = doc;
+      const canon = aliasCanon.has(doc.slug) ? aliasCanon.get(doc.slug) : doc.slug;
+      doc.slug = canon;
+      documents[canon] = doc;
       const key = String(row.lesson || "").toLowerCase();
       if (!recurrence.has(key)) recurrence.set(key, new Set());
       if (row.conv) recurrence.get(key).add(row.conv);
@@ -132,7 +140,10 @@ function createMcpTools(opts) {
     const pageBySlug = new Map();
     for (const p of pages) pageBySlug.set(p.slug, p);
     for (const p of pages) {
-      const doc = documents[p.slug] || { slug: p.slug, name: p.name || p.slug };
+      // MM-67 (BE-13): an absorbed page never becomes its own search
+      // document; its projection content folds into the canonical document.
+      const canonP = aliasCanon.has(p.slug) ? aliasCanon.get(p.slug) : p.slug;
+      const doc = documents[canonP] || { slug: canonP, name: p.name || canonP };
       if (typeof p.sources === "number") doc.sources = p.sources;
       if (p.lifecycle) doc.lifecycle = p.lifecycle;
       if (p.scope) doc.scope = p.scope;
@@ -140,10 +151,10 @@ function createMcpTools(opts) {
       if (!doc.applies_when && p.subject) doc.applies_when = p.subject;
       const facts = (p.facts || []).filter((f) => f.lifecycle !== "tombstone");
       if (facts.length && !doc.summary) doc.summary = facts.map((f) => f.text).join(" ");
-      documents[p.slug] = doc;
+      documents[canonP] = doc;
       for (const l of p.see_also || []) {
-        if (l && l.type === "supersedes" && l.to) edges.push({ loser: l.to, winner: p.slug });
-        if (l && l.type === "superseded_by" && l.to) edges.push({ loser: p.slug, winner: l.to });
+        if (l && l.type === "supersedes" && l.to) edges.push({ loser: l.to, winner: canonP });
+        if (l && l.type === "superseded_by" && l.to) edges.push({ loser: canonP, winner: l.to });
       }
     }
     // Typed supersede ledger rows are the ledger-side truth of the same edges.
@@ -179,6 +190,14 @@ function createMcpTools(opts) {
         (l) => l && (l.type === "related" || l.type === "cooccur") && l.to,
       );
       if (rel.length) relatedEdges[p.slug] = rel;
+    }
+    // MM-67 (BE-13): an absorbed page inherits its canonical's edges, so the
+    // folded document (keyed by the canonical slug) traverses the graph.
+    if (aliasCanon.size) {
+      for (const [slug, canon] of aliasCanon) {
+        if (slug === canon) continue;
+        if (relatedEdges[canon] && !relatedEdges[slug]) relatedEdges[slug] = relatedEdges[canon];
+      }
     }
     const deps = { documents, supersedeEdges: dedupeEdges(edges), relatedEdges };
     if (vectorSearch) deps.vectorSearch = vectorSearch;
@@ -490,6 +509,13 @@ function createMcpTools(opts) {
   // live rows become facts, tombstoned rows stay as tombstone-marked facts
   // (the page survives; deletion never exists). No model call.
   async function republishPage(userId, slug) {
+    // MM-67 (BE-13): alias indirection first. An absorbed slug republishes
+    // through its CANONICAL identity: the derived see_also is built from the
+    // canonical slug's ledger rows (buildSeeAlso projects link/cooccur rows
+    // keyed by slug; an alias slug carries no rows of its own), and the page
+    // carries `aliasOf` so readers know the projection's identity.
+    const allRowsForAlias = await store.listRows(userId, {});
+    const canon = resolveSlug(allRowsForAlias, slug);
     // m3 fix: filter at the query when the slug is known (republish always knows it).
     const rows = await store.listRows(userId, { entitySlug: slug });
     const scoped = rows.filter((r) => r.kind === undefined && r.entity && r.entity.slug === slug);
@@ -503,6 +529,17 @@ function createMcpTools(opts) {
     const scope = entity.scope || (existing && existing.scope) || "person";
     const name = entity.name || (existing && existing.name) || slug;
     const subject = entity.subject || (existing && existing.subject);
+
+    // MM-67: an alias page with no rows of its own takes its identity from
+    // the canonical page (name/subject), so the projection reads as the
+    // canonical subject wearing the alias slug.
+    if (canon !== slug) {
+      const canonPage = await store.getPage(userId, { slug: canon });
+      if (canonPage) {
+        if (!entity.name && canonPage.name) name = canonPage.name;
+        if (!entity.subject && canonPage.subject) subject = canonPage.subject;
+      }
+    }
 
     // One fact per distinct statement (recurrence rows are the same fact
     // seen twice; the page shows the fact once, with the strongest state).
@@ -542,8 +579,13 @@ function createMcpTools(opts) {
     // and merge with any explicitly-set entries (wiki parsing): explicit
     // entries win on (type,to) collisions; ledger-derived entries are never
     // clobbered by an old projection copy.
-    const allRows = await store.listRows(userId, {});
-    const derived = buildSeeAlso(allRows)[slug] || [];
+    const allRows = allRowsForAlias;
+    // MM-67 (BE-13): see_also is DERIVED from the CANONICAL slug's ledger
+    // rows when this page is an alias (the ledger carries the rows under the
+    // canonical entity.slug; an alias slug has none of its own).
+    const derived = canon !== slug
+      ? (buildSeeAlso(allRows)[canon] || []).filter((e) => e && e.to !== slug)
+      : (buildSeeAlso(allRows)[slug] || []);
     const explicit = ((existing && existing.see_also) || []).filter(
       (l) => l && l.type !== "related" && l.type !== "cooccur",
     );
@@ -572,6 +614,9 @@ function createMcpTools(opts) {
       ...(live.some((r) => r.attested === true) ? { attested: true } : {}),
       facts,
       see_also: links,
+      // MM-67 (BE-13): additive projection field - present only when the page
+      // IS an alias (the absorbed slug names its canonical identity).
+      ...(canon !== slug ? { aliasOf: canon } : {}),
       sources: Math.max(convs.size, live.length ? 1 : 0),
       fact_count: facts.length,
       // MM-41 (BE-3, contract v1.2.0): top-level `updated` stamped on EVERY

@@ -167,11 +167,18 @@ implementation):
 | `fact_reject` | `fact_id`, `slug`, `date`, `reason` | one fact rejected |
 | `link_invalidate` | `a`, `b`, `date`, `fact_id` | a fact on one endpoint invalidated the link |
 | `status-decision` | `slug`, `from`, `to`, `date`, `source` | additive audit event for lifecycle decisions |
+| `alias` | `old`, `new` (slugs), `date`, `why?` | subject-cluster merge: slug `old` is read as slug `new` |
+| `alias_revoke` | `old`, `new` (slugs), `date`, `why?` | a wrong alias, revoked by appending (never rewriting) |
 
 The design doc named four kinds (supersede, cooccur, page_decision, fact actions); the live
 code additionally carries `link`, `link_reject`, and `link_invalidate`, so v1 enumerates
 all seven. (`page_decision` from the design doc corresponds to the live
-`status-decision` kind; the enum uses the live spelling.)
+`status-decision` kind; the enum uses the live spelling.) MM-67 (BE-13) adds
+`alias` / `alias_revoke` (person-alias pattern, ported from
+mcp/memory/lib/person-alias.js): a wrong alias is corrected by appending a
+newer `alias_revoke` row, never by rewriting the older row; the newest verdict
+for a pair wins (a later alias legitimately outranks an older revoke, and vice
+versa), and readers resolve `old` -> canonical `new` through the live verdicts.
 
 Invariants:
 
