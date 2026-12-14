@@ -8,19 +8,23 @@
 // through the exported handleToolsCall (no subprocess): the stdin loop is
 // plumbing, the tools are the contract.
 //
-// DATA SAFETY (binding): isolated dbs mm_b55_eval (store) and mm_b56_eval
-// (conversation data, MM-56) only, dropped in setup and teardown, database
-// list printed before/after, BOTH dbs asserted gone after teardown.
+// DATA SAFETY (binding): isolated dbs mm_b55_eval (store), mm_b56_eval
+// (conversation data, MM-56) and mm_b60_eval (MM-60 user-resolution failure
+// probe) only, dropped in setup and teardown, database list printed
+// before/after, ALL dbs asserted gone after teardown.
 // Synthetic data only (contract §3.3); fixture ids are pure hex matching
 // the contract id pattern ^[a-f0-9]{6,32}$.
 //
 // Doctrine under test (binding):
-// - userId is server-resolved, NEVER caller-supplied: mm_search as U2 sees
+// - userId is server-resolved, NEVER caller-supplied: search as U2 sees
 //   none of U1's data; a caller-passed userId argument is ignored.
-// - mm_store_learning enters as lifecycle=assumption, provenance=inferred,
+// - store_learning enters as lifecycle=assumption, provenance=inferred,
 //   NO attested field. A tool that auto-confirms is a defect.
-// - mm_resolve_assumption per-row: reject tombstones exactly the targeted
+// - resolve_assumption per-row: reject tombstones exactly the targeted
 //   row; a recurrence sibling with the identical lesson stays untouched.
+// - MM-60: registered names are unprefixed (search, read_page, ...); the old
+//   mm_-prefixed names are gone; agent-visible error text never leaks env var
+//   names, file paths or internal collection names.
 //
 // Usage: MM_MONGO_DRIVER_PATH=<path-to-mongodb> MM_AJV_PATH=<path-to-ajv> \
 //        MM_MONGO_URI=mongodb://127.0.0.1:27017 \
@@ -36,9 +40,11 @@ const mcpServer = require(path.join(PRODUCT_B_DIR, 'mcp-server.js'));
 
 const DB_NAME = 'mm_b55_eval'; // isolated store test db, never anything else
 const CONV_DB_NAME = 'mm_b56_eval'; // isolated conversation test db (MM-56)
-const DB_GUARD = /^mm_b5[56]_eval$/;
+const RESOLVE_PROBE_DB_NAME = 'mm_b60_eval'; // MM-60: userId-resolution failure probe db
+const DB_GUARD = /^mm_b(5[56]|60)_eval$/;
 assert(DB_GUARD.test(DB_NAME), 'test db name must match the isolation guard');
 assert(DB_GUARD.test(CONV_DB_NAME), 'conversation test db name must match the isolation guard');
+assert(DB_GUARD.test(RESOLVE_PROBE_DB_NAME), 'resolution-probe test db name must match the isolation guard');
 
 const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
 
@@ -86,7 +92,7 @@ function findAjv() {
 
 // ── setup ───────────────────────────────────────────────────────────────────
 
-let client, db, convDb, store, tools, toolsU2, ctx;
+let client, db, convDb, probeDb, store, tools, toolsU2, ctx;
 let dbsBefore = [];
 
 test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async () => {
@@ -95,8 +101,10 @@ test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async 
   await client.connect();
   db = client.db(DB_NAME);
   convDb = client.db(CONV_DB_NAME);
+  probeDb = client.db(RESOLVE_PROBE_DB_NAME);
   await db.dropDatabase(); // clean slate FIRST
   await convDb.dropDatabase(); // MM-56: conversation data lives in its own db
+  await probeDb.dropDatabase(); // MM-60: resolution-failure probe db
   dbsBefore = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS BEFORE: ${JSON.stringify(dbsBefore)}`);
   store = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
@@ -122,6 +130,10 @@ test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async 
     { _id: 'conv-arch', conversationId: 'conv-arch', title: 'Archived zebra chat', user: U1, isArchived: true, updatedAt: now },
     { _id: 'conv-b1', conversationId: 'conv-b1', title: 'Alpha planning', user: U2, isArchived: false, updatedAt: now },
   ];
+  // MM-60: one user in the probe db, so a resolver that fell back to the
+  // host-db users collection would resolve. The probe tools below inject a
+  // null resolver instead: the failure path must hold regardless.
+  await probeDb.collection('users').insertOne({ _id: 'cccccccccccccccc' });
   await convDb.collection('conversations').insertMany(convDocs);
   const msgDocs = [
     { conversationId: 'conv-a1', sender: 'user', isCreatedByUser: true, createdAt: now, content: [{ type: 'text', text: 'where is the zebra crossing near the old keyboard layout shop?' }] },
@@ -142,8 +154,12 @@ test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async 
 
 test('tool table: exactly the 7 tools, valid object schemas (ajv-compiled when loadable)', async () => {
   const names = tools.map((t) => t.name).sort();
-  eq(names, ['load_conversation', 'mm_list_assumptions', 'mm_read_page', 'mm_resolve_assumption', 'mm_search', 'mm_store_learning', 'search_conversation'],
+  eq(names, ['list_assumptions', 'load_conversation', 'read_page', 'resolve_assumption', 'search', 'search_conversation', 'store_learning'],
     `tool names mismatch: ${JSON.stringify(names)}`);
+  // MM-60: the old mm_-prefixed registered names must be gone.
+  for (const old of ['mm_search', 'mm_read_page', 'mm_list_assumptions', 'mm_resolve_assumption', 'mm_store_learning']) {
+    ok(!names.includes(old), `old tool name ${old} must be gone`);
+  }
   for (const t of tools) {
     ok(t.inputSchema && typeof t.inputSchema === 'object', `${t.name}: inputSchema is an object`);
     eq(t.inputSchema.type, 'object', `${t.name}: inputSchema.type is "object"`);
@@ -156,19 +172,19 @@ test('tool table: exactly the 7 tools, valid object schemas (ajv-compiled when l
       ajv.compile(t.inputSchema); // throws on an invalid schema
     }
     // The resolve schema must carry the move decision (MM-54 surface, MM-55 schema).
-    const resolve = tools.find((t) => t.name === 'mm_resolve_assumption');
+    const resolve = tools.find((t) => t.name === 'resolve_assumption');
     ok(resolve.inputSchema.properties.decision.enum.includes('move'),
-      'mm_resolve_assumption schema enum includes move');
+      'resolve_assumption schema enum includes move');
     console.log('ajv: all 7 inputSchemas compiled');
   } else {
     console.log('ajv: not loadable (set MM_AJV_PATH); schema compile skipped');
   }
 });
 
-test('mm_search: hits contain the alpha lesson; token-free (no completion env needed)', async () => {
+test('search: hits contain the alpha lesson; token-free (no completion env needed)', async () => {
   ok(!process.env.MM_EXTRACTION_BASE_URL, 'test must run without MM_EXTRACTION_BASE_URL');
-  const res = await mcpServer.handleToolsCall('mm_search', { query: 'alpha' }, ctx);
-  ok(!res.isError, `mm_search errored: ${JSON.stringify(res.content)}`);
+  const res = await mcpServer.handleToolsCall('search', { query: 'alpha' }, ctx);
+  ok(!res.isError, `search errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   ok(Array.isArray(parsed.hits), 'result has hits array');
   ok(parsed.hits.some((h) => h.slug === 'alpha-page'), `alpha-page hit missing: ${JSON.stringify(parsed.hits)}`);
@@ -178,25 +194,25 @@ test('mm_search: hits contain the alpha lesson; token-free (no completion env ne
 
 test('userId isolation: U2 sees none of U1; caller-supplied userId argument ignored', async () => {
   // U2's own tool table (built in setup): resolver returns U2.
-  const res = await mcpServer.handleToolsCall('mm_search', { query: 'alpha' }, { tools: toolsU2, store });
-  ok(!res.isError, `mm_search as U2 errored: ${JSON.stringify(res.content)}`);
+  const res = await mcpServer.handleToolsCall('search', { query: 'alpha' }, { tools: toolsU2, store });
+  ok(!res.isError, `search as U2 errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   ok(!parsed.hits.some((h) => String(h.summary || '').includes('alpha lesson')),
     `U2 leaked U1 data: ${JSON.stringify(parsed.hits)}`);
   // A caller-supplied userId argument must be IGNORED (not part of the schema).
-  const res2 = await mcpServer.handleToolsCall('mm_search', { query: 'alpha', userId: U1 }, { tools: toolsU2, store });
+  const res2 = await mcpServer.handleToolsCall('search', { query: 'alpha', userId: U1 }, { tools: toolsU2, store });
   const parsed2 = JSON.parse(res2.content[0].text);
   ok(!parsed2.hits.some((h) => String(h.summary || '').includes('alpha lesson')),
     'caller-supplied userId argument must not switch the store scope');
-  // mm_read_page as U2 for alpha-page: not found.
-  const res3 = await mcpServer.handleToolsCall('mm_read_page', { slug: 'alpha-page' }, { tools: toolsU2, store });
-  ok(res3.isError, 'mm_read_page as U2 must error (not found)');
+  // read_page as U2 for alpha-page: not found.
+  const res3 = await mcpServer.handleToolsCall('read_page', { slug: 'alpha-page' }, { tools: toolsU2, store });
+  ok(res3.isError, 'read_page as U2 must error (not found)');
   ok(/not found/i.test(res3.content[0].text), `error text names not-found: ${res3.content[0].text}`);
 });
 
-test('mm_read_page: as U1, alpha-page returns the page with the alpha fact', async () => {
-  const res = await mcpServer.handleToolsCall('mm_read_page', { slug: 'alpha-page' }, ctx);
-  ok(!res.isError, `mm_read_page errored: ${JSON.stringify(res.content)}`);
+test('read_page: as U1, alpha-page returns the page with the alpha fact', async () => {
+  const res = await mcpServer.handleToolsCall('read_page', { slug: 'alpha-page' }, ctx);
+  ok(!res.isError, `read_page errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   // No page projection exists for a row-seeded slug (pages materialise on
   // republish/ingest); the row-level facts are the load-bearing payload.
@@ -207,9 +223,9 @@ test('mm_read_page: as U1, alpha-page returns the page with the alpha fact', asy
   ok(parsed.rows.some((r) => r.lesson === 'alpha lesson'), 'alpha lesson row present');
 });
 
-test('mm_list_assumptions: as U1 returns the beta assumption', async () => {
-  const res = await mcpServer.handleToolsCall('mm_list_assumptions', {}, ctx);
-  ok(!res.isError, `mm_list_assumptions errored: ${JSON.stringify(res.content)}`);
+test('list_assumptions: as U1 returns the beta assumption', async () => {
+  const res = await mcpServer.handleToolsCall('list_assumptions', {}, ctx);
+  ok(!res.isError, `list_assumptions errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   ok(Array.isArray(parsed.assumptions), 'assumptions array');
   const beta = parsed.assumptions.find((a) => a.text === 'beta idea');
@@ -217,10 +233,10 @@ test('mm_list_assumptions: as U1 returns the beta assumption', async () => {
   eq(beta.lifecycle, 'assumption', 'lifecycle assumption');
 });
 
-test('mm_resolve_assumption per-row: reject tombstones exactly the named row; sibling untouched', async () => {
+test('resolve_assumption per-row: reject tombstones exactly the named row; sibling untouched', async () => {
   const res = await mcpServer.handleToolsCall(
-    'mm_resolve_assumption', { id: 'aaaaaa0000a1', decision: 'reject', reason: 'test' }, ctx);
-  ok(!res.isError, `mm_resolve_assumption errored: ${JSON.stringify(res.content)}`);
+    'resolve_assumption', { id: 'aaaaaa0000a1', decision: 'reject', reason: 'test' }, ctx);
+  ok(!res.isError, `resolve_assumption errored: ${JSON.stringify(res.content)}`);
   const targeted = await store.getRow(U1, { id: 'aaaaaa0000a1' });
   eq(targeted.lifecycle, 'tombstone', 'targeted row tombstoned');
   const sibling = await store.getRow(U1, { id: 'aaaaaa0000a2' });
@@ -229,10 +245,10 @@ test('mm_resolve_assumption per-row: reject tombstones exactly the named row; si
   eq(beta.lifecycle, 'assumption', 'beta assumption untouched');
 });
 
-test('mm_store_learning: enters as unverified assumption; second identical call also stores', async () => {
+test('store_learning: enters as unverified assumption; second identical call also stores', async () => {
   const res = await mcpServer.handleToolsCall(
-    'mm_store_learning', { lesson: 'When attempting X, do Y, because Z.' }, ctx);
-  ok(!res.isError, `mm_store_learning errored: ${JSON.stringify(res.content)}`);
+    'store_learning', { lesson: 'When attempting X, do Y, because Z.' }, ctx);
+  ok(!res.isError, `store_learning errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   ok(/^[a-f0-9]{6,32}$/.test(parsed.stored), `stored id matches contract pattern: ${parsed.stored}`);
   eq(parsed.lifecycle, 'assumption', 'returns lifecycle assumption');
@@ -245,8 +261,8 @@ test('mm_store_learning: enters as unverified assumption; second identical call 
   eq(row.entity.slug, 'agent-proposals', 'default slug');
   // Second identical call: a NEW random id stores too (no auto-dedupe into confirmed).
   const res2 = await mcpServer.handleToolsCall(
-    'mm_store_learning', { lesson: 'When attempting X, do Y, because Z.' }, ctx);
-  ok(!res2.isError, `second mm_store_learning errored: ${JSON.stringify(res2.content)}`);
+    'store_learning', { lesson: 'When attempting X, do Y, because Z.' }, ctx);
+  ok(!res2.isError, `second store_learning errored: ${JSON.stringify(res2.content)}`);
   const parsed2 = JSON.parse(res2.content[0].text);
   ok(parsed2.stored !== parsed.stored, 'second call gets a different id');
   const row2 = await store.getRow(U1, { id: parsed2.stored });
@@ -255,9 +271,9 @@ test('mm_store_learning: enters as unverified assumption; second identical call 
   ok(!('attested' in row2), 'second row has no attested field');
 });
 
-test('mm_store_learning invalid: missing lesson -> tool error, nothing stored', async () => {
+test('store_learning invalid: missing lesson -> tool error, nothing stored', async () => {
   const before = (await store.listRows(U1, {})).length;
-  const res = await mcpServer.handleToolsCall('mm_store_learning', {}, ctx);
+  const res = await mcpServer.handleToolsCall('store_learning', {}, ctx);
   ok(res.isError, 'missing lesson must be a tool error');
   ok(/lesson/i.test(res.content[0].text), `error mentions lesson: ${res.content[0].text}`);
   const after = (await store.listRows(U1, {})).length;
@@ -338,13 +354,68 @@ test('search_conversation exclude: exclude_conversation_id conv-a1 leaves only c
   eq(ids, ['conv-a2'], `only conv-a2 remains: ${JSON.stringify(ids)}`);
 });
 
-test('teardown: drop mm_b55_eval AND mm_b56_eval, print db list AFTER, assert both gone', async () => {
+// ── MM-60 (BE-10): unprefixed names + agent-safe error text ─────────────────
+
+test('MM-60 resolution failure: error text is agent-safe (no env var names, no config advice)', async () => {
+  // Inject a resolver that fails (returns null) for EVERY tool. The probe db
+  // holds one user, so any host-db fallback would resolve: this proves the
+  // failure path itself, not just an empty host db.
+  const toolsFail = mcpServer.buildTools(store, async () => null, () => client.db(CONV_DB_NAME));
+  const ctxFail = { tools: toolsFail, store };
+  const calls = [
+    ['search', { query: 'alpha' }],
+    ['read_page', { slug: 'alpha-page' }],
+    ['list_assumptions', {}],
+    ['resolve_assumption', { id: 'aaaaaa0000a1', decision: 'reject' }],
+    ['store_learning', { lesson: 'When attempting X, do Y, because Z.' }],
+    ['load_conversation', { conversation_id: 'conv-a1' }],
+    ['search_conversation', { query: 'zebra' }],
+  ];
+  for (const [name, args] of calls) {
+    const res = await mcpServer.handleToolsCall(name, args, ctxFail);
+    ok(res.isError, `${name} must error when no user resolves`);
+    const text = res.content[0].text;
+    ok(!text.includes('MM_USER_ID'), `${name} error leaks the MM_USER_ID env var name: ${text}`);
+    ok(!/env/i.test(text), `${name} error mentions env: ${text}`);
+    ok(!text.includes('set '), `${name} error gives config advice: ${text}`);
+    ok(!text.includes('/') && !text.includes('.js'), `${name} error leaks a path: ${text}`);
+    ok(text.length < 200, `${name} error is too long (stack-like): ${text}`);
+  }
+  // Nothing was written by the failed calls: the probe db only holds the seed user.
+  const users = await probeDb.collection('users').countDocuments();
+  eq(users, 1, 'failed calls stored nothing');
+});
+
+test('MM-60 schema audit: no agent-visible schema string leaks env vars, paths or internal collections', async () => {
+  const leaks = [];
+  const bad = [/MM_[A-Z_]+/, /\benv\b/i, /\.js\b/, /\.yaml\b/, /mm_ledger/, /mongodb:\/\//, /\/$/m];
+  function walk(obj, trail) {
+    if (typeof obj === 'string') {
+      for (const re of bad) {
+        if (re.test(obj)) leaks.push(`${trail}: ${JSON.stringify(obj)} matches ${re}`);
+      }
+      return;
+    }
+    if (Array.isArray(obj)) { obj.forEach((v, i) => walk(v, `${trail}[${i}]`)); return; }
+    if (obj && typeof obj === 'object') {
+      for (const [k, v] of Object.entries(obj)) walk(v, `${trail}.${k}`);
+    }
+  }
+  for (const t of tools) {
+    walk({ description: t.description, inputSchema: t.inputSchema }, t.name);
+  }
+  eq(leaks, [], `agent-visible schema leaks: ${leaks.join(' | ')}`);
+});
+
+test('teardown: drop mm_b55_eval, mm_b56_eval AND mm_b60_eval, print db list AFTER, assert all gone', async () => {
   await db.dropDatabase();
   await convDb.dropDatabase();
+  await probeDb.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
   ok(!dbsAfter.includes(DB_NAME), `${DB_NAME} must be gone after teardown`);
   ok(!dbsAfter.includes(CONV_DB_NAME), `${CONV_DB_NAME} must be gone after teardown`);
+  ok(!dbsAfter.includes(RESOLVE_PROBE_DB_NAME), `${RESOLVE_PROBE_DB_NAME} must be gone after teardown`);
   await client.close();
 });
 

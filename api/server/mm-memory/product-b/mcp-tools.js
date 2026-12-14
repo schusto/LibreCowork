@@ -1075,15 +1075,15 @@ const LOAD_CONVERSATION_INPUT_SCHEMA = {
     'Load one conversation transcript, scoped to the session user: the user ' +
     'field is part of the ownership query, so a foreign conversation id and ' +
     'an unknown id both return the SAME not-found error (existence never ' +
-    'leaks). Returns the newest CONV_MAX_MESSAGES (200) visible turns, ' +
-    'truncated from the oldest side to CONV_MAX_CHARS (40000) total chars; ' +
-    'the truncated flag (with turnsOmitted) is set when anything was cut. ' +
-    'Tool senders and empty turns are skipped. Read-only; zero model calls.',
+    'leaks). Returns the newest 200 visible turns, truncated from the oldest ' +
+    'side to 40000 total chars; the truncated flag (with turnsOmitted) is set ' +
+    'when anything was cut. Tool senders and empty turns are skipped. ' +
+    'Read-only; zero model calls.',
   properties: {
     conversation_id: {
       type: 'string',
       minLength: 1,
-      description: 'The conversationId to load (from the host db conversations collection).',
+      description: 'The conversationId to load.',
     },
   },
   required: ['conversation_id'],

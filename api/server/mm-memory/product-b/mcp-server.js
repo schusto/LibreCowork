@@ -33,7 +33,7 @@
  * collection (the MONGO_URI db, not the mm db). When neither resolves, every
  * tool call returns a clear error.
  *
- * Attestation discipline (binding doctrine): mm_store_learning enters an
+ * Attestation discipline (binding doctrine): store_learning enters an
  * agent-proposed lesson as lifecycle=assumption, provenance.type=inferred —
  * never confirmed, never attested, no `attested` field. A tool that
  * auto-confirms an agent proposal is a defect, not a feature. The user
@@ -115,7 +115,8 @@ let userIdResolutionFailed = false;
  *    is built here against the same URI when the store db differs). To keep
  *    this honest and dependency-free, we connect a small client to the host
  *    URI and query `users`.
- * 3. null — every tool call then errors "no user resolved: set MM_USER_ID".
+ * 3. null — every tool call then errors "memory tools are not available
+ *    for this session" (agent-safe: no env var names, no config advice).
  */
 async function resolveUserId(opts) {
   if (cachedUserId !== null) return cachedUserId;
@@ -199,7 +200,7 @@ const MM_READ_PAGE_SCHEMA = {
     slug: {
       type: 'string',
       minLength: 1,
-      description: 'Page slug, e.g. from an mm_search hit.',
+      description: 'Page slug, e.g. from a search hit.',
     },
   },
   required: ['slug'],
@@ -211,7 +212,7 @@ const MM_LIST_ASSUMPTIONS_SCHEMA = {
   description:
     'List the user\'s pending assumptions (recurrence-grouped). Each entry ' +
     'carries its source count and ready_to_promote flag. Read-only; the ids ' +
-    'feed mm_resolve_assumption.',
+    'feed resolve_assumption.',
   properties: {
     limit: {
       type: 'integer',
@@ -237,7 +238,7 @@ const MM_RESOLVE_ASSUMPTION_SCHEMA = {
     id: {
       type: 'string',
       minLength: 1,
-      description: 'The entry id from mm_list_assumptions, or a page slug to resolve the newest live row.',
+      description: 'The entry id from list_assumptions, or a page slug to resolve the newest live row.',
     },
     decision: {
       type: 'string',
@@ -350,7 +351,7 @@ function buildTools(store, userIdResolver, convDbFactory) {
   async function requireUser() {
     const userId = await userIdResolver({ store });
     if (!userId) {
-      throw new Error('no user resolved: set MM_USER_ID');
+      throw new Error('memory tools are not available for this session');
     }
     return userId;
   }
@@ -371,7 +372,7 @@ function buildTools(store, userIdResolver, convDbFactory) {
     const a = args || {};
     const userId = await requireUser();
     const slug = typeof a.slug === 'string' ? a.slug.trim() : '';
-    if (!slug) throw new Error('mm_read_page: slug must be a non-empty string');
+    if (!slug) throw new Error('read_page: slug must be a non-empty string');
     const page = await store.getPage(userId, { slug });
     let rows = await store.listRows(userId, { entitySlug: slug });
     if (!page && rows.length === 0) {
@@ -413,7 +414,7 @@ function buildTools(store, userIdResolver, convDbFactory) {
     const userId = await requireUser();
     const lesson = typeof a.lesson === 'string' ? a.lesson.trim() : '';
     if (!lesson) {
-      const err = new Error('mm_store_learning: lesson must be a non-empty string');
+      const err = new Error('store_learning: lesson must be a non-empty string');
       err.validation = true;
       throw err;
     }
@@ -441,7 +442,7 @@ function buildTools(store, userIdResolver, convDbFactory) {
     };
     const errors = checkLedgerRow(row);
     if (errors.length) {
-      const err = new Error(`mm_store_learning: ledger row rejected by contract v1: ${errors.join('; ')}`);
+      const err = new Error(`store_learning: ledger row rejected by contract v1: ${errors.join('; ')}`);
       err.validation = true;
       throw err;
     }
@@ -472,7 +473,7 @@ function buildTools(store, userIdResolver, convDbFactory) {
 
   return [
     {
-      name: 'mm_search',
+      name: 'search',
       description:
         "Hybrid search over the user's memory store (work graph + memory pages). " +
         'Token-free, no model call. Returns contract v1 SearchHit cards; ' +
@@ -481,21 +482,21 @@ function buildTools(store, userIdResolver, convDbFactory) {
       handler: mmSearch,
     },
     {
-      name: 'mm_read_page',
+      name: 'read_page',
       description:
         'Read one memory page projection: facts, lifecycle and ledger rows for a slug.',
       inputSchema: MM_READ_PAGE_SCHEMA,
       handler: mmReadPage,
     },
     {
-      name: 'mm_list_assumptions',
+      name: 'list_assumptions',
       description:
         'List the user\'s pending assumptions (recurrence-grouped). Read-only.',
       inputSchema: MM_LIST_ASSUMPTIONS_SCHEMA,
       handler: mmListAssumptions,
     },
     {
-      name: 'mm_resolve_assumption',
+      name: 'resolve_assumption',
       description:
         'Decide an assumption or act on one ledger row: confirm|reject|correct|refile|move. ' +
         'confirm fans out only for identical statements; the others target exactly the row named by id.',
@@ -503,7 +504,7 @@ function buildTools(store, userIdResolver, convDbFactory) {
       handler: mmResolveAssumption,
     },
     {
-      name: 'mm_store_learning',
+      name: 'store_learning',
       description:
         'Store an agent-proposed learning. Enters as an UNVERIFIED ASSUMPTION, ' +
         'never confirmed or attested; the user reviews it on the memory review page.',
