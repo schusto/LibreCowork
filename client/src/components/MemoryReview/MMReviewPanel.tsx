@@ -408,7 +408,7 @@ export default function MMReviewPanel({
             </Button>
           )}
           <select
-            className="border-border-light bg-surface-secondary h-8 rounded-md border px-2 text-xs"
+            className="bg-surface-secondary text-text-primary h-8 w-auto max-w-full rounded-md px-2 text-xs"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             aria-label={localize('com_ui_mm_review_status_filter')}
@@ -422,7 +422,7 @@ export default function MMReviewPanel({
             ))}
           </select>
           <select
-            className="border-border-light bg-surface-secondary h-8 rounded-md border px-2 text-xs"
+            className="bg-surface-secondary text-text-primary h-8 w-auto max-w-full rounded-md px-2 text-xs"
             value={lifecycleFilter}
             onChange={(e) => setLifecycleFilter(e.target.value)}
             aria-label={localize('com_ui_mm_review_lifecycle_filter')}
@@ -436,7 +436,7 @@ export default function MMReviewPanel({
             ))}
           </select>
           <select
-            className="border-border-light bg-surface-secondary h-8 rounded-md border px-2 text-xs"
+            className="bg-surface-secondary text-text-primary h-8 w-auto max-w-full rounded-md px-2 text-xs"
             value={stalenessFilter}
             onChange={(e) => setStalenessFilter(e.target.value as StalenessFilter)}
             aria-label={localize('com_ui_mm_review_staleness_filter')}
