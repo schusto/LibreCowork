@@ -2898,6 +2898,7 @@
   "com_ui_reference_saved_memories": "Reference saved memories",
   "com_ui_reference_saved_memories_description": "Allow the assistant to reference and use your saved memories when responding",
   "com_ui_referenced_quotes": "Referenced quotes",
+  "com_ui_action_needed": "Waiting for your input",
   "com_ui_reply_ready": "Your reply is ready",
   "com_ui_refresh": "Refresh",
   "com_ui_refresh_page": "Refresh page",

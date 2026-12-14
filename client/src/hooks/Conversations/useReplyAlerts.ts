@@ -39,8 +39,11 @@ export const unlockReplyNotificationSound = (): void => {
  * Synthesized rather than shipped as an asset: two short tones need no binary, no request, and
  * no cache entry. Failure is always silent, because a missed chime is not worth an error toast.
  */
-const playChime = (arrivals: ReplyReadState['unseen']) => {
-  const claimed: ReplyReadState['unseen'] = [];
+export const playChime = (
+  arrivals: Array<{ conversationId: string; lastResponseAt: string }>,
+  channel: AlertChannel = 'sound',
+) => {
+  const claimed: Array<{ conversationId: string; lastResponseAt: string }> = [];
   try {
     const context = openAudioContext();
     if (!context || context.state !== 'running') {
@@ -48,7 +51,7 @@ const playChime = (arrivals: ReplyReadState['unseen']) => {
     }
     for (const conversation of arrivals) {
       if (
-        claimReplyAnnouncement('sound', conversation.conversationId, conversation.lastResponseAt)
+        claimReplyAnnouncement(channel, conversation.conversationId, conversation.lastResponseAt)
       ) {
         claimed.push(conversation);
       }
@@ -78,18 +81,21 @@ const playChime = (arrivals: ReplyReadState['unseen']) => {
     /* Autoplay policy or an unavailable output device. Nothing played, so the claims taken
        above are handed back rather than left to silence these replies in every tab. */
     for (const conversation of claimed) {
-      releaseReplyAnnouncement('sound', conversation.conversationId, conversation.lastResponseAt);
+      releaseReplyAnnouncement(channel, conversation.conversationId, conversation.lastResponseAt);
     }
   }
 };
 
-const canNotify = (): boolean => 'Notification' in window && Notification.permission === 'granted';
+export const canNotify = (): boolean =>
+  'Notification' in window && Notification.permission === 'granted';
 
-type AlertChannel = 'sound' | 'notification';
+export type AlertChannel = 'sound' | 'notification' | 'waitingSound' | 'waitingNotification';
 
 const ANNOUNCED_KEY: Record<AlertChannel, string> = {
   sound: 'replyAlerts:announced:sound',
   notification: 'replyAlerts:announced:notification',
+  waitingSound: 'replyAlerts:announced:waitingSound',
+  waitingNotification: 'replyAlerts:announced:waitingNotification',
 };
 const ANNOUNCED_LIMIT = 100;
 
@@ -109,7 +115,7 @@ const ANNOUNCED_LIMIT = 100;
  * settings change reaches other tabs only once its storage event lands. A single shared claim
  * would let whichever tab reached the reply first silence the other channel entirely.
  */
-const claimReplyAnnouncement = (
+export const claimReplyAnnouncement = (
   channel: AlertChannel,
   conversationId: string,
   lastResponseAt: string,
@@ -140,7 +146,7 @@ const claimReplyAnnouncement = (
  * later arrival pass, can still deliver it. Removes the entry only while it still names this
  * exact stamp: a newer reply claimed in the meantime belongs to whoever claimed it.
  */
-const releaseReplyAnnouncement = (
+export const releaseReplyAnnouncement = (
   channel: AlertChannel,
   conversationId: string,
   lastResponseAt: string,
@@ -160,13 +166,13 @@ const releaseReplyAnnouncement = (
   }
 };
 
-const notificationPermission = (): NotificationPermission | null =>
+export const notificationPermission = (): NotificationPermission | null =>
   'Notification' in window ? Notification.permission : null;
 
 /** Notified when a pending permission prompt settles; see `requestReplyNotificationPermission`. */
 const permissionListeners = new Set<() => void>();
 
-const subscribeToPermission = (listener: () => void): (() => void) => {
+export const subscribeToPermission = (listener: () => void): (() => void) => {
   permissionListeners.add(listener);
   return () => {
     permissionListeners.delete(listener);

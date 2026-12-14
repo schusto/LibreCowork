@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, startTransition } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { useRecoilValue } from 'recoil';
 import { Outlet } from 'react-router-dom';
 import { useMediaQuery } from '@librechat/client';
@@ -14,6 +14,7 @@ import {
   useMessagesRetention,
   useAssistantsMap,
   useUnseenConversations,
+  useWaitingInputAlerts,
 } from '~/hooks';
 import {
   PromptGroupsProvider,
@@ -59,7 +60,17 @@ import store from '~/store';
 function ReplyNotifications() {
   const replyState = useUnseenConversations();
   useReplyWatcher();
-  useUnseenBadge(replyState?.unseen.length ?? 0);
+  /* COW-84: chats paused on the user join the tab count with the unseen replies, one
+     number for both; a chat that is both unseen and waiting counts once. */
+  const waitingIds = useWaitingInputAlerts();
+  const badgeCount = useMemo(() => {
+    const ids = new Set(replyState?.unseen.map((c) => c.conversationId) ?? []);
+    for (const conversationId of waitingIds) {
+      ids.add(conversationId);
+    }
+    return ids.size;
+  }, [replyState, waitingIds]);
+  useUnseenBadge(badgeCount);
   useReplyAlerts(replyState);
   return null;
 }

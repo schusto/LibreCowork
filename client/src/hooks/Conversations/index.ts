@@ -12,6 +12,7 @@ export {
   replyNotificationSoundAtom,
 } from './replyNotificationSettings';
 export { default as useReplyWatcher } from './useReplyWatcher';
+export { default as useWaitingInputAlerts } from './useWaitingInputAlerts';
 export { default as useDefaultConvo } from './useDefaultConvo';
 export { default as useSearchEnabled } from './useSearchEnabled';
 export { default as useDebouncedInput } from './useDebouncedInput';
