@@ -763,7 +763,8 @@ function toolSchemas() {
   };
 }
 
-module.exports = { createMcpTools, createResolveTools, toolSchemas };
+// module.exports moved to the end of the file (MM-56: the conversation
+// schemas are const-declared below; exporting them here would hit the TDZ).
 
 // ── MM-42 (BE-4): refile over the resolve surface ───────────────────────────
 //
@@ -838,3 +839,293 @@ function createResolveTools({ store }) {
   // function) since MM-42. Spread the base tools through unchanged.
   return { ...base, resolve_assumption: resolveAssumption };
 }
+
+
+// ── MM-56 (BE-9): load_conversation / search_conversation ───────────────────
+//
+// Read-only tools over the HOST (LibreChat) db's `conversations` and
+// `messages` collections. The module NEVER writes to that db: every call is
+// a find/findOne. Zero model calls anywhere: this is deterministic data
+// access, nothing on this path needs generating.
+//
+// userId discipline unchanged (binding): userId is injected by the MCP layer
+// from the session context, never taken from a tool argument. The ownership
+// check is folded into the query (user: userId), so a foreign id and an
+// unknown id yield the SAME not-found error; the tool never leaks which.
+
+const CONV_MAX_MESSAGES = 200;     // load_conversation cap: latest N visible turns
+const CONV_MAX_CHARS = 40000;      // load_conversation cap: total transcript chars
+const CONV_SEARCH_MAX_RESULTS = 10; // search_conversation cap
+const CONV_SNIPPET_CHARS = 160;     // snippet window around the match
+const CONV_SCAN_MAX_CONVERSATIONS = 300; // search scan cap, newest first
+
+/**
+ * Visible text of a LibreChat message.
+ * Pattern source: product-b/ingest.js messageText (mcp/memory/lib/conversation.js
+ * shape): agent replies -> `text` parts of `content[]` joined, falling back
+ * to `text`; user messages -> `text`. Reimplemented locally (NOT imported)
+ * to keep this module free of any coupling to the ingest pipeline.
+ */
+function convPartText(part) {
+  if (!part || !part.text) return '';
+  return typeof part.text === 'string' ? part.text : String(part.text.value || '');
+}
+
+function convMessageText(m) {
+  if (Array.isArray(m.content)) {
+    const joined = m.content
+      .filter((p) => p && p.type === 'text')
+      .map(convPartText)
+      .join('\n')
+      .trim();
+    if (joined) return joined;
+  }
+  return (typeof m.text === 'string' ? m.text : '').trim();
+}
+
+/**
+ * Visible turns of a conversation, oldest first: Tool senders skipped,
+ * empty text skipped, role from isCreatedByUser. Same shape the reference
+ * loadConversation (mcp/memory/server.js) produces, minus thinking/tool
+ * extraction which this surface does not expose.
+ */
+function convVisibleTurns(messages) {
+  const turns = [];
+  for (const m of messages) {
+    if (m.sender === 'Tool') continue;
+    const text = convMessageText(m);
+    if (!text) continue;
+    turns.push({
+      role: m.isCreatedByUser ? 'user' : 'assistant',
+      text,
+      createdAt: m.createdAt,
+    });
+  }
+  return turns;
+}
+
+/**
+ * createConversationTools({ libDb })
+ *   libDb: () -> MongoDB Database pointing at the HOST (LibreChat) db where
+ *          `conversations` and `messages` live. READ-ONLY: this module never
+ *          writes to that db.
+ */
+function createConversationTools(opts) {
+  const options = opts || {};
+  if (typeof options.libDb !== 'function') {
+    throw new Error('mcp-tools: createConversationTools requires a libDb factory function');
+  }
+  const libDb = options.libDb;
+
+  /**
+   * loadConversation({ userId, conversation_id })
+   * -> { conversationId, title, date, totalMessages, messages, truncated }
+   *
+   * The user field is IN the query, so a foreign id and an unknown id both
+   * yield null and the identical not-found error. Caps: the newest
+   * CONV_MAX_MESSAGES visible turns, then the transcript truncated from the
+   * oldest side to CONV_MAX_CHARS total chars (truncated flag + turnsOmitted).
+   */
+  async function loadConversation(args) {
+    const a = args || {};
+    requireUserId(a.userId, 'load_conversation');
+    const id = requireString(a.conversation_id, 'conversation_id', 'load_conversation');
+
+    const convo = await libDb().collection('conversations')
+      .findOne({ conversationId: id, user: a.userId });
+    if (!convo) {
+      // One error for both cases on purpose: never leak existence.
+      throw new Error(
+        `load_conversation: conversation not found: ${id} (not found, or not owned by this user)`,
+      );
+    }
+
+    const allMsgs = await libDb().collection('messages')
+      .find({ conversationId: id })
+      .sort({ createdAt: 1 })
+      .toArray();
+
+    const visible = convVisibleTurns(allMsgs);
+    const totalMessages = visible.length;
+
+    // Newest window: keep the LAST CONV_MAX_MESSAGES visible turns.
+    let turns = totalMessages > CONV_MAX_MESSAGES
+      ? visible.slice(totalMessages - CONV_MAX_MESSAGES)
+      : visible;
+    let turnsOmitted = totalMessages - turns.length;
+
+    // Char cap: cut from the OLDEST side until the joined transcript fits.
+    let truncated = turnsOmitted > 0;
+    const totalChars = (ts) => ts.reduce((n, t) => n + t.text.length, 0);
+    while (turns.length > 0 && totalChars(turns) > CONV_MAX_CHARS) {
+      turns = turns.slice(1);
+      turnsOmitted++;
+      truncated = true;
+    }
+    if (turns.length === 0 && totalMessages > 0) truncated = true;
+
+    const messages = turns.map((t) => ({
+      role: t.role,
+      text: t.text,
+      createdAt: t.createdAt instanceof Date ? t.createdAt.toISOString() : String(t.createdAt || ''),
+    }));
+
+    return {
+      conversationId: id,
+      title: convo.title || '(untitled)',
+      date: convo.updatedAt instanceof Date ? convo.updatedAt.toISOString().split('T')[0] : '',
+      totalMessages,
+      messages,
+      truncated,
+    };
+  }
+
+  /**
+   * searchConversations({ userId, query, limit?, exclude_conversation_id? })
+   * -> { query, results, resultCount, capped }
+   *
+   * v1 keyword tool: token-free, case-insensitive SUBSTRING matching in JS.
+   * User input is NEVER passed to RegExp. A linear scan of the user's
+   * non-archived conversations (newest first, scan cap 300) is acceptable
+   * and documented as such; empty results are a normal answer, not an error.
+   */
+  async function searchConversations(args) {
+    const a = args || {};
+    requireUserId(a.userId, 'search_conversation');
+    const query = requireString(a.query, 'query', 'search_conversation');
+    const limit = Number.isInteger(a.limit) && a.limit >= 1
+      ? Math.min(a.limit, CONV_SEARCH_MAX_RESULTS)
+      : CONV_SEARCH_MAX_RESULTS;
+
+    const db = libDb();
+    const convos = await db.collection('conversations')
+      .find({ user: a.userId, isArchived: { $ne: true } })
+      .sort({ updatedAt: -1 })
+      .limit(CONV_SCAN_MAX_CONVERSATIONS)
+      .toArray();
+
+    const qLower = query.toLowerCase();
+    const exclude = typeof a.exclude_conversation_id === 'string'
+      ? a.exclude_conversation_id : null;
+    const results = [];
+    let capped = false;
+
+    for (const convo of convos) {
+      if (results.length >= limit) { capped = true; break; }
+      const cid = convo.conversationId;
+      if (!cid || cid === exclude) continue;
+
+      const msgs = await db.collection('messages')
+        .find({ conversationId: cid })
+        .sort({ createdAt: 1 })
+        .toArray();
+      const turns = convVisibleTurns(msgs);
+
+      // First message match wins over a title-only match for the snippet.
+      let match = null; // { text, index, length }
+      for (const t of turns) {
+        const idx = t.text.toLowerCase().indexOf(qLower);
+        if (idx !== -1) { match = { text: t.text, index: idx, length: query.length }; break; }
+      }
+      const title = convo.title || '';
+      const titleMatch = !match && title.toLowerCase().indexOf(qLower) !== -1;
+      if (!match && !titleMatch) continue;
+
+      let snippet;
+      let matchedIn;
+      if (match) {
+        matchedIn = 'message';
+        const half = Math.floor(CONV_SNIPPET_CHARS / 2);
+        const start = Math.max(0, match.index - half);
+        const end = Math.min(match.text.length, match.index + match.length + half);
+        snippet =
+          (start > 0 ? '…' : '') +
+          match.text.slice(start, match.index) +
+          '[' + match.text.slice(match.index, match.index + match.length) + ']' +
+          match.text.slice(match.index + match.length, end) +
+          (end < match.text.length ? '…' : '');
+      } else {
+        matchedIn = 'title';
+        snippet = title;
+      }
+
+      results.push({
+        conversationId: cid,
+        title,
+        date: convo.updatedAt instanceof Date ? convo.updatedAt.toISOString().split('T')[0] : '',
+        matchedIn,
+        snippet,
+      });
+    }
+
+    return { query, results, resultCount: results.length, capped };
+  }
+
+  return { loadConversation, searchConversations };
+}
+
+// ── MM-56 inputSchemas ──────────────────────────────────────────────────────
+//
+// userId is deliberately absent: it is session context injected by the MCP
+// layer, never a user-facing argument (same doctrine as the resolve schemas).
+
+const LOAD_CONVERSATION_INPUT_SCHEMA = {
+  type: 'object',
+  description:
+    'Load one conversation transcript, scoped to the session user: the user ' +
+    'field is part of the ownership query, so a foreign conversation id and ' +
+    'an unknown id both return the SAME not-found error (existence never ' +
+    'leaks). Returns the newest CONV_MAX_MESSAGES (200) visible turns, ' +
+    'truncated from the oldest side to CONV_MAX_CHARS (40000) total chars; ' +
+    'the truncated flag (with turnsOmitted) is set when anything was cut. ' +
+    'Tool senders and empty turns are skipped. Read-only; zero model calls.',
+  properties: {
+    conversation_id: {
+      type: 'string',
+      minLength: 1,
+      description: 'The conversationId to load (from the host db conversations collection).',
+    },
+  },
+  required: ['conversation_id'],
+  additionalProperties: false,
+};
+
+const SEARCH_CONVERSATION_INPUT_SCHEMA = {
+  type: 'object',
+  description:
+    'Keyword search over the session user\'s conversations. Token-free and ' +
+    'keyword-only: case-insensitive substring matching, no model call, user ' +
+    'input never reaches a RegExp. Scans the user\'s NON-ARCHIVED ' +
+    'conversations, newest first, scan cap 300; returns at most 10 results ' +
+    'with a snippet (matched substring wrapped in [ ] markers). An empty ' +
+    'results array is a valid answer, not an error.',
+  properties: {
+    query: {
+      type: 'string',
+      minLength: 1,
+      description: 'The keyword to search for (case-insensitive substring).',
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 10,
+      description: 'Maximum results (default 10, max 10).',
+    },
+    exclude_conversation_id: {
+      type: 'string',
+      description: 'Optional conversationId to exclude from the results.',
+    },
+  },
+  required: ['query'],
+  additionalProperties: false,
+};
+
+
+module.exports = {
+  createMcpTools,
+  createResolveTools,
+  createConversationTools,
+  toolSchemas,
+  LOAD_CONVERSATION_INPUT_SCHEMA,
+  SEARCH_CONVERSATION_INPUT_SCHEMA,
+};

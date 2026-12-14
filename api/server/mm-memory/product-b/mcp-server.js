@@ -44,7 +44,7 @@
 
 const readline = require('readline');
 const crypto = require('crypto');
-const { createResolveTools } = require('./mcp-tools');
+const { createResolveTools, createConversationTools, LOAD_CONVERSATION_INPUT_SCHEMA, SEARCH_CONVERSATION_INPUT_SCHEMA } = require('./mcp-tools');
 const { createStore, checkLedgerRow } = require('./store');
 
 // ── store construction (same resolution order as routes/mm-memory.js) ───────
@@ -58,6 +58,47 @@ function buildStore() {
   }
   const dbName = process.env.MM_DB_NAME || 'mm_memory';
   return createStore({ connectionString: conn, dbName });
+}
+
+// ── conversation db resolution (MM-56: read-only over the HOST db) ─────────
+
+/**
+ * resolveLibDbName() — the HOST (LibreChat) db name where `conversations`
+ * and `messages` live: MM_HOST_DB_NAME, else the db path parsed from the
+ * connection URI (same parsing style as resolveUserId's hostDbName logic),
+ * else 'LibreChat'.
+ */
+function resolveLibDbName() {
+  if (process.env.MM_HOST_DB_NAME) return process.env.MM_HOST_DB_NAME;
+  let conn = process.env.MM_MONGO_URI;
+  if (!conn && process.env.MONGO_URI) conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/');
+  conn = conn || 'mongodb://127.0.0.1:27017';
+  return (conn.match(/mongodb:\/\/[^/]+\/([^/?]+)/) || [])[1] || 'LibreChat';
+}
+
+// Lazy cached client for the conversation db (MM-56). Read-only usage only.
+let convDbClientPromise = null;
+
+/**
+ * getConvDb(store) -> Promise<Database> — a MongoClient built from the same
+ * connection resolution as buildStore (MM_MONGO_URI, else MONGO_URI with the
+ * db path stripped, else the local default), connected to resolveLibDbName().
+ * Cached per process. Tests inject their own factory via buildTools' third
+ * argument instead of calling this.
+ */
+async function getConvDb(store) {
+  if (!convDbClientPromise) {
+    convDbClientPromise = (async () => {
+      let conn = process.env.MM_MONGO_URI;
+      if (!conn && process.env.MONGO_URI) conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/');
+      conn = conn || 'mongodb://127.0.0.1:27017';
+      const { MongoClient } = require(require('./store').resolveDriverPath());
+      const client = new MongoClient(conn, { serverSelectionTimeoutMS: 5000 });
+      await client.connect();
+      return client.db(resolveLibDbName());
+    })();
+  }
+  return convDbClientPromise;
 }
 
 // ── userId resolution (never caller-supplied) ───────────────────────────────
@@ -297,8 +338,14 @@ function slugifyInline(name) {
   return s || 'agent-proposals';
 }
 
-function buildTools(store, userIdResolver) {
+function buildTools(store, userIdResolver, convDbFactory) {
   const tools = createResolveTools({ store });
+  // MM-56: conversation tools over the HOST db. convDbFactory (optional third
+  // argument) lets tests inject an isolated db; production falls back to the
+  // lazily-cached getConvDb. Existing two-argument callers keep working.
+  const convTools = createConversationTools({
+    libDb: typeof convDbFactory === 'function' ? convDbFactory : () => getConvDb(store),
+  });
 
   async function requireUser() {
     const userId = await userIdResolver({ store });
@@ -406,6 +453,23 @@ function buildTools(store, userIdResolver) {
     };
   }
 
+  async function mmLoadConversation(args) {
+    const a = args || {};
+    const userId = await requireUser();
+    return convTools.loadConversation({ userId, conversation_id: a.conversation_id });
+  }
+
+  async function mmSearchConversations(args) {
+    const a = args || {};
+    const userId = await requireUser();
+    return convTools.searchConversations({
+      userId,
+      query: a.query,
+      ...(Number.isInteger(a.limit) ? { limit: a.limit } : {}),
+      ...(typeof a.exclude_conversation_id === 'string' ? { exclude_conversation_id: a.exclude_conversation_id } : {}),
+    });
+  }
+
   return [
     {
       name: 'mm_search',
@@ -445,6 +509,24 @@ function buildTools(store, userIdResolver) {
         'never confirmed or attested; the user reviews it on the memory review page.',
       inputSchema: MM_STORE_LEARNING_SCHEMA,
       handler: mmStoreLearning,
+    },
+    {
+      name: 'load_conversation',
+      description:
+        'Load one conversation transcript, scoped to the session user (foreign ' +
+        'and unknown ids return the same not-found error). Newest 200 visible ' +
+        'turns, truncated from the oldest side at 40000 chars. Read-only.',
+      inputSchema: LOAD_CONVERSATION_INPUT_SCHEMA,
+      handler: mmLoadConversation,
+    },
+    {
+      name: 'search_conversation',
+      description:
+        'Keyword search over the session user\'s non-archived conversations ' +
+        '(newest first, scan cap 300). Token-free, at most 10 results with ' +
+        'bracketed snippets; empty results are valid.',
+      inputSchema: SEARCH_CONVERSATION_INPUT_SCHEMA,
+      handler: mmSearchConversations,
     },
   ];
 }
@@ -544,7 +626,7 @@ async function handleLine(line, ctx, sendFn) {
   }
 }
 
-module.exports = { buildTools, handleToolsCall, handleLine, resolveUserId, buildStore, slugifyInline, randomHexId };
+module.exports = { buildTools, handleToolsCall, handleLine, resolveUserId, buildStore, slugifyInline, randomHexId, getConvDb, resolveLibDbName };
 
 // ── main loop (stdin, one JSON object per line) ─────────────────────────────
 

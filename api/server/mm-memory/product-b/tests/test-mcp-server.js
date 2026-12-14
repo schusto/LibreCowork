@@ -8,8 +8,9 @@
 // through the exported handleToolsCall (no subprocess): the stdin loop is
 // plumbing, the tools are the contract.
 //
-// DATA SAFETY (binding): isolated db mm_b55_eval only, dropped in setup and
-// teardown, database list printed before/after, mm_b55_eval asserted gone.
+// DATA SAFETY (binding): isolated dbs mm_b55_eval (store) and mm_b56_eval
+// (conversation data, MM-56) only, dropped in setup and teardown, database
+// list printed before/after, BOTH dbs asserted gone after teardown.
 // Synthetic data only (contract §3.3); fixture ids are pure hex matching
 // the contract id pattern ^[a-f0-9]{6,32}$.
 //
@@ -33,9 +34,11 @@ const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const mcpServer = require(path.join(PRODUCT_B_DIR, 'mcp-server.js'));
 
-const DB_NAME = 'mm_b55_eval'; // isolated test db, never anything else
-const DB_GUARD = /^mm_b55_eval/;
+const DB_NAME = 'mm_b55_eval'; // isolated store test db, never anything else
+const CONV_DB_NAME = 'mm_b56_eval'; // isolated conversation test db (MM-56)
+const DB_GUARD = /^mm_b5[56]_eval$/;
 assert(DB_GUARD.test(DB_NAME), 'test db name must match the isolation guard');
+assert(DB_GUARD.test(CONV_DB_NAME), 'conversation test db name must match the isolation guard');
 
 const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
 
@@ -83,15 +86,17 @@ function findAjv() {
 
 // ── setup ───────────────────────────────────────────────────────────────────
 
-let client, db, store, tools, ctx;
+let client, db, convDb, store, tools, toolsU2, ctx;
 let dbsBefore = [];
 
-test('setup: connect, drop db, print db list BEFORE, seed isolated db', async () => {
+test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
   client = new MongoClient(URI, { serverSelectionTimeoutMS: 5000 });
   await client.connect();
   db = client.db(DB_NAME);
+  convDb = client.db(CONV_DB_NAME);
   await db.dropDatabase(); // clean slate FIRST
+  await convDb.dropDatabase(); // MM-56: conversation data lives in its own db
   dbsBefore = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS BEFORE: ${JSON.stringify(dbsBefore)}`);
   store = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
@@ -107,14 +112,37 @@ test('setup: connect, drop db, print db list BEFORE, seed isolated db', async ()
   delete betaRow.attested; // an assumption carries no attestation
   await store.appendRow(U1, betaRow);
   // U2: nothing seeded (isolation probe).
-  // Tool table with a test-resolved userId (the server-resolver contract).
-  tools = mcpServer.buildTools(store, async () => U1);
+  // MM-56: synthetic conversation data in the ISOLATED mm_b56_eval db
+  // (never the host db). LibreChat-shaped docs; synthetic content only.
+  const now = new Date();
+  const iso = now.toISOString();
+  const convDocs = [
+    { _id: 'conv-a1', conversationId: 'conv-a1', title: 'Alpha planning', user: U1, isArchived: false, updatedAt: now },
+    { _id: 'conv-a2', conversationId: 'conv-a2', title: 'Beta notes', user: U1, isArchived: false, updatedAt: now },
+    { _id: 'conv-arch', conversationId: 'conv-arch', title: 'Archived zebra chat', user: U1, isArchived: true, updatedAt: now },
+    { _id: 'conv-b1', conversationId: 'conv-b1', title: 'Alpha planning', user: U2, isArchived: false, updatedAt: now },
+  ];
+  await convDb.collection('conversations').insertMany(convDocs);
+  const msgDocs = [
+    { conversationId: 'conv-a1', sender: 'user', isCreatedByUser: true, createdAt: now, content: [{ type: 'text', text: 'where is the zebra crossing near the old keyboard layout shop?' }] },
+    { conversationId: 'conv-a1', sender: 'assistant', isCreatedByUser: false, createdAt: now, content: [{ type: 'text', text: 'Two blocks east, past the keyboard layout kiosk.' }] },
+    { conversationId: 'conv-a1', sender: 'user', isCreatedByUser: true, createdAt: now, text: 'thanks, checking the zebra crossing now' },
+    { conversationId: 'conv-a2', sender: 'assistant', isCreatedByUser: false, createdAt: now, content: [{ type: 'text', text: 'beta note: the zebra crossing was repainted' }] },
+    { conversationId: 'conv-arch', sender: 'user', isCreatedByUser: true, createdAt: now, text: 'archived: zebra crossing again' },
+    { conversationId: 'conv-b1', sender: 'user', isCreatedByUser: true, createdAt: now, text: 'U2 own copy: zebra crossing notes' },
+  ];
+  await convDb.collection('messages').insertMany(msgDocs);
+  // Tool tables with a test-resolved userId (the server-resolver contract).
+  // MM-56: third argument injects the conversation-db factory (isolated db).
+  const convDbFactory = () => client.db(CONV_DB_NAME);
+  tools = mcpServer.buildTools(store, async () => U1, convDbFactory);
+  toolsU2 = mcpServer.buildTools(store, async () => U2, convDbFactory);
   ctx = { tools, store };
 });
 
-test('tool table: exactly the 5 tools, valid object schemas (ajv-compiled when loadable)', async () => {
+test('tool table: exactly the 7 tools, valid object schemas (ajv-compiled when loadable)', async () => {
   const names = tools.map((t) => t.name).sort();
-  eq(names, ['mm_list_assumptions', 'mm_read_page', 'mm_resolve_assumption', 'mm_search', 'mm_store_learning'],
+  eq(names, ['load_conversation', 'mm_list_assumptions', 'mm_read_page', 'mm_resolve_assumption', 'mm_search', 'mm_store_learning', 'search_conversation'],
     `tool names mismatch: ${JSON.stringify(names)}`);
   for (const t of tools) {
     ok(t.inputSchema && typeof t.inputSchema === 'object', `${t.name}: inputSchema is an object`);
@@ -131,7 +159,7 @@ test('tool table: exactly the 5 tools, valid object schemas (ajv-compiled when l
     const resolve = tools.find((t) => t.name === 'mm_resolve_assumption');
     ok(resolve.inputSchema.properties.decision.enum.includes('move'),
       'mm_resolve_assumption schema enum includes move');
-    console.log('ajv: all 5 inputSchemas compiled');
+    console.log('ajv: all 7 inputSchemas compiled');
   } else {
     console.log('ajv: not loadable (set MM_AJV_PATH); schema compile skipped');
   }
@@ -149,8 +177,7 @@ test('mm_search: hits contain the alpha lesson; token-free (no completion env ne
 });
 
 test('userId isolation: U2 sees none of U1; caller-supplied userId argument ignored', async () => {
-  // U2's own tool table: resolver returns U2.
-  const toolsU2 = mcpServer.buildTools(store, async () => U2);
+  // U2's own tool table (built in setup): resolver returns U2.
   const res = await mcpServer.handleToolsCall('mm_search', { query: 'alpha' }, { tools: toolsU2, store });
   ok(!res.isError, `mm_search as U2 errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
@@ -237,11 +264,87 @@ test('mm_store_learning invalid: missing lesson -> tool error, nothing stored', 
   eq(after, before, 'nothing stored on the invalid call');
 });
 
-test('teardown: drop mm_b55_eval, print db list AFTER, assert gone', async () => {
+// ── MM-56 (BE-9): load_conversation / search_conversation ───────────────────
+
+test('load_conversation happy path: as U1, conv-a1 returns title, ordered roles, ISO dates', async () => {
+  const res = await mcpServer.handleToolsCall('load_conversation', { conversation_id: 'conv-a1' }, ctx);
+  ok(!res.isError, `load_conversation errored: ${JSON.stringify(res.content)}`);
+  const parsed = JSON.parse(res.content[0].text);
+  eq(parsed.conversationId, 'conv-a1', 'conversationId echoed');
+  eq(parsed.title, 'Alpha planning', 'title returned');
+  eq(parsed.totalMessages, 3, 'three visible messages');
+  eq(parsed.messages.map((m) => m.role), ['user', 'assistant', 'user'], 'roles in chronological order');
+  ok(parsed.messages.every((m) => typeof m.createdAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(m.createdAt)),
+    `createdAt values are ISO strings: ${JSON.stringify(parsed.messages.map((m) => m.createdAt))}`);
+  ok(typeof parsed.date === 'string', 'date field present');
+  eq(parsed.truncated, false, 'not truncated for a tiny conversation');
+});
+
+test('load_conversation foreign id: as U2, conv-a1 -> not found, no leak of U1 data', async () => {
+  const res = await mcpServer.handleToolsCall('load_conversation', { conversation_id: 'conv-a1' }, { tools: toolsU2, store });
+  ok(res.isError, 'foreign conversation id must be a tool error');
+  ok(/not found/i.test(res.content[0].text), `error text names not-found: ${res.content[0].text}`);
+  ok(!res.content[0].text.includes('Alpha'), 'error must not leak U1 title text');
+  ok(!res.content[0].text.includes('zebra'), 'error must not leak U1 message text');
+});
+
+test('load_conversation unknown id: as U1, deadbeef -> not found', async () => {
+  const res = await mcpServer.handleToolsCall('load_conversation', { conversation_id: 'deadbeefdeadbeef' }, ctx);
+  ok(res.isError, 'unknown conversation id must be a tool error');
+  ok(/not found/i.test(res.content[0].text), `error text names not-found: ${res.content[0].text}`);
+});
+
+test('load_conversation caller-supplied userId ignored: as U2 with userId=U1 still not found', async () => {
+  const res = await mcpServer.handleToolsCall(
+    'load_conversation', { conversation_id: 'conv-a1', userId: U1 }, { tools: toolsU2, store });
+  ok(res.isError, 'caller-supplied userId must not switch the scope');
+  ok(/not found/i.test(res.content[0].text), `error text names not-found: ${res.content[0].text}`);
+});
+
+test('search_conversation: as U1, zebra finds conv-a1 and conv-a2, never conv-b1 or conv-arch', async () => {
+  ok(!process.env.MM_EXTRACTION_BASE_URL, 'test must run without MM_EXTRACTION_BASE_URL (token-free)');
+  const res = await mcpServer.handleToolsCall('search_conversation', { query: 'zebra' }, ctx);
+  ok(!res.isError, `search_conversation errored: ${JSON.stringify(res.content)}`);
+  const parsed = JSON.parse(res.content[0].text);
+  const ids = parsed.results.map((r) => r.conversationId);
+  ok(ids.includes('conv-a1'), `conv-a1 missing: ${JSON.stringify(ids)}`);
+  ok(ids.includes('conv-a2'), `conv-a2 missing: ${JSON.stringify(ids)}`);
+  ok(!ids.includes('conv-b1'), `U2 conversation leaked: ${JSON.stringify(ids)}`);
+  ok(!ids.includes('conv-arch'), `archived conversation leaked: ${JSON.stringify(ids)}`);
+  eq(parsed.resultCount, parsed.results.length, 'resultCount matches results');
+  for (const r of parsed.results) {
+    ok(r.conversationId && r.title && typeof r.date === 'string', `result shape: ${JSON.stringify(r)}`);
+    ok(['title', 'message'].includes(r.matchedIn), `matchedIn enum: ${r.matchedIn}`);
+    ok(typeof r.snippet === 'string' && r.snippet.length > 0, `snippet present: ${JSON.stringify(r.snippet)}`);
+    ok(/zebra/i.test(r.snippet), `snippet contains the term: ${r.snippet}`);
+    ok(/\[[^\]]*zebra[^\]]*\]/i.test(r.snippet), `matched substring wrapped in brackets: ${r.snippet}`);
+  }
+});
+
+test('search_conversation empty: nonexistentterm is NOT an error, results [] resultCount 0', async () => {
+  const res = await mcpServer.handleToolsCall('search_conversation', { query: 'nonexistentterm' }, ctx);
+  ok(!res.isError, `empty result must not be an error: ${JSON.stringify(res.content)}`);
+  const parsed = JSON.parse(res.content[0].text);
+  eq(parsed.results, [], 'empty results array');
+  eq(parsed.resultCount, 0, 'resultCount 0');
+});
+
+test('search_conversation exclude: exclude_conversation_id conv-a1 leaves only conv-a2', async () => {
+  const res = await mcpServer.handleToolsCall(
+    'search_conversation', { query: 'zebra', exclude_conversation_id: 'conv-a1' }, ctx);
+  ok(!res.isError, `search_conversation errored: ${JSON.stringify(res.content)}`);
+  const parsed = JSON.parse(res.content[0].text);
+  const ids = parsed.results.map((r) => r.conversationId);
+  eq(ids, ['conv-a2'], `only conv-a2 remains: ${JSON.stringify(ids)}`);
+});
+
+test('teardown: drop mm_b55_eval AND mm_b56_eval, print db list AFTER, assert both gone', async () => {
   await db.dropDatabase();
+  await convDb.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
   ok(!dbsAfter.includes(DB_NAME), `${DB_NAME} must be gone after teardown`);
+  ok(!dbsAfter.includes(CONV_DB_NAME), `${CONV_DB_NAME} must be gone after teardown`);
   await client.close();
 });
 
