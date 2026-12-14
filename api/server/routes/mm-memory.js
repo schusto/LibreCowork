@@ -258,6 +258,28 @@ router.get('/page', ...authed, async (req, res) => {
   }
 });
 
+// MM-65 (BE-12): the page's derived see_also edges (work-graph link layer).
+// Read-only; the review UI (MM-64) consumes this. The projection is the
+// source: republish rebuilds see_also from the ledger (core/see-also.js).
+router.get('/pages/:slug/related', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    const slug = req.params.slug;
+    if (typeof slug !== 'string' || !slug) {
+      res.status(400).json({ error: 'path param slug is required' });
+      return;
+    }
+    const page = await store.getPage(req.user.id, { slug });
+    if (!page) {
+      res.status(404).json({ error: 'page not found: ' + slug });
+      return;
+    }
+    res.json({ slug, see_also: page.see_also || [] });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
 router.get('/state', ...authed, async (req, res) => {
   try {
     ensureReady(req);

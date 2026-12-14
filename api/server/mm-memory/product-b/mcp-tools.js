@@ -26,6 +26,7 @@
 
 const path = require("path");
 const { hybridSearch } = require(path.resolve(__dirname, "..", "core", "search.js"));
+const { buildSeeAlso } = require(path.resolve(__dirname, "..", "core", "see-also.js")); // MM-65 (BE-12)
 const lifecycle = require(path.resolve(__dirname, "..", "core", "lifecycle.js"));
 
 const DEFAULT_LIMIT = 4;   // live-server parity: search_work_graph defaults to 4
@@ -169,7 +170,17 @@ function createMcpTools(opts) {
       ...(a.include_superseded === true ? { include_superseded: true } : {}),
       filters: { ...(a.filters || {}), userId: a.userId }, // userId enforced, never overridable
     };
-    const deps = { documents, supersedeEdges: dedupeEdges(edges) };
+    // MM-65 (BE-12): graph traversal. The pages' related/cooccur see_also
+    // edges become a slug -> edges map injected into hybridSearch; hits whose
+    // page carries edges surface them in the optional SearchHit `related`.
+    const relatedEdges = {};
+    for (const p of pages) {
+      const rel = (p.see_also || []).filter(
+        (l) => l && (l.type === "related" || l.type === "cooccur") && l.to,
+      );
+      if (rel.length) relatedEdges[p.slug] = rel;
+    }
+    const deps = { documents, supersedeEdges: dedupeEdges(edges), relatedEdges };
     if (vectorSearch) deps.vectorSearch = vectorSearch;
     const result = await hybridSearch(request, deps);
 
@@ -526,7 +537,29 @@ function createMcpTools(opts) {
     }
 
     const convs = new Set(live.map((r) => r.conv).filter(Boolean));
-    const links = (existing && existing.see_also) || [];
+    // MM-65 (BE-12): see_also is DERIVED, never copied stale. Rebuild from
+    // the ledger (link/cooccur rows, honouring link_reject/link_invalidate)
+    // and merge with any explicitly-set entries (wiki parsing): explicit
+    // entries win on (type,to) collisions; ledger-derived entries are never
+    // clobbered by an old projection copy.
+    const allRows = await store.listRows(userId, {});
+    const derived = buildSeeAlso(allRows)[slug] || [];
+    const explicit = ((existing && existing.see_also) || []).filter(
+      (l) => l && l.type !== "related" && l.type !== "cooccur",
+    );
+    const explicitRel = ((existing && existing.see_also) || []).filter(
+      (l) => l && (l.type === "related" || l.type === "cooccur") && l.to && l.to !== slug,
+    );
+    const seenKeys = new Set();
+    const links = [];
+    for (const l of explicit.concat(explicitRel, derived)) {
+      const key = `${l.type}|${l.to}`;
+      if (seenKeys.has(key)) continue; // explicit wins (added first)
+      seenKeys.add(key);
+      links.push(l);
+    }
+    links.sort((x, y) =>
+      String(x.type).localeCompare(String(y.type)) || String(x.to).localeCompare(String(y.to)));
     // One stamp per republish: top-level and front_matter mirror agree.
     const page_updated = new Date().toISOString();
     const page = {

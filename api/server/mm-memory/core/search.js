@@ -180,7 +180,7 @@ function passesFilters(doc, filters) {
 }
 
 // ── SearchHit projection (contract v1 §5.4) ──────────────────────────────────
-function projectHit(doc, fusedScore, matchedVia) {
+function projectHit(doc, fusedScore, matchedVia, related) {
   const d = doc || {};
   const hit = {
     slug: d.slug,
@@ -188,6 +188,12 @@ function projectHit(doc, fusedScore, matchedVia) {
     matched_via: matchedVia.length === 2 ? 'semantic+keyword' : (matchedVia[0] === 0 ? 'semantic' : 'keyword'),
     score: fusedScore,
   };
+  // MM-65 (BE-12): additive contract change - an OPTIONAL `related` field
+  // (array of {slug, type, why}) carrying the page's related/cooccur see_also
+  // edges. Absent when the page has no graph edges (backward compatible).
+  if (Array.isArray(related) && related.length) {
+    hit.related = related.map((e) => ({ slug: e.to, type: e.type, why: e.why }));
+  }
   if (d.type !== undefined) hit.type = d.type;
   if (d.scope !== undefined) hit.scope = d.scope;
   if (d.lifecycle !== undefined) hit.lifecycle = d.lifecycle;
@@ -284,10 +290,64 @@ async function hybridSearch(request, deps = {}) {
       }
       continue; // hidden from the main list
     }
-    hits.push(projectHit(doc, f.score, f.matchedVia));
+    // MM-65 (BE-12): graph traversal. The product injects the page's
+    // related/cooccur see_also edges (slug -> edges); a hit carries them in
+    // the optional `related` field. Supersede edges keep their existing
+    // shadow-entry path above and are never traversed here.
+    const relatedMap = deps.relatedEdges && typeof deps.relatedEdges === 'object' ? deps.relatedEdges : null;
+    const related = relatedMap ? relatedMap[f.id] : null;
+    hits.push(projectHit(doc, f.score, f.matchedVia, related));
     if (hits.length >= limit) break;
   }
   return { hits, shadows };
 }
 
-module.exports = { fuse, rankWeight, hybridSearch, tokenize, defaultKeywordSearch, loadConfig };
+// -- suggestRefileTargets (MM-65 / BE-12): hSuggest scoring, ported ---------
+/**
+ * Deterministic refile-target suggestions over the user's page projections.
+ * Scoring ported from wg-browser/server.js hSuggest: token overlap over
+ * name + subject + fact bullets, with a NAME/SUBJECT match weighing double
+ * (a page ABOUT the term beats a page that mentions it). Read-only, no model,
+ * deterministic (ties broken by slug). The store is injected; the core never
+ * constructs one.
+ *
+ * @param {object} store  product-b store (listPages)
+ * @param {string} textOrSlug  the query text (or the source slug's text)
+ * @param {object} opts  { userId (required), excludeSlug?, limit? }
+ * @returns {Promise<Array<{slug, name, score}>>} best-first.
+ */
+async function suggestRefileTargets(store, textOrSlug, opts = {}) {
+  const o = opts || {};
+  if (!store || typeof store.listPages !== 'function') {
+    throw new Error('suggestRefileTargets: a store with listPages is required');
+  }
+  if (typeof o.userId !== 'string' || !o.userId) {
+    throw new Error('suggestRefileTargets: opts.userId is required');
+  }
+  const term = String(textOrSlug || '').toLowerCase().trim();
+  if (term.length < 2) return [];
+  const tokens = term.split(/\s+/).filter((t) => t.length >= 2);
+  if (!tokens.length) return [];
+  const limit = Number.isInteger(o.limit) && o.limit >= 1 ? Math.min(o.limit, 50) : 10;
+
+  const pages = await store.listPages(o.userId, {});
+  const scored = [];
+  for (const p of pages || []) {
+    if (!p || !p.slug) continue;
+    if (o.excludeSlug && p.slug === o.excludeSlug) continue;
+    const bullets = (p.facts || []).map((f) => (f && f.text) || '').join(' ');
+    const hay = [p.name, p.subject, bullets].filter(Boolean).join(' ').toLowerCase();
+    let hits = 0;
+    for (const t of tokens) if (hay.includes(t)) hits++;
+    if (!hits) continue;
+    // name/subject match weighs double: a page ABOUT the term beats a page
+    // that merely mentions it.
+    const head = [p.name, p.subject].filter(Boolean).join(' ').toLowerCase();
+    const headHits = tokens.filter((t) => head.includes(t)).length;
+    scored.push({ slug: p.slug, name: p.name || p.slug, score: hits + 2 * headHits });
+  }
+  scored.sort((a, b) => b.score - a.score || (a.slug < b.slug ? -1 : 1));
+  return scored.slice(0, limit);
+}
+
+module.exports = { fuse, rankWeight, hybridSearch, tokenize, defaultKeywordSearch, loadConfig, suggestRefileTargets };

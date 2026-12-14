@@ -1,0 +1,208 @@
+'use strict';
+// link-growth.js — MM-65 (card BE-12): the work-graph link layer, growth half.
+//
+// The nightly growth pass. Two deterministic passes plus one gated LLM pass:
+//
+//   1. COOCCUR (always on, zero-LLM): two pages whose lesson rows were born in
+//      the SAME conversation are related by provenance. Ported pattern from
+//      mcp/memory/lib/work-graph.js cooccurRowsFrom: rows {kind:'cooccur',
+//      id:md5('cooccur|'+a+'|'+b+'|'+conv), a, b, conv, n}, a<b sorted.
+//      Idempotent: the id is deterministic, so a replay appends nothing new
+//      (store.appendRow dedupes on (userId, id); this pass also pre-filters
+//      existing ids so `appended` counts honestly).
+//
+//   2. TOKEN-OVERLAP LINK (always on, zero-LLM): page pairs sharing >= 2
+//      significant tokens get a kind:'link' row with the deterministic id
+//      md5('link|'+min+'|'+max) and why='token-overlap: <shared tokens>'.
+//      Threshold rationale: ONE shared token is noise (any two pages can share
+//      "planning"); TWO distinct significant tokens (>= 3 chars, stopwords
+//      dropped, core/search tokenize) is the minimum where overlap carries
+//      topical signal. NEVER re-proposes a link_reject pair and never
+//      re-emits an existing link (append-only: the row id is stable, so a
+//      replay is a no-op anyway, but the pass filters explicitly).
+//
+//   3. LLM pass (MM_LINK_LLM_PASS=1, DEFAULT OFF): judges the borderline pairs
+//      the deterministic pass did NOT emit (exactly one shared significant
+//      token). When the toggle is unset or != '1', this pass is structurally
+//      inert: no model call, ever. When on but no modelLayer is injected, it
+//      degrades to off (same discipline as ingest-loop's un-wired passes).
+//
+// Writes go through store.appendRow — the same append-only ledger discipline
+// as ingest-loop (contract v1 validated at the store boundary).
+
+const { buildSeeAlso, pairKey, cooccurId, linkId, linkRejectId } = require('../core/see-also.js');
+const { tokenize } = require('../core/search.js');
+
+// Minimum distinct shared significant tokens for the deterministic link pass.
+const TOKEN_OVERLAP_MIN = 2;
+
+function llmPassEnabled() {
+  return process.env.MM_LINK_LLM_PASS === '1';
+}
+
+function createLinkGrowth({ store, modelLayer } = {}) {
+  if (!store || typeof store.appendRow !== 'function' || typeof store.listRows !== 'function') {
+    throw new Error('link-growth: a store with appendRow/listRows is required');
+  }
+
+  /**
+   * runPass({ userId }) -> { cooccur: {proposed, appended}, link: {proposed, appended, llm}, errors }
+   * Idempotent: re-running produces the same row ids and appends zero new rows.
+   */
+  async function runPass(args) {
+    const a = args || {};
+    if (typeof a.userId !== 'string' || !a.userId) {
+      throw new Error('link-growth: runPass requires a non-empty userId');
+    }
+    const userId = a.userId;
+    const summary = {
+      cooccur: { proposed: 0, appended: 0 },
+      link: { proposed: 0, appended: 0, llm: false },
+      errors: [],
+    };
+
+    const [allRows, pages] = await Promise.all([
+      store.listRows(userId, {}),
+      store.listPages(userId, {}),
+    ]);
+    const lessonRows = allRows.filter((r) => r && r.kind === undefined && r.entity && r.entity.slug && r.conv && r.lesson);
+    const existingIds = new Set(allRows.map((r) => r && r.id).filter(Boolean));
+    const existingLinks = new Set(
+      allRows.filter((r) => r && r.kind === 'link').map((r) => pairKey(r.a, r.b)).filter(Boolean),
+    );
+    const rejected = new Set(
+      allRows.filter((r) => r && r.kind === 'link_reject').map((r) => pairKey(r.a, r.b)).filter(Boolean),
+    );
+
+    // ── 1. cooccur pass ─────────────────────────────────────────────────────
+    const byConv = new Map();
+    for (const r of lessonRows) {
+      let set = byConv.get(r.conv);
+      if (!set) { set = new Set(); byConv.set(r.conv, set); }
+      set.add(r.entity.slug);
+    }
+    const wantCooccur = [];
+    for (const [conv, slugSet] of byConv) {
+      const slugs = [...slugSet].sort();
+      for (let i = 0; i < slugs.length; i++) {
+        for (let j = i + 1; j < slugs.length; j++) {
+          const x = slugs[i], y = slugs[j];
+          wantCooccur.push({
+            id: cooccurId(x, y, conv),
+            kind: 'cooccur',
+            a: x, b: y, conv, n: 1,
+          });
+        }
+      }
+    }
+    wantCooccur.sort((p, q) => p.id.localeCompare(q.id));
+    summary.cooccur.proposed = wantCooccur.length;
+    for (const row of wantCooccur) {
+      if (existingIds.has(row.id)) continue; // replay: the row already exists
+      try {
+        await store.appendRow(userId, row);
+        existingIds.add(row.id);
+        summary.cooccur.appended++;
+      } catch (e) {
+        summary.errors.push({ pass: 'cooccur', id: row.id, error: e.message });
+      }
+    }
+
+    // ── 2. token-overlap link pass ──────────────────────────────────────────
+    // Signature per slug: tokens over the page name/subject plus the lesson
+    // rows' keywords and lesson text (rows exist before pages do).
+    const sigBySlug = new Map(); // slug -> { tokens: Set, name }
+    const addToSig = (slug, name, text) => {
+      let sig = sigBySlug.get(slug);
+      if (!sig) { sig = { tokens: new Set(), name: name || slug }; sigBySlug.set(slug, sig); }
+      for (const t of tokenize(text)) sig.tokens.add(t);
+    };
+    for (const p of pages || []) {
+      if (!p || !p.slug) continue;
+      addToSig(p.slug, p.name, [p.name, p.subject].filter(Boolean).join(' '));
+      for (const f of p.facts || []) addToSig(p.slug, p.name, f && f.text);
+    }
+    for (const r of lessonRows) {
+      const e = r.entity || {};
+      addToSig(e.slug, e.name, [e.name, e.subject, (e.keywords || []).join(' '), r.lesson].filter(Boolean).join(' '));
+    }
+
+    const slugs = [...sigBySlug.keys()].sort();
+    const wantLinks = [];
+    const borderline = []; // pairs with exactly one shared token (LLM-pass candidates)
+    for (let i = 0; i < slugs.length; i++) {
+      for (let j = i + 1; j < slugs.length; j++) {
+        const x = slugs[i], y = slugs[j];
+        const key = pairKey(x, y);
+        if (!key || rejected.has(key) || existingLinks.has(key)) continue; // negative memory / already decided
+        const shared = [...sigBySlug.get(x).tokens].filter((t) => sigBySlug.get(y).tokens.has(t)).sort();
+        if (shared.length >= TOKEN_OVERLAP_MIN) {
+          wantLinks.push({
+            id: linkId(x, y),
+            kind: 'link',
+            a: x, b: y,
+            an: sigBySlug.get(x).name, bn: sigBySlug.get(y).name,
+            why: `token-overlap: ${shared.join(' ')}`,
+            date: new Date().toISOString().slice(0, 10),
+          });
+        } else if (shared.length === 1 && llmPassEnabled() && modelLayer) {
+          borderline.push({ a: x, b: y, shared });
+        }
+      }
+    }
+    wantLinks.sort((p, q) => p.id.localeCompare(q.id));
+    summary.link.proposed = wantLinks.length;
+    for (const row of wantLinks) {
+      if (existingIds.has(row.id)) continue; // replay: the row already exists
+      try {
+        await store.appendRow(userId, row);
+        existingIds.add(row.id);
+        summary.link.appended++;
+      } catch (e) {
+        summary.errors.push({ pass: 'link', id: row.id, error: e.message });
+      }
+    }
+
+    // ── 3. LLM pass (gated, default off) ────────────────────────────────────
+    // Structurally inert unless MM_LINK_LLM_PASS=1 AND a modelLayer is
+    // injected. When active it judges the borderline pairs and records the
+    // verdicts as link / link_reject rows (same deterministic ids).
+    if (llmPassEnabled()) {
+      if (modelLayer && typeof modelLayer.complete === 'function' && borderline.length) {
+        summary.link.llm = true;
+        try {
+          const prompt = 'Approve or reject each page pair as related. Reply JSON: [{"a":"...","b":"...","approve":true|false,"why":"..."}]\n' +
+            JSON.stringify(borderline.map((p) => ({ a: p.a, b: p.b, shared: p.shared })));
+          const raw = await modelLayer.complete(prompt, { userId });
+          let verdicts = [];
+          try { verdicts = JSON.parse(String(raw).match(/\[[\s\S]*\]/) ? String(raw).match(/\[[\s\S]*\]/)[0] : '[]'); } catch (_) { verdicts = []; }
+          for (const v of Array.isArray(verdicts) ? verdicts : []) {
+            const key = pairKey(v && v.a, v && v.b);
+            if (!key || rejected.has(key) || existingLinks.has(key)) continue;
+            const row = v.approve === true
+              ? { id: linkId(v.a, v.b), kind: 'link', a: v.a, b: v.b, an: v.a, bn: v.b, why: `llm: ${v.why || 'related pages'}`, date: new Date().toISOString().slice(0, 10) }
+              : { id: linkRejectId(v.a, v.b), kind: 'link_reject', a: v.a, b: v.b, date: new Date().toISOString().slice(0, 10), reason: v.why || 'llm: not related' };
+            if (existingIds.has(row.id)) continue;
+            try {
+              await store.appendRow(userId, row);
+              existingIds.add(row.id);
+              if (row.kind === 'link') summary.link.appended++;
+            } catch (e) {
+              summary.errors.push({ pass: 'llm', id: row.id, error: e.message });
+            }
+          }
+        } catch (e) {
+          summary.errors.push({ pass: 'llm', error: e.message });
+        }
+      } else if (borderline.length) {
+        summary.errors.push({ pass: 'llm', error: 'MM_LINK_LLM_PASS=1 but no modelLayer.complete injected; pass degraded to off' });
+      }
+    }
+
+    return summary;
+  }
+
+  return { runPass };
+}
+
+module.exports = { createLinkGrowth, TOKEN_OVERLAP_MIN };

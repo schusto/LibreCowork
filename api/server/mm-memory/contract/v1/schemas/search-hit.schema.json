@@ -18,6 +18,20 @@
     "keywords": { "type": "array", "items": { "type": "string" } },
     "summary": { "type": "string" },
     "matched_via": { "type": "string", "enum": ["semantic", "keyword", "semantic+keyword"] },
+    "related": {
+      "description": "MM-65 (BE-12): optional graph traversal. The hit page's related/cooccur see_also edges. Absent when the page has no edges (additive, backward compatible).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slug", "type", "why"],
+        "properties": {
+          "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,59}$" },
+          "type": { "type": "string", "enum": ["related", "cooccur"] },
+          "why": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
     "score": { "type": "number" },
     "shadow": {
       "type": "object",

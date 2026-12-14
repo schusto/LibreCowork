@@ -58,6 +58,8 @@
 // refused or failed fold keeps every lesson.
 
 const crypto = require('crypto');
+// MM-65 (BE-12): the nightly link-growth pass (cooccur + token-overlap links).
+const { createLinkGrowth } = require('./link-growth.js');
 
 const KIND_TO_ENTITY_TYPE = {
   fact: 'fact',
@@ -130,6 +132,21 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
   const agentImprovementPass = (passes && passes.agentImprovementPass) || null;
   const personalLearningPass = (passes && passes.personalLearningPass) || null;
   const distillRunner = (passes && passes.runDistillSubPass) || null;
+
+  // MM-65 (BE-12): the link-growth pass runs after the per-user conversation
+  // passes, once per runPass. Deterministic (zero-LLM by default; the LLM
+  // half is gated by MM_LINK_LLM_PASS). A growth failure never fails the
+  // ingestion run: it is recorded in summary.linkGrowth and swallowed.
+  // Toggle: memory.mm.ingest.passes.linkGrowth (or passes.linkGrowth),
+  // DEFAULT OFF — the existing nightly behaviour is unchanged until the
+  // deployment opts in (same discipline as the MM-39 pass toggles, but
+  // inverted default: an un-wired new pass must not silently change runs).
+  const linkGrowthPass = (passes && passes.linkGrowthPass) || null;
+  const linkGrowthEnabled = () => {
+    if (passes && typeof passes.linkGrowth === 'boolean') return passes.linkGrowth;
+    return passesCfg.linkGrowth === true;
+  };
+  const ensureLinkGrowth = () => linkGrowthPass || createLinkGrowth({ store, modelLayer });
 
   // MM-48: per-user pass preferences. `passPrefs` is optional; without it
   // the loop behaves exactly as before (config ceiling only). With it, the
@@ -333,6 +350,24 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         summary.errors.push({ userId: uid, error: e.message });
       }
       summary.users.push(userResult);
+    }
+
+    // MM-65 (BE-12): the nightly link-growth pass (all requested users).
+    // Append-only ledger writes through store.appendRow; idempotent replays.
+    // Default off: disabled runs record the reason and touch nothing.
+    if (users.length && linkGrowthEnabled()) {
+      summary.linkGrowth = [];
+      for (const uid of [...new Set(users)]) {
+        try {
+          const g = await ensureLinkGrowth();
+          const r = await g.runPass({ userId: uid });
+          summary.linkGrowth.push({ userId: uid, cooccur: r.cooccur, link: r.link, errors: r.errors });
+        } catch (e) {
+          summary.linkGrowth.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (users.length) {
+      summary.linkGrowth = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.linkGrowth)' };
     }
 
     if (modelLayer && modelLayer.meter) summary.meter = modelLayer.meter.snapshot();
