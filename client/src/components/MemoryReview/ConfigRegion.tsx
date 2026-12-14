@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight, CircleHelp } from 'lucide-react';
-import { Button, Spinner, TooltipAnchor } from '@librechat/client';
+import { Button, Spinner, Switch, TooltipAnchor } from '@librechat/client';
 import { SystemRoles } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks/useLocalize';
 import { useLocalize, useAuthContext } from '~/hooks';
@@ -107,6 +107,22 @@ const emptyHistory = (): HistoryState => ({
   history: [],
 });
 
+/** MM-59: seed the in-place editor draft from the effective text. A slot
+ *  the user has typed in (present in `edited`) keeps its draft; every other
+ *  slot is re-seeded from the live effective entry so the editor always
+ *  shows the current text until the user edits it. */
+const seedDrafts = (
+  list: MMPromptEntry[],
+  current: Record<string, string>,
+  edited: ReadonlySet<string> = new Set(),
+): Record<string, string> => {
+  const next = { ...current };
+  for (const p of list ?? []) {
+    if (!edited.has(p.slot)) next[p.slot] = p.text;
+  }
+  return next;
+};
+
 export default function ConfigRegion() {
   const localize = useLocalize();
   const { user } = useAuthContext();
@@ -124,6 +140,10 @@ export default function ConfigRegion() {
   const [histories, setHistories] = useState<Record<string, HistoryState>>({});
   /** Per-slot editor draft + busy flag (only meaningful when overridable). */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** MM-59: slots whose draft the user has typed in. A slot NOT in this set
+   *  gets its draft re-seeded from the effective text on every refresh, so
+   *  the in-place editor always shows the live effective text until edited. */
+  const [editedSlots, setEditedSlots] = useState<Set<string>>(new Set());
   const [savingSlot, setSavingSlot] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -177,13 +197,16 @@ export default function ConfigRegion() {
     setError(null);
     mmPrompts()
       .then((res) => {
-        setPrompts(res.prompts ?? []);
+        const list = res.prompts ?? [];
+        setPrompts(list);
         setOverridable(res.overridable === true);
         setHistories({});
-        setDrafts({});
+        // MM-59: seed the in-place editor draft from the effective text.
+        setDrafts(seedDrafts(list, {}));
+        setEditedSlots(new Set());
         setSaveError(null);
         setPhase('ready');
-        prefetchRevisionHistory(res.prompts ?? []);
+        prefetchRevisionHistory(list);
       })
       .catch((e) => {
         setPrompts([]);
@@ -209,14 +232,18 @@ export default function ConfigRegion() {
   const refreshSlot = useCallback(
     (slot: string) => {
       return mmPrompts().then((res) => {
-        setPrompts(res.prompts ?? []);
+        const list = res.prompts ?? [];
+        setPrompts(list);
         setOverridable(res.overridable === true);
+        // MM-59: the refreshed effective text stays in the editor for slots
+        // the user has not typed in; edited slots keep their draft.
+        setDrafts((cur) => seedDrafts(list, cur, editedSlots));
         // MM-58: keep revision-sourced slots' history cache current so the
         // default text underneath an override stays honest.
-        prefetchRevisionHistory(res.prompts ?? []);
+        prefetchRevisionHistory(list);
       });
     },
-    [prefetchRevisionHistory],
+    [prefetchRevisionHistory, editedSlots],
   );
 
   /** MM-58 defect fix: (re-)fetch one slot's history trail, resetting the
@@ -246,6 +273,10 @@ export default function ConfigRegion() {
   const save = (slot: string) => {
     const text = (drafts[slot] ?? '').trim();
     if (!text) return;
+    // MM-59: suppress no-op revisions — saving text identical to the
+    // current effective text would append a pointless revision.
+    const effective = prompts.find((p) => p.slot === slot)?.text;
+    if (effective !== undefined && text === effective.trim()) return;
     setSavingSlot(slot);
     setSaveError(null);
     mmPromptSave(slot, text)
@@ -256,7 +287,10 @@ export default function ConfigRegion() {
         // stale and hide the new revision).
         if (histories[slot]?.open) return refreshHistory(slot);
       })
-      .then(() => setDrafts((cur) => ({ ...cur, [slot]: '' })))
+      // MM-59: no draft clearing here. The refreshed effective text IS the
+      // edited text; refreshSlot above keeps the edited slot's draft (the
+      // slot stays marked 'edited') so the editor never goes empty after
+      // a save.
       .catch((e) =>
         setSaveError(
           localize('com_ui_mm_review_config_save_failed', {
@@ -277,7 +311,10 @@ export default function ConfigRegion() {
     setSavingPass(passKey);
     const snapshot = passPrefs.user;
     setPassPrefs((cur) => (cur ? { ...cur, user: { ...cur.user, [passKey]: next } } : cur));
-    mmPutPassPrefs({ [passKey]: next })
+    // MM-59 persistence fix: the server clampToCeiling treats ABSENT keys
+    // as reset-to-ceiling, so a single-key PUT silently clobbers the other
+    // passes. Send the FULL desired state for all three.
+    mmPutPassPrefs({ ...passPrefs.user, [passKey]: next })
       .then((res) => {
         // Reconcile: the server response IS the stored truth (it may differ
         // from the optimistic value when the server clamped or normalised).
@@ -504,21 +541,14 @@ export default function ConfigRegion() {
                         </span>
                       )}
                       <span className="ml-auto flex items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          role="switch"
-                          aria-checked={passPrefs.user[passKey] === true}
-                          aria-label={localize(PASS_LABEL_KEY[passKey])}
+                        {/* MM-59: the app-standard Switch (Radix role="switch",
+                            theme tokens bg-surface-inverted / bg-switch-unchecked). */}
+                        <Switch
                           checked={passPrefs.user[passKey] === true}
+                          onCheckedChange={() => togglePass(passKey)}
                           disabled={passPrefs.ceiling[passKey] !== true}
-                          onChange={() => togglePass(passKey)}
+                          aria-label={localize(PASS_LABEL_KEY[passKey])}
                           data-testid={`mm-config-pass-toggle-${passKey}`}
-                          data-ceiling={String(passPrefs.ceiling[passKey] === true)}
-                          className="peer sr-only"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="bg-surface-hover h-4 w-7 rounded-full peer-checked:bg-status-success"
                         />
                         <span
                           className={
@@ -545,14 +575,37 @@ export default function ConfigRegion() {
               )}
 
               {/* Current effective prompt (user content: never translated,
-                  never hardcoded; read-only rendering). */}
+                  never hardcoded). MM-59: when overridable AND an entry
+                  exists the effective text is the EDITOR itself — the same
+                  testid, an in-place textarea seeded from entry.text; a
+                  save appends a new revision server-side. When not
+                  overridable the read-only <pre> rendering is unchanged. */}
               {entry ? (
-                <pre
-                  data-testid={`mm-config-effective-${slot}`}
-                  className="bg-surface-secondary text-text-primary mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded p-2 font-mono text-xs"
-                >
-                  {entry.text}
-                </pre>
+                overridable ? (
+                  <textarea
+                    data-testid={`mm-config-effective-${slot}`}
+                    aria-label={localize('com_ui_mm_review_config_edit_inplace_aria', {
+                      slot: slotLabel(slot),
+                    })}
+                    placeholder={localize('com_ui_mm_review_config_edit_inplace_placeholder', {
+                      slot: slotLabel(slot),
+                    })}
+                    className="border-border-medium bg-surface-secondary text-text-primary focus-visible:ring-focus-control mt-2 h-32 w-full rounded-md border p-2 font-mono text-xs focus-visible:ring-2 focus-visible:outline-hidden"
+                    value={draft}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setDrafts((cur) => ({ ...cur, [slot]: value }));
+                      setEditedSlots((cur) => new Set(cur).add(slot));
+                    }}
+                  />
+                ) : (
+                  <pre
+                    data-testid={`mm-config-effective-${slot}`}
+                    className="bg-surface-secondary text-text-primary mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded p-2 font-mono text-xs"
+                  >
+                    {entry.text}
+                  </pre>
+                )
               ) : (
                 <p data-testid={`mm-config-effective-missing-${slot}`} className="text-text-secondary mt-2 text-xs">
                   {localize('com_ui_mm_review_config_slot_unavailable')}
@@ -578,48 +631,40 @@ export default function ConfigRegion() {
                 )}
               </div>
 
-              {/* Editing: append-only revision, ONLY when overridable. */}
-              {overridable && (
-                <div className="mt-2">
-                  <textarea
-                    data-testid={`mm-config-textarea-${slot}`}
-                    aria-label={localize('com_ui_mm_review_config_edit_aria', { slot: slotLabel(slot) })}
-                    className="border-border-medium bg-surface-primary h-16 w-full rounded-md border p-2 text-sm"
-                    placeholder={localize('com_ui_mm_review_config_edit_placeholder', {
-                      slot: slotLabel(slot),
-                    })}
-                    value={draft}
-                    onChange={(e) => setDrafts((cur) => ({ ...cur, [slot]: e.target.value }))}
-                  />
-                  <div className="mt-1 flex items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      disabled={busy || !draft.trim()}
-                      onClick={() => save(slot)}
-                    >
-                      {localize('com_ui_mm_review_config_save')}
-                    </Button>
-                    {/* MM-58: help at the editor, same i18n keys as the pass
-                        toggle's help popup, right next to the Save button. */}
-                    {passKey && (
-                      <TooltipAnchor
-                        description={localize(PASS_HELP_KEY[passKey])}
-                        side="top"
-                        render={
-                          <button
-                            type="button"
-                            className="text-text-secondary hover:text-text-primary rounded p-0.5"
-                            aria-label={localize('com_ui_mm_review_help_aria', {
-                              target: localize(PASS_LABEL_KEY[passKey]),
-                            })}
-                            data-testid={`mm-config-editor-help-${slot}`}
-                          >
-                            <CircleHelp className="size-3.5" aria-hidden="true" />
-                          </button>
-                        }
-                      />
-                    )}
-                  </div>
+              {/* MM-59: the in-place editor IS the only way to change the
+                  active prompt (the old append-only textarea is gone). This
+                  row carries the Save button + the editor help popup. Save
+                  stays disabled while the text is empty or unchanged from
+                  the effective text (no no-op revisions). */}
+              {overridable && entry && (
+                <div className="mt-1 flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    disabled={busy || !draft.trim() || draft.trim() === (entry.text ?? '').trim()}
+                    onClick={() => save(slot)}
+                  >
+                    {localize('com_ui_mm_review_config_save')}
+                  </Button>
+                  {/* MM-58: help at the editor, same i18n keys as the pass
+                      toggle's help popup, right next to the Save button. */}
+                  {passKey && (
+                    <TooltipAnchor
+                      description={localize(PASS_HELP_KEY[passKey])}
+                      side="top"
+                      render={
+                        <button
+                          type="button"
+                          className="text-text-secondary hover:text-text-primary rounded p-0.5"
+                          aria-label={localize('com_ui_mm_review_help_aria', {
+                            target: localize(PASS_LABEL_KEY[passKey]),
+                          })}
+                          data-testid={`mm-config-editor-help-${slot}`}
+                        >
+                          <CircleHelp className="size-3.5" aria-hidden="true" />
+                        </button>
+                      }
+                    />
+                  )}
                 </div>
               )}
 

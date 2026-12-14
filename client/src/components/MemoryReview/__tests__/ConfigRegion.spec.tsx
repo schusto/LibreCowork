@@ -33,6 +33,30 @@ jest.mock('@librechat/client', () => ({
   TooltipAnchor: ({ description, render }: { description: string; render: React.ReactElement }) => (
     <span title={description}>{render}</span>
   ),
+  /** MM-59 Switch stand-in (ToolsSection.spec pattern): a real role="switch" button forwarding aria-checked + data-testid so the old testid assertions and the new role/aria-checked assertions both work. */
+  Switch: ({
+    checked,
+    disabled,
+    'aria-label': ariaLabel,
+    onCheckedChange,
+    'data-testid': testId,
+  }: {
+    checked?: boolean;
+    disabled?: boolean;
+    'aria-label'?: string;
+    onCheckedChange?: (value: boolean) => void;
+    'data-testid'?: string;
+  }) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      data-testid={testId}
+      onClick={() => onCheckedChange?.(!checked)}
+    />
+  ),
   Button: ({
     children,
     onClick,
@@ -187,7 +211,8 @@ describe('ConfigRegion', () => {
     for (const slot of SLOTS) {
       expect(screen.getByTestId(`mm-config-slot-${slot}`)).toBeInTheDocument();
     }
-    expect(screen.getByTestId('mm-config-effective-memory-extraction')).toHaveTextContent('revised extraction');
+    // MM-59: overridable renders the effective text in an editable textarea (value, not textContent).
+    expect(screen.getByTestId('mm-config-effective-memory-extraction')).toHaveValue('revised extraction');
     expect(screen.getByTestId('mm-config-override-badge-memory-extraction')).toBeInTheDocument();
     expect(screen.queryByTestId('mm-config-override-badge-agent-improvement')).not.toBeInTheDocument();
     // MM-58: history is prefetched for revision-sourced slots without any
@@ -197,41 +222,82 @@ describe('ConfigRegion', () => {
     );
   });
 
-  it('read-only mode (overridable false) renders no textarea and no save affordance', async () => {
-    mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: false });
+  /* ── MM-59 item 1: in-place editing of the active prompt ─────────────── */
+
+  it('MM-59: overridable mode renders the effective prompt as an editable textarea prefilled with the effective text', async () => {
+    mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: true });
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
+
     for (const slot of SLOTS) {
+      const editor = screen.getByTestId(`mm-config-effective-${slot}`);
+      expect(editor.tagName).toBe('TEXTAREA');
+      expect(editor).toHaveValue(`default text for ${slot}`);
+      // The old append-only textarea is GONE (in-place editing is the one way).
       expect(screen.queryByTestId(`mm-config-textarea-${slot}`)).not.toBeInTheDocument();
     }
-    expect(screen.queryByText('com_ui_mm_review_config_save')).not.toBeInTheDocument();
   });
 
-  it('editable mode renders textarea + save; save POSTs the revision and refreshes the slot', async () => {
+  it('MM-59: editing the effective text and clicking Save POSTs the edited text and refreshes the slot', async () => {
     mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: true });
-    mockMmPromptSave.mockResolvedValue({ revision: { seq: 1, text: 'new text', validFrom: '2026-01-02T00:00:00.000Z', createdBy: 'user' } });
+    mockMmPromptSave.mockResolvedValue({ revision: { seq: 1, text: 'revised extraction text', validFrom: '2026-01-02T00:00:00.000Z', createdBy: 'user' } });
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
 
-    const textarea = screen.getByTestId('mm-config-textarea-memory-extraction');
-    await userEvent.type(textarea, 'new text');
+    const editor = screen.getByTestId('mm-config-effective-memory-extraction');
+    await userEvent.clear(editor);
+    await userEvent.type(editor, 'revised extraction text');
     const slotEl = screen.getByTestId('mm-config-slot-memory-extraction');
     const saveBtn = within(slotEl).getByText('com_ui_mm_review_config_save').closest('button')!;
     expect(saveBtn).not.toBeDisabled();
     await userEvent.click(saveBtn);
 
-    await waitFor(() => expect(mockMmPromptSave).toHaveBeenCalledWith('memory-extraction', 'new text'));
+    await waitFor(() =>
+      expect(mockMmPromptSave).toHaveBeenCalledWith('memory-extraction', 'revised extraction text'),
+    );
     // Refresh: listSlots is called again (initial load + post-save refresh).
     await waitFor(() => expect(mockMmPrompts).toHaveBeenCalledTimes(2));
+    // The refreshed effective text stays in the editor (never cleared to
+    // empty). The default mock keeps serving the same text after the
+    // refresh, so the editor must still hold the edited text.
+    expect(screen.getByTestId('mm-config-effective-memory-extraction')).toHaveValue('revised extraction text');
   });
 
-  it('save is disabled while the draft is empty', async () => {
+  it('MM-59: save is disabled while the text is unchanged from the effective text or empty', async () => {
     mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: true });
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
     const slotEl = screen.getByTestId('mm-config-slot-memory-extraction');
     const saveBtn = within(slotEl).getByText('com_ui_mm_review_config_save').closest('button')!;
+
+    // Untouched (seeded with the effective text): no-op revision suppressed.
     expect(saveBtn).toBeDisabled();
+
+    const editor = screen.getByTestId('mm-config-effective-memory-extraction');
+    // Empty text: save stays disabled.
+    await userEvent.clear(editor);
+    expect(saveBtn).toBeDisabled();
+    // Type back the SAME text: still unchanged -> still disabled.
+    await userEvent.type(editor, `default text for memory-extraction`);
+    expect(saveBtn).toBeDisabled();
+    // One character different: enabled.
+    await userEvent.type(editor, '!');
+    expect(saveBtn).not.toBeDisabled();
+  });
+
+  it('MM-59: read-only mode (overridable false) renders the effective prompt read-only, no editor textarea', async () => {
+    mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: false });
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-region');
+
+    for (const slot of SLOTS) {
+      const effective = screen.getByTestId(`mm-config-effective-${slot}`);
+      // Read-only rendering: a <pre>, never an editable textarea.
+      expect(effective.tagName).toBe('PRE');
+      expect(effective).toHaveTextContent(`default text for ${slot}`);
+      expect(screen.queryByTestId(`mm-config-textarea-${slot}`)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText('com_ui_mm_review_config_save')).not.toBeInTheDocument();
   });
 
   it('history renders valid_from entries with createdBy', async () => {
@@ -278,11 +344,15 @@ describe('ConfigRegion', () => {
     const agentImprovement = screen.getByTestId('mm-config-pass-agentImprovement');
     expect(agentImprovement).toHaveAttribute('data-enabled', 'false');
     expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'false');
-    // Ceiling-enabled passes are user toggles: enabled control.
+    // Ceiling-enabled passes are user toggles: enabled Switch (MM-59: role="switch").
     expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toBeEnabled();
     expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toBeEnabled();
+    expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toHaveAttribute('role', 'switch');
+    expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toHaveAttribute('aria-checked', 'false');
     // Ceiling-disabled pass: disabled control + admin note.
     expect(screen.getByTestId('mm-config-pass-toggle-agentImprovement')).toBeDisabled();
+    expect(screen.getByTestId('mm-config-pass-toggle-agentImprovement')).toHaveAttribute('aria-checked', 'false');
     expect(within(agentImprovement).getByTestId('mm-config-pass-admin-agentImprovement')).toBeInTheDocument();
     // Enabled/disabled marking follows the effective state.
     expect(within(agentImprovement).getByText('com_ui_mm_review_config_pass_disabled')).toBeInTheDocument();
@@ -316,12 +386,65 @@ describe('ConfigRegion', () => {
     // personalLearning: ceiling true, user false -> clicking opts in.
     await userEvent.click(screen.getByTestId('mm-config-pass-toggle-personalLearning'));
     await waitFor(() =>
-      expect(mockMmPutPassPrefs).toHaveBeenCalledWith({ personalLearning: true }),
+      expect(mockMmPutPassPrefs).toHaveBeenCalledWith({
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: true,
+      }),
     );
     await waitFor(() =>
       expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'true'),
     );
+    // MM-59: the Switch reflects the stored truth via aria-checked.
+    expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toHaveAttribute('aria-checked', 'true');
     expect(mockMmPutPassPrefs).toHaveBeenCalledTimes(1);
+  });
+
+  /* MM-59 item 2 (persistence fix): the server clampToCeiling treats ABSENT
+   * keys as reset-to-ceiling, so a single-key PUT silently clobbers the
+   * other passes. The toggle must PUT the FULL desired state. */
+  it('MM-59: toggling personalLearning PUTs the FULL three-key state, not a single key', async () => {
+    mockMmPutPassPrefs.mockResolvedValue({
+      ceiling: { extraction: true, agentImprovement: false, personalLearning: true },
+      user: { extraction: true, agentImprovement: false, personalLearning: true },
+      clamped: [],
+    });
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-pass-personalLearning');
+
+    await userEvent.click(screen.getByTestId('mm-config-pass-toggle-personalLearning'));
+    await waitFor(() => expect(mockMmPutPassPrefs).toHaveBeenCalledTimes(1));
+    const payload = mockMmPutPassPrefs.mock.calls[0][0];
+    expect(payload).toEqual({
+      extraction: true,
+      agentImprovement: false,
+      personalLearning: true,
+    });
+    // Explicitly NOT the legacy single-key clobber payload.
+    expect(Object.keys(payload).sort()).toEqual([
+      'agentImprovement',
+      'extraction',
+      'personalLearning',
+    ]);
+  });
+
+  it('MM-59: toggling extraction (currently on) PUTs the full state with extraction off', async () => {
+    mockMmPutPassPrefs.mockResolvedValue({
+      ceiling: { extraction: true, agentImprovement: false, personalLearning: true },
+      user: { extraction: false, agentImprovement: false, personalLearning: false },
+      clamped: [],
+    });
+    render(<ConfigRegion />);
+    await screen.findByTestId('mm-config-pass-extraction');
+
+    // extraction: ceiling true, user true -> clicking opts out.
+    await userEvent.click(screen.getByTestId('mm-config-pass-toggle-extraction'));
+    await waitFor(() => expect(mockMmPutPassPrefs).toHaveBeenCalledTimes(1));
+    expect(mockMmPutPassPrefs.mock.calls[0][0]).toEqual({
+      extraction: false,
+      agentImprovement: false,
+      personalLearning: false,
+    });
   });
 
   it('reverts the optimistic toggle and shows an error note when the PUT fails', async () => {
@@ -451,9 +574,10 @@ describe('ConfigRegion', () => {
 
     for (const slot of SLOTS) {
       const passKey = SLOT_PASS_KEY[slot];
+      /** MM-59: the editor is the in-place effective-text control (the old append-only textarea is gone); the toggle still precedes it. */
       const toggle = screen.getByTestId(`mm-config-pass-toggle-${passKey}`);
-      const textarea = screen.getByTestId(`mm-config-textarea-${slot}`);
-      expect(beforeInSlot(slot, toggle, textarea)).toBe(true);
+      const editor = screen.getByTestId(`mm-config-effective-${slot}`);
+      expect(beforeInSlot(slot, toggle, editor)).toBe(true);
     }
   });
 
@@ -529,7 +653,10 @@ describe('ConfigRegion', () => {
     await screen.findByTestId('mm-config-history-entry-memory-extraction-0');
     expect(mockMmPromptHistory).toHaveBeenCalledTimes(1);
 
-    await userEvent.type(screen.getByTestId('mm-config-textarea-memory-extraction'), 'new text');
+    // MM-59: edit the in-place effective editor, then save.
+    const editor = screen.getByTestId('mm-config-effective-memory-extraction');
+    await userEvent.clear(editor);
+    await userEvent.type(editor, 'new text');
     const saveBtn = within(screen.getByTestId('mm-config-slot-memory-extraction'))
       .getByText('com_ui_mm_review_config_save')
       .closest('button')!;
