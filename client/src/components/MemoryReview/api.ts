@@ -117,6 +117,26 @@ export const mmPage = (slug: string): Promise<{ page: MMPage; rows: MMRow[] }> =
 export const mmPageRelated = (slug: string): Promise<{ slug: string; see_also: MMRelatedEdge[] }> =>
   request.get(`/api/mm-memory/pages/${encodeURIComponent(slug)}/related`);
 
+/** MM-64 (UI-14): one page row for the grouping input — the fields the pure
+ *  grouping module reads. see_also rides the projection (MM-65) when present;
+ *  the panel also merges the bulk related-graph endpoint's edges in. */
+export interface MMGroupInput {
+  slug: string;
+  subject?: string;
+  see_also?: MMRelatedEdge[];
+  [key: string]: unknown;
+}
+
+/** GET /api/mm-memory/related-graph (MM-64 / UI-14): every page's see_also
+ *  edges in ONE round trip (one store.listPages call, slug-sorted — the same
+ *  ordering the projection already guarantees). Read-only; the client groups
+ *  locally and must degrade to flat rendering when this endpoint is absent
+ *  (404) or fails. */
+export const mmRelatedGraph = (): Promise<{
+  nodes: Array<{ slug: string; see_also: MMRelatedEdge[] }>;
+  total: number;
+}> => request.get('/api/mm-memory/related-graph');
+
 /** One alias verdict row touching a slug (MM-67 / BE-13). `kind` is
  *  'alias' (the merge) or 'alias_revoke' (the un-merge); `old` is the
  *  absorbed side, `new` the canonical side of that verdict (endpoint order,

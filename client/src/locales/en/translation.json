@@ -4249,5 +4249,13 @@
   "com_ui_mm_review_detail_alias_revoke_yes": "Confirm revoke",
   "com_ui_mm_review_detail_alias_revoke_no": "Cancel",
   "com_ui_mm_review_detail_alias_revoked": "Alias revoked.",
-  "com_ui_mm_review_detail_alias_revoke_failed": "Revoke failed: {{error}}"
+  "com_ui_mm_review_detail_alias_revoke_failed": "Revoke failed: {{error}}",
+  "com_ui_mm_review_group_mode_label": "Group by",
+  "com_ui_mm_review_group_mode_none": "No grouping",
+  "com_ui_mm_review_group_mode_graph": "Related graph",
+  "com_ui_mm_review_group_mode_subject": "Subject",
+  "com_ui_mm_review_group_max_label": "Max group size",
+  "com_ui_mm_review_group_count": "{{count}} pages",
+  "com_ui_mm_review_group_ungrouped": "Ungrouped",
+  "com_ui_mm_review_group_graph_unavailable": "Related graph unavailable; showing a flat list."
 }

@@ -303,6 +303,25 @@ router.get('/pages/:slug/related', ...authed, async (req, res) => {
   }
 });
 
+// MM-64 (UI-14): the bulk related-graph — every page's see_also edges in ONE
+// round trip. The review UI's graph grouping needs the whole projected graph;
+// fetching /pages/:slug/related per page would be 296 round trips at the
+// current corpus size. One store.listPages call (the same slug-sorted scan
+// /pages uses), edges read off the projection (MM-65: republish rebuilds
+// see_also from the ledger). Read-only; userId from the session, never input.
+router.get('/related-graph', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    const all = await store.listPages(req.user.id, {});
+    res.json({
+      nodes: all.map((pg) => ({ slug: pg.slug, see_also: pg.see_also || [] })),
+      total: all.length,
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
 // MM-67 (BE-13): the page's alias state (subject-cluster merge, the
 // person-alias pattern). Read-only; the review UI shows the merge and offers
 // revoke (POST below). The ledger is the source of truth: `canonical` is

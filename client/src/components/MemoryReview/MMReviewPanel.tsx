@@ -10,7 +10,19 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
-import { mmState, mmPages, mmSearch, MMPage, MMSearchHit, MMState } from './api';
+import {
+  mmState,
+  mmPages,
+  mmSearch,
+  mmRelatedGraph,
+  MMPage,
+  MMSearchHit,
+  MMState,
+  MMRelatedEdge,
+} from './api';
+import { groupPages, MAX_MEMBERS_DEFAULT, MAX_MEMBERS_MAX, MAX_MEMBERS_MIN } from './grouping';
+import type { MMGroupInput } from './api';
+import type { GroupMode } from './grouping';
 import { PanelHeader, PanelContent } from '~/components/ui';
 import AssumptionsQueue from './AssumptionsQueue';
 import MMDetailDrawer from './MMDetailDrawer';
@@ -25,6 +37,20 @@ type StalenessFilter = (typeof STALENESS)[number];
 
 /** Staleness window in days (mirrors the WP-C server-side marker window). */
 const STALE_AFTER_DAYS = 90;
+
+/** MM-64 (UI-14): grouping modes for the learnings table. 'none' is the flat
+ *  default (the table renders exactly as before); 'graph' ports wg-browser
+ *  cluster.js component mode over the MM-65 projected see_also edges;
+ *  'subject' is the trivial slug/subject fallback. */
+const GROUP_MODES = ['none', 'graph', 'subject'] as const;
+type GroupByMode = (typeof GROUP_MODES)[number];
+
+/** Clamp a user-typed max group size into the wg-browser window (4..60). */
+function clampGroupMax(value: string): number {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return MAX_MEMBERS_DEFAULT;
+  return Math.min(MAX_MEMBERS_MAX, Math.max(MAX_MEMBERS_MIN, n));
+}
 
 /**
  * Staleness rule (client-side; /pages accepts only status+lifecycle filters,
@@ -154,6 +180,45 @@ function HelpButton({ helpKey, targetKey }: { helpKey: TranslationKeys; targetKe
   );
 }
 
+/** One page row of the learnings table. Extracted verbatim from the flat
+ *  rendering so grouped and flat modes render IDENTICAL rows (same testid,
+ *  same click behavior, same cells). */
+function PageRow({
+  page: p,
+  onRowClick,
+}: {
+  page: MMPage;
+  onRowClick: (page: MMPage) => void;
+}) {
+  const localize = useLocalize();
+  return (
+    <tr
+      data-testid={`mm-page-row-${p.slug}`}
+      className="border-border-medium hover:bg-surface-hover cursor-pointer border-t"
+      onClick={() => onRowClick(p)}
+    >
+      <td className="py-1.5 pe-2">
+        <span className="text-text-primary font-medium">
+          {(p.subject as string) || p.slug}
+        </span>
+        <span className="text-text-secondary ms-1 text-xs">{p.slug}</span>
+      </td>
+      <td className="text-text-secondary py-1.5 pe-2 text-xs">
+        {(p.status as string) || '—'}
+      </td>
+      <td className="text-text-secondary py-1.5 pe-2 text-xs">
+        {(p.lifecycle as string) || '—'}
+      </td>
+      <td className="text-text-secondary py-1.5 pe-2 text-xs">
+        {Array.isArray(p.facts) ? p.facts.length : 0}
+      </td>
+      <td className="text-text-secondary py-1.5 text-xs">
+        {localize(`com_ui_mm_review_staleness_${stalenessOf(p)}`)}
+      </td>
+    </tr>
+  );
+}
+
 /** Error / empty / table body of the pages panel; flat early returns instead
  *  of a nested ternary (no-nested-ternary). */
 function PagesBody({
@@ -232,6 +297,19 @@ export default function MMReviewPanel({
   /** Guards the "default expanded when there are items" one-time init. */
   const queueInitRef = useRef(false);
   const [queueCount, setQueueCount] = useState(0);
+  /** MM-64 (UI-14): grouping controls + the bulk related-graph cache.
+   *  groupByMode 'none' is the default (flat table, as before). */
+  const [groupByMode, setGroupByMode] = useState<GroupByMode>('none');
+  const [maxMembersInput, setMaxMembersInput] = useState(String(MAX_MEMBERS_DEFAULT));
+  const [groupMax, setGroupMax] = useState(MAX_MEMBERS_DEFAULT);
+  /** slug -> see_also edges from GET /related-graph; null = not loaded. */
+  const [graphEdges, setGraphEdges] = useState<Map<string, MMRelatedEdge[]> | null>(null);
+  /** True when the bulk endpoint failed or is absent (404): graph mode then
+   *  falls back to the flat table with a notice, never crashes. */
+  const [graphFailed, setGraphFailed] = useState(false);
+  /** Collapsed group labels (default: every group expanded, wg-browser pattern
+   *  inverted deliberately — the card mandates default-expanded). */
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
   const loadState = () => {
     mmState()
@@ -297,6 +375,28 @@ export default function MMReviewPanel({
       .catch(() => setAllPages([]));
   }, [loadPages]);
 
+  /** MM-64 (UI-14): the bulk related-graph, fetched ONCE (lazy: only when the
+   *  user first picks graph mode) and cached. One round trip instead of one
+   *  per page; failure or a missing endpoint (404) degrades graph mode to the
+   *  flat table with a notice. */
+  useEffect(() => {
+    if (groupByMode !== 'graph' || graphEdges || graphFailed) return;
+    let cancelled = false;
+    mmRelatedGraph()
+      .then((res) => {
+        if (cancelled) return;
+        const map = new Map<string, MMRelatedEdge[]>();
+        for (const node of res.nodes ?? []) map.set(node.slug, node.see_also ?? []);
+        setGraphEdges(map);
+      })
+      .catch(() => {
+        if (!cancelled) setGraphFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [groupByMode, graphEdges, graphFailed]);
+
   const displayed = useMemo(() => {
     let base: MMPage[];
     if (searchHits) {
@@ -317,6 +417,25 @@ export default function MMReviewPanel({
       return s !== 'fresh';
     });
   }, [searchHits, pages, allPages, stalenessFilter]);
+
+  /** MM-64 (UI-14): the displayed set partitioned into groups. The partition
+   *  is recomputed deterministically over the POST-FILTER displayed set;
+   *  graph mode merges the bulk endpoint's edges onto the pages (the
+   *  projection's own see_also wins when present). When the endpoint failed
+   *  or is absent, graph mode falls back to the flat table. */
+  const groups = useMemo(() => {
+    if (groupByMode === 'none') return null;
+    if (groupByMode === 'graph') {
+      if (!graphEdges || graphFailed) return null;
+      const withEdges: MMGroupInput[] = displayed.map((p) => {
+        const projected = Array.isArray(p.see_also) ? (p.see_also as MMRelatedEdge[]) : undefined;
+        const merged = projected && projected.length ? projected : graphEdges.get(p.slug);
+        return merged ? { ...p, see_also: merged } : p;
+      });
+      return groupPages(withEdges, { mode: 'graph', maxMembers: groupMax });
+    }
+    return groupPages(displayed, { mode: 'subject' });
+  }, [groupByMode, displayed, graphEdges, graphFailed, groupMax]);
 
   const legendCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -491,6 +610,54 @@ export default function MMReviewPanel({
             targetKey="com_ui_mm_review_legend_group"
           />
         </div>
+        {/* MM-64 (UI-14): grouping controls (wg-browser app.js pattern:
+            groupBy select + maxMembers input clamped 4..60, default 12). */}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <div className="relative inline-flex items-center">
+            <select
+              className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
+              value={groupByMode}
+              data-testid="mm-group-mode"
+              onChange={(e) => setGroupByMode(e.target.value as GroupByMode)}
+              aria-label={localize('com_ui_mm_review_group_mode_label')}
+            >
+              {GROUP_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {localize(`com_ui_mm_review_group_mode_${m}` as TranslationKeys)}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="text-text-secondary pointer-events-none absolute end-2 size-3.5"
+              aria-hidden="true"
+            />
+          </div>
+          {groupByMode === 'graph' && (
+            <label className="text-text-secondary flex items-center gap-1 text-xs">
+              {localize('com_ui_mm_review_group_max_label')}
+              <input
+                type="number"
+                className="border-border-medium bg-surface-secondary text-text-primary h-8 w-16 rounded-md border px-2 text-xs"
+                data-testid="mm-group-max"
+                min={MAX_MEMBERS_MIN}
+                max={MAX_MEMBERS_MAX}
+                value={maxMembersInput}
+                onChange={(e) => {
+                  setMaxMembersInput(e.target.value);
+                  setGroupMax(clampGroupMax(e.target.value));
+                }}
+              />
+            </label>
+          )}
+          {groupByMode === 'graph' && graphFailed && (
+            <span
+              className="text-text-secondary text-xs"
+              data-testid="mm-group-graph-fallback"
+            >
+              {localize('com_ui_mm_review_group_graph_unavailable')}
+            </span>
+          )}
+        </div>
       </PanelHeader>
 
       {/* Assumptions queue (m4): above the table, collapsible. */}
@@ -554,33 +721,61 @@ export default function MMReviewPanel({
               </tr>
             </thead>
             <tbody>
-              {displayed.map((p) => (
-                <tr
-                  key={p.slug}
-                  data-testid={`mm-page-row-${p.slug}`}
-                  className="border-border-medium hover:bg-surface-hover cursor-pointer border-t"
-                  onClick={() => handleRowClick(p)}
-                >
-                  <td className="py-1.5 pe-2">
-                    <span className="text-text-primary font-medium">
-                      {(p.subject as string) || p.slug}
-                    </span>
-                    <span className="text-text-secondary ms-1 text-xs">{p.slug}</span>
-                  </td>
-                  <td className="text-text-secondary py-1.5 pe-2 text-xs">
-                    {(p.status as string) || '—'}
-                  </td>
-                  <td className="text-text-secondary py-1.5 pe-2 text-xs">
-                    {(p.lifecycle as string) || '—'}
-                  </td>
-                  <td className="text-text-secondary py-1.5 pe-2 text-xs">
-                    {Array.isArray(p.facts) ? p.facts.length : 0}
-                  </td>
-                  <td className="text-text-secondary py-1.5 text-xs">
-                    {localize(`com_ui_mm_review_staleness_${stalenessOf(p)}`)}
-                  </td>
-                </tr>
-              ))}
+              {groups
+                ? groups.flatMap((g) => {
+                    // U12/R3 (wg-browser): a group renders only when >=1 of
+                    // its members survives the active filter; fully
+                    // filtered-out groups vanish. The partition itself was
+                    // computed over the displayed (post-filter) set, so this
+                    // guard also covers groups whose members were filtered
+                    // out between renders.
+                    if (!g.members.length) return [];
+                    const label = g.label ?? '';
+                    const collapsed = collapsedGroups.has(label);
+                    const header = (
+                      <tr
+                        key={`group-${label}`}
+                        data-testid={`mm-group-${label}`}
+                        className="border-border-medium bg-surface-secondary border-t"
+                      >
+                        <td colSpan={5} className="px-1 py-1">
+                          <button
+                            type="button"
+                            className="text-text-primary flex items-center gap-1 text-xs font-medium"
+                            aria-expanded={!collapsed}
+                            data-testid={`mm-group-toggle-${label}`}
+                            onClick={() =>
+                              setCollapsedGroups((cur) => {
+                                const next = new Set(cur);
+                                if (next.has(label)) next.delete(label);
+                                else next.add(label);
+                                return next;
+                              })
+                            }
+                          >
+                            {collapsed ? (
+                              <ChevronRight className="size-3.5" aria-hidden="true" />
+                            ) : (
+                              <ChevronDown className="size-3.5" aria-hidden="true" />
+                            )}
+                            {label || localize('com_ui_mm_review_group_ungrouped')}
+                            <span className="text-text-secondary font-normal">
+                              {localize('com_ui_mm_review_group_count', { count: g.members.length })}
+                            </span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                    const rows = collapsed
+                      ? []
+                      : g.members.map((m) => (
+                          <PageRow key={m.slug} page={m as MMPage} onRowClick={handleRowClick} />
+                        ));
+                    return [header, ...rows];
+                  })
+                : displayed.map((p) => (
+                    <PageRow key={p.slug} page={p} onRowClick={handleRowClick} />
+                  ))}
             </tbody>
           </table>
         </PagesBody>
