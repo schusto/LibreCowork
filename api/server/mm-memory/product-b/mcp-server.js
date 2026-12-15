@@ -29,9 +29,11 @@
  *
  * userId discipline (BINDING, same rule as mcp-tools.js and store.js): the
  * userId is NEVER taken from a tool argument. It is resolved once per process
- * from MM_USER_ID, else from the first user in the HOST database's users
- * collection (the MONGO_URI db, not the mm db). When neither resolves, every
- * tool call returns a clear error.
+ * from MM_USER_ID, else from the HOST database's users collection (the
+ * MONGO_URI db, not the mm db) ONLY when that collection holds EXACTLY ONE
+ * user (MM-80: multi-user hosts fail closed instead of silently picking the
+ * first document). When nothing resolves, every tool call returns a clear
+ * agent-safe error.
  *
  * Attestation discipline (binding doctrine): store_learning enters an
  * agent-proposed lesson as lifecycle=assumption, provenance.type=inferred —
@@ -113,13 +115,14 @@ let userIdResolutionFailed = false;
 /**
  * resolveUserId({ store }) -> string | null (cached).
  * 1. MM_USER_ID when set.
- * 2. The first user in the HOST db's users collection: the same mongo client
- *    the store owns (via store.collection('users') on the HOST db — the store
- *    exposes `collection` for its own db only, so a lightweight second client
- *    is built here against the same URI when the store db differs). To keep
- *    this honest and dependency-free, we connect a small client to the host
- *    URI and query `users`.
- * 3. null — every tool call then errors "memory tools are not available
+ * 2. MM_USER_ID unset: count the HOST db's users collection. EXACTLY ONE
+ *    user => that user, logged ONCE to stderr ("single-user host: resolved
+ *    user <id>") — the single-user deployment case. To keep this honest and
+ *    dependency-free, we connect a small client to the host URI.
+ * 3. null — MORE THAN ONE user (MM-80: the old code took the FIRST document
+ *    and silently scoped every tool to the wrong user on multi-user hosts;
+ *    resolution now FAILS CLOSED, operator advice goes to stderr only) or
+ *    ZERO users. Every tool call then errors "memory tools are not available
  *    for this session" (agent-safe: no env var names, no config advice).
  */
 async function resolveUserId(opts) {
@@ -147,10 +150,22 @@ async function resolveUserId(opts) {
     await client.connect();
     try {
       const hostDb = client.db(hostDbName);
-      const user = await hostDb.collection('users').findOne({}, { projection: { _id: 1 } });
-      if (user && user._id !== undefined && user._id !== null) {
-        cachedUserId = String(user._id);
-        return cachedUserId;
+      // MM-80: count, do NOT take the first document. On a multi-user host
+      // the first document is an arbitrary user and every tool would scope
+      // to it silently. Exactly one user => single-user deployment, use it.
+      // More than one => fail closed (null); the operator-facing advice
+      // goes to stderr, which is not agent-visible.
+      const count = await hostDb.collection('users').countDocuments();
+      if (count === 1) {
+        const user = await hostDb.collection('users').findOne({}, { projection: { _id: 1 } });
+        if (user && user._id !== undefined && user._id !== null) {
+          cachedUserId = String(user._id);
+          process.stderr.write(`[mm-memory-mcp] single-user host: resolved user ${cachedUserId}\n`);
+          return cachedUserId;
+        }
+      } else if (count > 1) {
+        process.stderr.write(
+          `[mm-memory-mcp] ${count} users in the host database: MM_USER_ID must be set on a multi-user host\n`);
       }
     } finally {
       await client.close();
