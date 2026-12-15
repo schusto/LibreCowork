@@ -308,6 +308,116 @@ test('quote matching normalizes whitespace: the true quote with different spacin
   );
 });
 
+// ── MM-107: NFC/NFD drift ───────────────────────────────────────────────────
+
+// The MM-105 diagnostic: transcripts may store Swedish 'ä' as a combining
+// diaeresis (NFD: 'a' + U+0308) while a re-emitted quote carries the
+// precomposed NFC form (U+00E4). normQuoteText collapsed whitespace only, so
+// a character-perfect quote failed the verbatim comparison. Same fix as the
+// ingestion quote gate (MM-107): normalize both sides to NFC.
+const NFC_A = '\u00e4'; // precomposed ä
+const NFD_A = 'a\u0308'; // a + combining diaeresis
+const NFD_MESSAGE = 'jag har jobbat med ' + NFD_A + 'lagen i ' + NFD_A + 'tvälvue̊ r och det ' + NFC_A + 'r viktigt';
+const NFC_QUOTE = 'jag har jobbat med ' + NFC_A + 'lagen';
+assert.strictEqual(NFD_A.normalize('NFC'), NFC_A, 'fixtures are equal under NFC');
+
+test('MM-107: NFD transcript + NFC quote: character-perfect under NFC attests', async () => {
+  await db.collection('messages').insertOne({
+    conversationId: 'conv-mm107-a',
+    sender: 'user',
+    isCreatedByUser: true,
+    createdAt: new Date(),
+    text: NFD_MESSAGE,
+  });
+  await db.collection('conversations').insertOne({
+    _id: 'c-mm107-a',
+    conversationId: 'conv-mm107-a',
+    title: 'Synthetic NFC probe chat',
+    user: USER_A,
+    isArchived: false,
+    updatedAt: new Date(),
+  });
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa00000a1',
+      lesson: 'Example Method: the NFD-transcript probe fact.',
+      conv: 'conv-mm107-a',
+    }),
+  );
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa00000a1',
+    decision: 'confirm',
+    quote: NFC_QUOTE,
+  });
+  eq(
+    res.outcome.promoted,
+    true,
+    `NFC quote against NFD transcript must attest: ${JSON.stringify(res.outcome)}`,
+  );
+  const row = await store.getRow(USER_A, { id: 'aaaaaa00000a1' });
+  eq(row.attested, true, 'attested flag set on the NFC match');
+});
+
+test('MM-107: NFC transcript + NFD quote attests (reverse direction)', async () => {
+  const nfdQuote = 'jag har jobbat med ' + NFD_A + 'lagen';
+  await db.collection('messages').insertOne({
+    conversationId: 'conv-mm107-b',
+    sender: 'user',
+    isCreatedByUser: true,
+    createdAt: new Date(),
+    text: 'jag har jobbat med ' + NFC_A + 'lagen och det ' + NFC_A + 'r viktigt',
+  });
+  await db.collection('conversations').insertOne({
+    _id: 'c-mm107-b',
+    conversationId: 'conv-mm107-b',
+    title: 'Synthetic NFC probe chat B',
+    user: USER_A,
+    isArchived: false,
+    updatedAt: new Date(),
+  });
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa00000b2',
+      lesson: 'Example Method: the NFC-transcript probe fact.',
+      conv: 'conv-mm107-b',
+    }),
+  );
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa00000b2',
+    decision: 'confirm',
+    quote: nfdQuote,
+  });
+  eq(
+    res.outcome.promoted,
+    true,
+    `NFD quote against NFC transcript must attest: ${JSON.stringify(res.outcome)}`,
+  );
+});
+
+test('MM-107: control — normalization does not attest a quote never said', async () => {
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa00000c3',
+      lesson: 'Example Method: the NFC negative-control probe fact.',
+      conv: 'conv-mm107-a',
+    }),
+  );
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa00000c3',
+    decision: 'confirm',
+    quote: 'jag har jobbat med ' + NFC_A + 'kalas',
+  });
+  eq(res.outcome.promoted, false, 'a fabricated quote still fails under NFC normalization');
+  const row = await store.getRow(USER_A, { id: 'aaaaaa00000c3' });
+  ok(row.attested !== true, 'no attested flag on the fabricated quote');
+});
+
 // ── fail closed: no libDb factory ───────────────────────────────────────────
 
 test('no conversation reader injected: a quote fails to non-attested and NEVER throws', async () => {

@@ -1085,11 +1085,18 @@ function convPartText(part) {
  * MM-77: normalize whitespace for a verbatim quote comparison: collapse every
  * whitespace run to a single space and trim. Token-free string compare only,
  * zero model calls.
+ *
+ * MM-107: also NFC-normalize. Transcripts may store decomposed forms
+ * (NFD: 'a' + U+0308) while a re-emitted quote carries precomposed characters
+ * (NFC: U+00E4); both sides of the comparison pass through this helper, so
+ * one normalization point fixes the drift in both directions. Same treatment
+ * as clean() in ingest-passes.js (MM-107).
  */
 function normQuoteText(s) {
   return String(s || '')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .normalize('NFC');
 }
 
 /**
