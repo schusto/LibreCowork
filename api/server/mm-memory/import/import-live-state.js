@@ -85,7 +85,13 @@ function toLedgerRow(row) {
   if (row.kind) {
     // typed bookkeeping row
     if (!CONTRACT_KINDS.has(row.kind)) return null; // kind not in contract v1 (alias IS legal since MM-67)
-    const out = { id: row.id, kind: row.kind, date: row.date };
+    const out = { id: row.id, kind: row.kind };
+    // date is optional in the contract; emit it ONLY when it is a bare ISO
+    // date (the contract's isoDate pattern is ^YYYY-MM-DD$). Pass it through
+    // raw: a bare undefined key fails BOTH oneOf branches (the validator
+    // checks `key in value` before the type check), which would silently
+    // drop rows missing a live date (e.g. cooccur rows). MM-69.
+    if (typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date)) out.date = row.date;
     for (const k of ['a', 'an', 'b', 'bn', 'n', 'conv', 'why', 'from', 'to', 'slug', 'source', 'old', 'new', 'reason']) {
       if (row[k] !== undefined) out[k] = row[k];
     }
@@ -102,8 +108,18 @@ function toLedgerRow(row) {
   // it is contract-shaped (object with name/type/slug/scope). Live seed rows carry
   // a full entity object; malformed ones are dropped rather than mangled.
   const ent = row.entity;
+  // Contract entity requires { name, type, slug, scope }; live rows carry
+  // applies_when/keywords/key_files/see_also/supersedes and NO scope.
+  // Drop the whole entity rather than emit a contract-invalid row: the
+  // validator checks `key in value` before types, so an entity without
+  // scope fails BOTH oneOf branches and the row is lost anyway.
+  // Scope inference is a separate decision (MM follow-up). MM-69.
   if (ent && typeof ent === 'object' && ent.name && ent.type && ent.slug && ent.scope) {
     out.entity = ent;
+  } else if (ent && typeof ent === 'object' && ent.slug) {
+    // Mark the row unconvertible so toLedgerRow returns null and the CLI
+    // counts it as skipped (no silent oneOf rejection at the store).
+    return null;
   }
   if (row.attested !== undefined) out.attested = row.attested;
   if (row.attested_from !== undefined) out.attested_from = row.attested_from;
