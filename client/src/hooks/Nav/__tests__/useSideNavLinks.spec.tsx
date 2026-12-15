@@ -94,3 +94,22 @@ describe('useSideNavLinks — mm-review entry', () => {
     expect(result.current.find((link) => link.id === 'mm-review')).toBeUndefined();
   });
 });
+
+describe('useSideNavLinks — MM-30 distinct icons', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('gives the mm-review entry an icon distinct from the built-in memories Brain icon', () => {
+    mockAccess(true, true);
+    const { result } = renderLinks();
+
+    const mmEntry = result.current.find((link) => link.id === 'mm-review');
+    const memoriesEntry = result.current.find((link) => link.id === 'memories');
+    expect(mmEntry).toBeDefined();
+    expect(memoriesEntry).toBeDefined();
+    /** Erik's complaint: both entries used Brain, so the rail could not tell
+     *  the two memory systems apart. The MM entry must carry a DIFFERENT
+     *  component reference than the built-in memories entry. */
+    expect(mmEntry?.icon).toBeDefined();
+    expect(mmEntry?.icon).not.toBe(memoriesEntry?.icon);
+  });
+});

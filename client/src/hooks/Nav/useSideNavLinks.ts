@@ -3,6 +3,7 @@ import { MCPIcon, OpenAIMinimalIcon } from '@librechat/client';
 import {
   Bot,
   Brain,
+  Network,
   Bookmark,
   NotebookPen,
   ScrollText,
@@ -199,12 +200,15 @@ export default function useSideNavLinks({
 
     // MM memory module review. MM-59: the entry opens the config panel in the
     // left sidebar (Component without onClick), gated on the same memories
-    // permissions as the built-in memories entry.
+    // permissions as the built-in memories entry. MM-30: a distinct icon —
+    // both entries are visible at once (built-in is read-only under the MM
+    // freeze guard), and the same Brain icon made them indistinguishable.
+    // Network reads as the linked graph, which is what the MM module is.
     if (hasAccessToMemories && hasAccessToReadMemories) {
       links.push({
         title: 'com_ui_mm_review',
         label: '',
-        icon: Brain,
+        icon: Network,
         id: 'mm-review',
         Component: MMSidePanel,
       });

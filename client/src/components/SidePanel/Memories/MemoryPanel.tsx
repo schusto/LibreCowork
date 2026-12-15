@@ -19,6 +19,8 @@ import {
 } from '~/data-provider';
 import { PanelFooter, PanelContent, PanelHeader } from '~/components/ui';
 import { useLocalize, useAuthContext, useHasAccess } from '~/hooks';
+import { useNavigate } from 'react-router-dom';
+import { mmState } from '~/components/MemoryReview/api';
 import MemoryCardSkeleton from './MemoryCardSkeleton';
 import MemoryCreateDialog from './MemoryCreateDialog';
 import MemoryUsageBadge from './MemoryUsageBadge';
@@ -37,10 +39,34 @@ export default function MemoryPanel() {
   const { data: userData } = useGetUserQuery();
   const { data: memData, isLoading } = useMemoriesQuery();
   const { showToast } = useToastContext();
+  const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
   const [partitionFilter, setPartitionFilter] = useState(PARTITION_ALL);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [referenceSavedMemories, setReferenceSavedMemories] = useState(true);
+
+  /** MM-30 coexistence semantics (Erik 2026-12-15): mm.enabled=true makes the
+   *  built-in memory feature READ-ONLY, never off. The server-side freeze
+   *  guard answers upstream writes with 409 MM_ACTIVE; the UI must prevent
+   *  the attempt instead of letting it fail into an error toast. The probe is
+   *  fail-open on purpose: a failing state endpoint means the module is not
+   *  verifiably active, and degrading the built-in feature on an MM outage
+   *  would be exactly the "turn it off" the ruling forbids. The 409 remains
+   *  the enforcement backstop. */
+  const [mmActive, setMmActive] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    mmState()
+      .then((state) => {
+        if (!cancelled) setMmActive(state?.mmEnabled === true);
+      })
+      .catch(() => {
+        if (!cancelled) setMmActive(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const updateMemoryPreferencesMutation = useUpdateMemoryPreferencesMutation({
     onSuccess: () => {
@@ -88,6 +114,14 @@ export default function MemoryPanel() {
     permissionType: PermissionTypes.MEMORIES,
     permission: Permissions.OPT_OUT,
   });
+
+  /** MM-30: while the MM module is active every write affordance is removed
+   *  from the render, not merely disabled: no create button, no opt-out
+   *  toggle, no per-card edit/delete. Reads stay fully enabled. */
+  const readOnly = mmActive;
+  const canCreate = hasCreateAccess && !readOnly;
+  const canUpdate = hasUpdateAccess && !readOnly;
+  const canOptOut = hasOptOutAccess && !readOnly;
 
   const memories: TUserMemory[] = useMemo(() => memData?.memories ?? [], [memData]);
 
@@ -153,12 +187,36 @@ export default function MemoryPanel() {
       aria-labelledby={headingId}
       className="flex h-full w-full flex-col overflow-hidden pt-2"
     >
+      {/* MM-30: the read-only banner sits above the header, inside the region.
+          It names the frozen system, states that this view is read-only, and
+          offers the way to the active one (the MM review surface). */}
+      {readOnly && (
+        <div
+          data-testid="memories-readonly-banner"
+          aria-label={localize('com_ui_memories_readonly_label')}
+          className="bg-surface-hover mx-3 mb-2 shrink-0 space-y-1 rounded-md p-2"
+        >
+          <p className="text-text-secondary text-xs">
+            {localize('com_ui_memories_readonly_banner')}
+          </p>
+          <Button
+            data-testid="memories-readonly-open-review"
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={() => navigate('/memory-review')}
+          >
+            {localize('com_ui_memories_readonly_open_review')}
+          </Button>
+        </div>
+      )}
+
       {/* Sticky header: title, create, filter, partition, usage + toggle */}
       <PanelHeader
         title={localize('com_ui_memories')}
         titleId={headingId}
         action={
-          hasCreateAccess && (
+          canCreate && (
             <MemoryCreateDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
               <OGDialogTrigger asChild>
                 <TooltipAnchor
@@ -203,7 +261,7 @@ export default function MemoryPanel() {
         )}
 
         {/* Controls: Usage Badge + Memory Toggle */}
-        {(showUsageBadge || hasOptOutAccess) && (
+        {(showUsageBadge || canOptOut) && (
           <div className="flex items-center justify-between">
             {/* Usage Badge */}
             {showUsageBadge && (
@@ -215,7 +273,7 @@ export default function MemoryPanel() {
             )}
 
             {/* Memory Toggle */}
-            {hasOptOutAccess && (
+            {canOptOut && (
               <Button
                 size="sm"
                 variant="outline"
@@ -242,7 +300,7 @@ export default function MemoryPanel() {
       <PanelContent isLoading={isLoading} skeleton={<MemoryCardSkeleton />} className="px-3 pb-3">
         <MemoryList
           memories={filteredMemories}
-          hasUpdateAccess={hasUpdateAccess}
+          hasUpdateAccess={canUpdate}
           isFiltered={searchQuery.length > 0}
         />
       </PanelContent>
