@@ -136,7 +136,15 @@ test('B1: buildModelLayer wires combinedModel from mm.tiers; unset defaults to e
   stubModule('~/server/middleware', { requireJwtAuth: (q, s, n) => n(), configMiddleware: (q, s, n) => n() });
   // NOTE: the _resolveFilename override is intentionally NOT restored: the
   // route module is now cached and test-mm89 runs in its own process.
-  const routeMod = require(path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js'));
+  // The canonical mirror has no routes file (it mirrors module + test files
+  // only), so B1 skips there, exactly like test-mm89's SKIP. The route wiring
+  // is still proven in the fork tree where routes/mm-memory.js exists.
+  const ROUTE_FILE = path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js');
+  if (!require('fs').existsSync(ROUTE_FILE)) {
+    console.log('SKIP: routes/mm-memory.js not present in this tree (canonical mirror).');
+    return;
+  }
+  const routeMod = require(ROUTE_FILE);
   ok(typeof routeMod.buildModelLayer === 'function', 'buildModelLayer is exported (MM-94)');
 
   const mm = {
