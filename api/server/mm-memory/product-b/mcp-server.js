@@ -707,6 +707,13 @@ module.exports = { buildTools, handleToolsCall, handleLine, resolveUserId, build
 
 if (require.main === module) {
   const store = buildStore();
+  // MM-79: create the (userId,id) UNIQUE index and query indexes before the
+  // loop serves. Without this, appendRow's duplicate-replay idempotency
+  // (Mongo 11000 catch) never fires and replays land as duplicate ledger
+  // rows. Index errors are logged, never fatal: the server still serves.
+  // createIndexes is idempotent.
+  store.init().catch((e) =>
+    process.stderr.write(`[mm-memory-mcp] store index init failed (idempotency degraded until indexes exist): ${e.message}\n`));
   const tools = buildTools(store, resolveUserId);
   const ctx = { tools, store };
 
