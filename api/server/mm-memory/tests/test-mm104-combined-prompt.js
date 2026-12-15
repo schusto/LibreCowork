@@ -61,7 +61,7 @@ const TRANSCRIPT = [
 
 // A pasted-terminal block hygiene.js recognizes (>= 3 shell prompt lines,
 // MM-101 fixture shape). The paste content must NEVER reach the messages.
-const PASTE_LINE = 'erik@host:/srv/app$ docker logs --tail 20 cowork-api';
+const PASTE_LINE = 'ci@host:/srv/app$ docker logs --tail 20 cowork-api';
 const PASTE_JSON = '{"level":"info","ts":"2026-12-15T19:40:00.000Z","msg":"request handled","route":"/api/7","status":200,"dur_ms":42}';
 const PASTED_TURN = `${PASTE_LINE}\n${PASTE_JSON}\n${PASTE_LINE}\n${PASTE_JSON}\n${PASTE_LINE}\n${PASTE_JSON}\n${PASTE_LINE}`;
 const PASTE_CONTENT = 'docker logs --tail 20';
