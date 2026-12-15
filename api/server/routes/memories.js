@@ -31,6 +31,9 @@ const {
   getAgents,
 } = require('~/models');
 const { requireJwtAuth, configMiddleware } = require('~/server/middleware');
+// MM-78: shared process-global freeze state (same module the agent-chat
+// wrapper uses), so the route guard and the chat path can never disagree.
+const { isMmFreezeActive } = require('../mm-memory/product-b/mmFreeze');
 
 const router = express.Router();
 
@@ -41,8 +44,12 @@ const router = express.Router();
 // active memory systems is the failure class this prevents. See
 // mm-memory/product-b/FREEZE-SEMANTICS.md for the migration story.
 function mmFreezeGuard(req, res, next) {
+  // MM-78: fail CLOSED. A write is frozen when EITHER source says MM is
+  // active: the process-global flag (set at startup in index.js) OR this
+  // request's config. A missing/undefined req.config must NOT allow the
+  // write while the process freeze is set.
   const mm = req.config && req.config.memory && req.config.memory.mm;
-  if (mm && mm.enabled) {
+  if (isMmFreezeActive() || (mm && mm.enabled === true)) {
     return res.status(409).json({
       error: 'MM_ACTIVE',
       message: 'Upstream memory writes are frozen: the MM memory store is the source of truth while the MM module is enabled. Existing memories remain readable.',
