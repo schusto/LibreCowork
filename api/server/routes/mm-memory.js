@@ -44,6 +44,66 @@ let ingestAdapter = null;
 let ingestLoop = null;
 let schedulerState = null;
 
+// MM-94: shared builder so the admin CLI (scripts/mm-admin.js) constructs the
+// same model layer as the route (one implementation, reachable — MM-87 lesson).
+// Pure function: no module state, returns the model layer (zero-LLM on any
+// unconfigured or failed transport path).
+function buildModelLayer(mm, appConfig) {
+  // Transport resolution (handover 2026-12 Part A): memory.mm.extractionBaseUrl
+  // / .extractionModel / .extractionApiKey win; when the base URL is unset,
+  // fall back to the deployment's FIRST custom endpoint from the loaded
+  // librechat.yaml (its apiKey is server-side config, never sent to the
+  // client). With neither, the layer stays in zero-LLM mode: the honest
+  // default, every call path degrades to a disabled verdict.
+  let baseUrl = mm.extractionBaseUrl || process.env.MM_EXTRACTION_BASE_URL;
+  let apiKey = mm.extractionApiKey || process.env.MM_EXTRACTION_API_KEY;
+  let model = mm.extractionModel || process.env.MM_EXTRACTION_MODEL;
+  if (!baseUrl) {
+    try {
+      const first = appConfig.endpoints && Array.isArray(appConfig.endpoints.custom) && appConfig.endpoints.custom[0];
+      if (first && first.baseURL) {
+        baseUrl = first.baseURL;
+        if (first.apiKey) apiKey = first.apiKey;
+        if (!model && Array.isArray(first.models && first.models.default) && first.models.default.length) {
+          model = first.models.default[0];
+        }
+      }
+    } catch (_) { /* config shape surprise: stay zero-LLM */ }
+  }
+  if (baseUrl && model) {
+    try {
+      const transport = createExtractionTransport({ baseUrl, apiKey, model });
+      // MM-89: wire ALL five ingestion tiers from memory.mm.tiers config.
+      // Each tier is optional and defaults to extractionModel when unset;
+      // without this the moment/distill/baseline/personal tiers each hit
+      // the core model layer's "no model id for this tier" disabled path
+      // and the nightly ran extraction only. linkJudgeModel is the
+      // link-growth judge tier (MM-65, default off); it is wired here too
+      // so one config block covers the whole pipeline.
+      const tierCfg = (mm.tiers && typeof mm.tiers === 'object') ? mm.tiers : {};
+      const tierModel = (v) => (typeof v === 'string' && v ? v : model);
+      return createModelLayer({
+        transport,
+        tiers: {
+          extractionModel: model,
+          momentModel: tierModel(tierCfg.momentModel),
+          distillModel: tierModel(tierCfg.distillModel),
+          baselineModel: tierModel(tierCfg.baselineModel),
+          personalModel: tierModel(tierCfg.personalModel),
+          linkJudgeModel: tierModel(tierCfg.linkJudgeModel),
+        },
+      });
+      // zero-LLM default is untouched: no transport => createModelLayer({})
+      // below, every tier disabled.
+    } catch (e) {
+      console.error('[mm-memory] extraction transport failed to construct, staying zero-LLM:', e.message);
+      return createModelLayer({});
+    }
+  } else {
+    return createModelLayer({}); // zero-LLM mode: no transport configured
+  }
+}
+
 function ensureReady(req) {
   const appConfig = req.config;
   const mm = appConfig && appConfig.memory && appConfig.memory.mm;
@@ -97,59 +157,10 @@ function ensureReady(req) {
       ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder, searchConfig }
       : { store, searchConfig });
     if (!modelLayer) {
-      // Transport resolution (handover 2026-12 Part A): memory.mm.extractionBaseUrl
-      // / .extractionModel / .extractionApiKey win; when the base URL is unset,
-      // fall back to the deployment's FIRST custom endpoint from the loaded
-      // librechat.yaml (its apiKey is server-side config, never sent to the
-      // client). With neither, the layer stays in zero-LLM mode: the honest
-      // default, every call path degrades to a disabled verdict.
-      let baseUrl = mm.extractionBaseUrl || process.env.MM_EXTRACTION_BASE_URL;
-      let apiKey = mm.extractionApiKey || process.env.MM_EXTRACTION_API_KEY;
-      let model = mm.extractionModel || process.env.MM_EXTRACTION_MODEL;
-      if (!baseUrl) {
-        try {
-          const first = appConfig.endpoints && Array.isArray(appConfig.endpoints.custom) && appConfig.endpoints.custom[0];
-          if (first && first.baseURL) {
-            baseUrl = first.baseURL;
-            if (first.apiKey) apiKey = first.apiKey;
-            if (!model && Array.isArray(first.models && first.models.default) && first.models.default.length) {
-              model = first.models.default[0];
-            }
-          }
-        } catch (_) { /* config shape surprise: stay zero-LLM */ }
-      }
-      if (baseUrl && model) {
-        try {
-          const transport = createExtractionTransport({ baseUrl, apiKey, model });
-          // MM-89: wire ALL five ingestion tiers from memory.mm.tiers config.
-          // Each tier is optional and defaults to extractionModel when unset;
-          // without this the moment/distill/baseline/personal tiers each hit
-          // the core model layer's "no model id for this tier" disabled path
-          // and the nightly ran extraction only. linkJudgeModel is the
-          // link-growth judge tier (MM-65, default off); it is wired here too
-          // so one config block covers the whole pipeline.
-          const tierCfg = (mm.tiers && typeof mm.tiers === 'object') ? mm.tiers : {};
-          const tierModel = (v) => (typeof v === 'string' && v ? v : model);
-          modelLayer = createModelLayer({
-            transport,
-            tiers: {
-              extractionModel: model,
-              momentModel: tierModel(tierCfg.momentModel),
-              distillModel: tierModel(tierCfg.distillModel),
-              baselineModel: tierModel(tierCfg.baselineModel),
-              personalModel: tierModel(tierCfg.personalModel),
-              linkJudgeModel: tierModel(tierCfg.linkJudgeModel),
-            },
-          });
-          // zero-LLM default is untouched: no transport => createModelLayer({})
-          // below, every tier disabled.
-        } catch (e) {
-          console.error('[mm-memory] extraction transport failed to construct, staying zero-LLM:', e.message);
-          modelLayer = createModelLayer({});
-        }
-      } else {
-        modelLayer = createModelLayer({}); // zero-LLM mode: no transport configured
-      }
+      // MM-94: transport resolution + MM-89 tier wiring moved verbatim into
+      // the shared buildModelLayer builder (one implementation, reachable by
+      // the admin CLI too).
+      modelLayer = buildModelLayer(mm, appConfig);
     }
     ensureIngestion(mm);
     // The coexistence switch needs a db handle for its audit log; the store's
@@ -462,11 +473,14 @@ router.get('/state', ...authed, async (req, res) => {
 // store.appendRow as lifecycle=assumption rows). Proposals are NEVER
 // auto-confirmed: the review UI (POST /resolve) is the gate.
 
-function ensureIngestion(mmCfg) {
-  if (ingestLoop) return ingestLoop;
+// MM-94: shared builder so the admin CLI (scripts/mm-admin.js) constructs the
+// same ingestion stack as the route (one implementation, reachable — MM-87
+// lesson). Takes the pieces as arguments; touches no module state except the
+// fire-and-forget init logs (identical to the route's behaviour).
+function buildIngestionStack({ mmCfg, store, modelLayer, appConfig }) {
   const { createIngestAdapter } = require('../mm-memory/product-b/ingest');
   const conn = (mmCfg && mmCfg.connectionString) || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
-  ingestAdapter = createIngestAdapter({
+  const ingestAdapter = createIngestAdapter({
     connectionString: conn,
     dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
     stateDbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
@@ -497,7 +511,7 @@ function ensureIngestion(mmCfg) {
     dbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
     config: mmCfg || {},
   });
-  ingestLoop = createIngestionLoop({
+  const loop = createIngestionLoop({
     store, modelLayer, ingestAdapter,
     config: { memory: { mm: mmCfg || {} } },
     promptStore: ingestionPromptStore,
@@ -510,6 +524,16 @@ function ensureIngestion(mmCfg) {
       // slot; the loop's ensureLinkGrowth passes its promptStore through.
     },
   });
+  return { ingestAdapter, promptStore: ingestionPromptStore, passPrefs: passPrefsStore, loop };
+}
+
+function ensureIngestion(mmCfg) {
+  if (ingestLoop) return ingestLoop;
+  // MM-94: the stack construction moved verbatim into buildIngestionStack;
+  // the module-level ingestAdapter/ingestLoop are cached here as before.
+  const stack = buildIngestionStack({ mmCfg, store, modelLayer });
+  ingestAdapter = stack.ingestAdapter;
+  ingestLoop = stack.loop;
 
   // Nightly schedule: in-process timer, started once per process.
   if (!schedulerState) {
@@ -1085,3 +1109,7 @@ module.exports = router;
 // Also expose the router itself so tests can introspect registered handlers
 // without an HTTP stack (module.exports.router === module.exports here).
 module.exports.router = router;
+// MM-94: shared builders so the admin CLI (scripts/mm-admin.js) constructs the
+// same ingestion stack as the route (one implementation, reachable — MM-87 lesson).
+module.exports.buildModelLayer = buildModelLayer;
+module.exports.buildIngestionStack = buildIngestionStack;

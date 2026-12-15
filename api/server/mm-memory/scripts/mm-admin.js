@@ -1,0 +1,353 @@
+#!/usr/bin/env node
+'use strict';
+// mm-admin.js — MM-94 admin ops CLI.
+//
+// Invocation (inside the container):
+//   docker exec LibreCowork node /app/api/server/mm-memory/scripts/mm-admin.js <subcommand>
+//
+// No auth: docker exec inside the container IS the trust boundary. The CLI
+// loads the SAME librechat.yaml as production (memory.mm from the parsed
+// yaml), so a run from here is the production run — same store, same model
+// layer, same ingestion stack the route builds (routes/mm-memory.js exports
+// buildModelLayer / buildIngestionStack for exactly this reason; one
+// implementation, reachable — MM-87 lesson).
+//
+// Handover §3.3: NEVER silently run with a config that may differ from
+// production. When the yaml is missing/unreadable or has no memory.mm, the
+// CLI falls back to env vars (MONGO_URI, MM_LIBRECHAT_DB, MM_MONGO_URI) and
+// prints a LOUD warning to stderr.
+//
+// Safety: never prints api keys. ingest-run WRITES to the MM store (that is
+// its job); cost-overview is read-only.
+
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+
+// ── config loading ───────────────────────────────────────────────────────────
+
+// js-yaml resolves from /app/node_modules in the container; on the host repo
+// fall back to the repo's node_modules. Fail loud if neither exists.
+function loadYaml() {
+  try {
+    return require('js-yaml');
+  } catch (e) {
+    return require('/Users/erik/proj/cowork/LibreCowork/node_modules/js-yaml');
+  }
+}
+
+/**
+ * resolveConfig({ configPath }) -> { mm, appConfig, source: 'yaml'|'env', warnings }
+ *
+ * Config resolution order:
+ *   1. process.env.MM_ADMIN_CONFIG (explicit path)
+ *   2. /app/librechat.yaml (the production config inside the container)
+ * memory.mm is read from the parsed yaml. Missing file, unreadable file, or
+ * missing memory.mm => env fallback (MONGO_URI, MM_LIBRECHAT_DB,
+ * MM_MONGO_URI) with a loud stderr warning (handover §3.3).
+ * warnings is an array of strings so tests can assert without capturing
+ * stderr; resolveConfig ALSO prints them to stderr.
+ */
+function resolveConfig(opts = {}) {
+  const warnings = [];
+  const configPath = opts.configPath || process.env.MM_ADMIN_CONFIG || '/app/librechat.yaml';
+  let appConfig = {};
+  let yamlOk = false;
+  try {
+    const yaml = loadYaml();
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = yaml.load(raw);
+    if (parsed && typeof parsed === 'object') {
+      appConfig = parsed;
+      yamlOk = true;
+    } else {
+      warnings.push(`WARNING: ${configPath} parsed to a non-object; falling back to env config.`);
+    }
+  } catch (e) {
+    warnings.push(`WARNING: could not read config ${configPath} (${e.message}); falling back to env config.`);
+  }
+  const mm = yamlOk && appConfig.memory && appConfig.memory.mm ? appConfig.memory.mm : null;
+  if (yamlOk && !mm) {
+    warnings.push(`WARNING: ${configPath} has no memory.mm block; falling back to env config. This run may differ from production.`);
+  }
+  if (!mm) {
+    for (const w of warnings) console.error(w + ' (source: env — config may DIFFER from production)');
+    return { mm: {}, appConfig: yamlOk ? appConfig : {}, source: 'env', warnings };
+  }
+  return { mm, appConfig, source: 'yaml', warnings };
+}
+
+// ── route module bootstrap (middleware stub) ─────────────────────────────────
+
+// The route file requires '~/server/middleware', a webpack/babel alias that
+// only resolves inside the server process. The CLI never uses the router —
+// only the two exported builders — so a stub makes the module loadable
+// (same pattern as tests/test-mm89-tier-wiring.js).
+function loadRoute() {
+  const stub = { requireJwtAuth: () => {}, configMiddleware: () => {} };
+  const stubbedIds = new Set(['~/server/middleware', path.resolve(__dirname, '..', '..', 'middleware.js')]);
+  for (const id of stubbedIds) {
+    const m = new Module();
+    m.id = m.filename = id;
+    m.loaded = true;
+    m.exports = stub;
+    require.cache[id] = m;
+  }
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    if (stubbedIds.has(request)) return request;
+    return origResolve.call(this, request, ...rest);
+  };
+  return require('../../routes/mm-memory.js');
+}
+
+// ── store construction (mirrors the route's ensureReady discipline) ──────────
+
+function resolveConn(mm) {
+  let conn = (mm && mm.connectionString) || process.env.MM_MONGO_URI;
+  if (!conn && process.env.MONGO_URI) {
+    conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/'); // strip the db path
+  }
+  return conn;
+}
+
+async function buildStore(mm) {
+  const { createStore } = require('../product-b/store.js');
+  const store = createStore({
+    connectionString: resolveConn(mm) || undefined, // store defaults to 127.0.0.1:27017
+    dbName: (mm && mm.dbName) || 'mm_memory',
+  });
+  // Fail loud: the CLI is an operator tool, not a request path. A store that
+  // cannot connect must exit non-zero, not run half-blind. The timeout bounds
+  // the wait so an unreachable mongo fails in seconds, not the driver default.
+  await store.connect();
+  await Promise.race([
+    store.init(),
+    new Promise((_, reject) => setTimeout(
+      () => reject(new Error('store.init() timed out after 15s')), 15000).unref()),
+  ]);
+  return store;
+}
+
+// ── tier report (stderr, one line, never any api key) ────────────────────────
+
+function printTierReport(modelLayer, mm) {
+  const zeroLLM = !!(modelLayer && modelLayer.zeroLLM);
+  let models = 'none (zero-LLM)';
+  if (!zeroLLM && mm) {
+    // Report only model NAMES resolved from config; keys never leave here.
+    const names = [];
+    for (const k of ['extractionBaseUrl', 'extractionModel']) {
+      if (mm[k]) names.push(`${k}=set`);
+    }
+    const tiers = (mm.tiers && typeof mm.tiers === 'object') ? mm.tiers : {};
+    for (const t of ['momentModel', 'distillModel', 'baselineModel', 'personalModel', 'linkJudgeModel']) {
+      if (tiers[t]) names.push(`${t}=${tiers[t]}`);
+    }
+    models = names.length ? names.join(' ') : 'default tier model (no per-tier overrides)';
+  }
+  console.error(`[mm-admin] tiers: zeroLLM=${zeroLLM} resolved: ${models}`);
+}
+
+// ── verdict (pure; the docker-exec proof reads this shape) ───────────────────
+
+/**
+ * computeVerdict(summary) -> { llmCalls, disabledCalls, phases, tiersLive }
+ * Pure: pins the SHAPE the operator reads after a run. No mongo, no I/O.
+ */
+function computeVerdict(summary) {
+  const meter = (summary && summary.meter) || {};
+  const disabledCalls = meter.disabledCalls || 0;
+  return {
+    llmCalls: meter.llmCalls || 0,
+    disabledCalls,
+    phases: Object.keys(meter.byPhase || {}),
+    tiersLive: disabledCalls === 0,
+  };
+}
+
+function printVerdict(summary) {
+  const v = computeVerdict(summary);
+  console.error(`[mm-admin] verdict: llmCalls=${v.llmCalls} disabledCalls=${v.disabledCalls} phases=[${v.phases.join(',')}] tiersLive=${v.tiersLive}`);
+  if (v.disabledCalls > 0) {
+    console.error(`[mm-admin] WARNING: ${v.disabledCalls} disabled call(s) — tiers may not be live (check memory.mm.tiers / extraction config). Exiting 0; the operator judges.`);
+  }
+  return v;
+}
+
+// ── subcommand: ingest-run ───────────────────────────────────────────────────
+
+async function ingestRun(flags) {
+  const cfg = resolveConfig();
+  const route = loadRoute();
+  const modelLayer = route.buildModelLayer(cfg.mm, cfg.appConfig);
+  printTierReport(modelLayer, cfg.mm);
+  const store = await buildStore(cfg.mm);
+  try {
+    const stack = route.buildIngestionStack({ mmCfg: cfg.mm, store, modelLayer, appConfig: cfg.appConfig });
+    await stack.promptStore.init(); // fail loud; the builder's own init is fire-and-forget
+    const summary = await stack.loop.runPass(flags.user ? { userId: flags.user } : {});
+    console.log(JSON.stringify(summary, null, 2));
+    printVerdict(summary);
+  } finally {
+    await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
+  }
+}
+
+// ── subcommand: cost-overview ────────────────────────────────────────────────
+
+async function costOverview() {
+  const cfg = resolveConfig();
+  const route = loadRoute();
+  const { createCostAggregator, rebuildMoney } = require('../product-b/cost-events.js');
+  const costCfg = (cfg.mm && cfg.mm.cost) || {};
+  const prices = (costCfg.prices && typeof costCfg.prices === 'object') ? costCfg.prices : {};
+  const store = await buildStore(cfg.mm);
+  try {
+    const agg = createCostAggregator({ store, prices });
+
+    // Rebuild projection: the SAME estimate path as POST /rebuild
+    // { mode: "estimate" }, built the same way the route's ensureRebuild
+    // builds it. Read-only. A failure must not blind the actual-spend view.
+    let rebuildProjection = null;
+    try {
+      const modelLayer = route.buildModelLayer(cfg.mm, cfg.appConfig);
+      const stack = route.buildIngestionStack({ mmCfg: cfg.mm, store, modelLayer, appConfig: cfg.appConfig });
+      await stack.promptStore.init();
+      const { createRebuild } = require('../product-b/rebuild.js');
+      const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../product-b/ingest-passes.js');
+      const passesCfg = (cfg.mm && cfg.mm.ingest && cfg.mm.ingest.passes) || {};
+      const runner = createRebuild({
+        store,
+        modelLayer,
+        ingestAdapter: stack.ingestAdapter,
+        promptStore: stack.promptStore,
+        ingestLoop: stack.loop,
+        passes: {
+          agentImprovementPass: createAgentImprovementPass({ promptStore: stack.promptStore }),
+          personalLearningPass: createPersonalLearningPass({ promptStore: stack.promptStore }),
+          runDistillSubPass,
+          linkGrowth: passesCfg.linkGrowth === true,
+          aliasMerge: passesCfg.aliasMerge === true,
+        },
+      });
+      const userIds = await runner.listUserIds();
+      const plans = [];
+      for (const uid of userIds) plans.push((await runner.estimate({ userId: uid, scope: 'user' })).plan);
+      const totals = plans.reduce((acc, p) => ({
+        conversations: acc.conversations + p.conversations,
+        estimated_new_calls: acc.estimated_new_calls + p.estimated_new_calls,
+        estimated_input_tokens: acc.estimated_input_tokens + p.estimated_tokens.input,
+        estimated_output_tokens: acc.estimated_output_tokens + p.estimated_tokens.output,
+        estimated_total_tokens: acc.estimated_total_tokens + p.estimated_tokens.total,
+      }), { conversations: 0, estimated_new_calls: 0, estimated_input_tokens: 0, estimated_output_tokens: 0, estimated_total_tokens: 0 });
+      rebuildProjection = {
+        scope: 'all',
+        users: plans.length,
+        plans,
+        totals,
+        note: 'Read-only estimate (POST /rebuild { mode: "estimate" } is the same scan path). Memoised conversations cost zero new calls.',
+      };
+      // rebuildMoney prices a PLAN (it reads plan.extraction / plan.passes
+      // buckets), not the summed totals: pass the plans array, same as the
+      // route's /cost/overview handler (rebuildMoney(plans, prices)).
+      const money = rebuildMoney(plans, prices);
+      if (money) rebuildProjection.totals.money = money;
+    } catch (e) {
+      rebuildProjection = { scope: 'all', error: e.message };
+    }
+
+    const overview = await agg.overview({
+      intervalHours: cfg.mm && cfg.mm.ingest && cfg.mm.ingest.intervalHours,
+      rebuildProjection,
+    });
+    console.log(JSON.stringify({
+      ...overview,
+      pricesConfigured: Object.keys(prices).length > 0,
+      note: 'actual = persisted per-run snapshots (mm_cost_events); projection.nightly = last nightly run x cadence; projection.rebuild = the { mode: "estimate" } plan path. Money computed at read time from memory.mm.cost.prices.',
+    }, null, 2));
+  } finally {
+    await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
+  }
+}
+
+// ── help / CLI surface ───────────────────────────────────────────────────────
+
+const HELP = `mm-admin — MM-94 admin ops CLI (docker exec IS the trust boundary; no auth).
+
+Usage:
+  docker exec LibreCowork node /app/api/server/mm-memory/scripts/mm-admin.js <subcommand>
+
+Subcommands:
+  ingest-run [--user <userId>]   Run the ingestion pass. Without --user, runs for
+                                 ALL users: this is admin tooling, so the route's
+                                 memory.mm.ingest.allUsersOnRun gate does NOT
+                                 apply — docker exec IS the admin boundary.
+                                 Writes to the MM store. Prints the run summary
+                                 JSON on stdout, a verdict line on stderr.
+  cost-overview                  Read-only cost overview (actual snapshots +
+                                 nightly/rebuild projections) as JSON on stdout.
+
+Config resolution order:
+  1. $MM_ADMIN_CONFIG (explicit yaml path)
+  2. /app/librechat.yaml (the production config)
+  memory.mm is read from the yaml. If the yaml is missing/unreadable or has no
+  memory.mm, the CLI falls back to env (MONGO_URI, MM_LIBRECHAT_DB,
+  MM_MONGO_URI) and warns loudly on stderr — that run may differ from
+  production (handover §3.3).
+
+Exit codes: 0 = ok, 2 = usage error (unknown/missing subcommand).
+`;
+
+function parseFlags(argv) {
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--user' && i + 1 < argv.length) flags.user = argv[++i];
+  }
+  return flags;
+}
+
+async function main(argv = process.argv.slice(2)) {
+  // Hard stop: the mongo driver's default server-selection wait can leave an
+  // unreachable-host CLI hanging for two minutes after all work is done. The
+  // CLI must exit; a killed process cannot wedge the operator's terminal.
+  // (unref'd timer => never keeps the loop alive on its own.)
+  const hardStop = setTimeout(() => {
+    console.error('[mm-admin] fatal: hard stop after 300s (unreachable mongo? check MM_MONGO_URI / MONGO_URI)');
+    process.exit(1);
+  }, 300000);
+  hardStop.unref();
+  const [sub, ...rest] = argv;
+  if (sub === '--help' || sub === '-h' || sub === 'help') {
+    console.log(HELP);
+    return;
+  }
+  if (!sub) {
+    console.error(HELP);
+    process.exitCode = 2;
+    return;
+  }
+  if (sub === 'ingest-run') {
+    await ingestRun(parseFlags(rest));
+    return;
+  }
+  if (sub === 'cost-overview') {
+    await costOverview();
+    return;
+  }
+  console.error(HELP);
+  process.exitCode = 2;
+}
+
+module.exports = { resolveConfig, computeVerdict, printVerdict, main };
+
+if (require.main === module) {
+  main().then(() => {
+    // Explicit exit so lingering driver handles cannot keep the CLI alive,
+    // but NEVER clobber a usage-error exit code set via process.exitCode.
+    process.exit(process.exitCode || 0);
+  }).catch((e) => {
+    console.error('[mm-admin] fatal:', e && e.message ? e.message : e);
+    process.exit(1);
+  });
+}
