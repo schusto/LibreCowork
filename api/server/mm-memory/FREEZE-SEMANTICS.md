@@ -11,9 +11,14 @@ design: a per-user freeze would leave two active memory systems for everyone
 else, which is precisely the forbidden state. Every flip is recorded in an
 append-only audit log (`mm_coexistence_log`), and `frozenAt` is monotonic —
 a temporary disable and re-enable never erases the freeze history. At startup
-the transplant calls `assertNoDualWrite()`: if any upstream write activity is
-newer than the freeze, MM refuses to run, because silent coexistence of two
-active memory systems is the exact failure class this split exists to prevent.
+the transplant calls `assertNoDualWrite()` as an ADVISORY check: detected
+upstream write activity newer than the freeze is logged loudly and surfaced
+via `GET /state` (the `dualWrite` field records the last probe outcome), and
+the freeze guards themselves remain enforced regardless — MM does not refuse
+to run on a detection. The probe is fail-open: with no upstream URI
+configured, or on any probe error, the check records `checked=false` with a
+plain note. Absence of a detection is therefore NOT proof that no dual-write
+occurred; it only means nothing was detected by a probe that could run.
 Migration is therefore one flag: old data readable, new writes in one place,
 no contradiction window.
 

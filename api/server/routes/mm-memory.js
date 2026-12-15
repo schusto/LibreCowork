@@ -153,24 +153,31 @@ async function ensureCoexistence() {
         // assertNoDualWrite probe (FREEZE-SEMANTICS.md): upstream write
         // activity newer than frozenAt = dual-write = forbidden state.
         upstreamWriteProbe: async () => {
+          // MM-85 seam: this probe THROWS on failure instead of swallowing
+          // errors into []. coexistence.assertNoDualWrite() catches per-check
+          // and records checked=false with the reason (fail-open: a probe
+          // failure never blocks startup), so GET /state can say WHY the
+          // check did not run instead of pretending it was clean.
+          const { MongoClient } = require(require('./product-b/store.js').resolveDriverPath());
+          const uri = process.env.MM_UPSTREAM_PROBE_URI || process.env.MONGO_URI;
+          if (!uri) throw new Error('probe unavailable: no upstream URI configured (MM_UPSTREAM_PROBE_URI / MONGO_URI)');
+          const probeClient = new MongoClient(uri, { serverSelectionTimeoutMS: 2000 });
+          await probeClient.connect();
           try {
-            const { MongoClient } = require(require('./product-b/store.js').resolveDriverPath());
-            const uri = process.env.MM_UPSTREAM_PROBE_URI || process.env.MONGO_URI;
-            if (!uri) return []; // no upstream connection configured: nothing to probe
-            const probeClient = new MongoClient(uri, { serverSelectionTimeoutMS: 2000 });
-            await probeClient.connect();
             const doc = await probeClient.db().collection('memories').find({}).sort({ updated_at: -1 }).limit(1).toArray();
-            await probeClient.close();
             return doc.length ? [{ at: new Date(doc[0].updated_at), site: 'mongo:memories' }] : [];
-          } catch (_e) {
-            return []; // probe failure must not block startup
+          } finally {
+            await probeClient.close();
           }
         },
       },
     });
-    // FREEZE-SEMANTICS.md:13-14 — startup dual-write check. A detected
-    // dual-write is logged loudly and surfaced via GET /state; the freeze
-    // guards remain enforced regardless.
+    // FREEZE-SEMANTICS.md — startup dual-write check is ADVISORY, not a
+    // refusal to run: a detected dual-write is logged loudly and surfaced
+    // via GET /state (dualWrite field, MM-85); the freeze guards remain
+    // enforced regardless. The probe is fail-open: no upstream URI or any
+    // probe error records checked=false in the state — absence of a
+    // detection is NOT proof of no dual-write.
     coexistence
       .assertNoDualWrite()
       .catch((e) => console.error('[mm-memory] assertNoDualWrite at startup:', e.message));

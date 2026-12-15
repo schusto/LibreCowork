@@ -96,6 +96,17 @@ function createCoexistenceSwitch(opts) {
   let frozenAt = mmEnabled ? now() : null;
   let logReady = false;
 
+  // MM-85: outcome of the LAST assertNoDualWrite() probe, surfaced read-only
+  // via readCoexistenceState().dualWrite. Honest by construction: checked
+  // stays false when the probe could not run (no probe configured, or the
+  // probe errored — fail-open), so absence of a detection is never presented
+  // as proof of no dual-write.
+  let lastDualWriteCheck = {
+    checked: false,
+    detected: false,
+    note: 'no check has run yet',
+  };
+
   // mm_coexistence_log lives in the MM store's database. The store's
   // collection() hatch is deliberately restricted to the two MM collections,
   // so the switch is given a db handle at construction: dbRef (a Mongo Db
@@ -147,11 +158,14 @@ function createCoexistenceSwitch(opts) {
 
   /**
    * readCoexistenceState({ userId? }?) — userId is accepted and IGNORED:
-   * the state is global. Returns { mmEnabled, frozenAt?, upstreamReadable }.
-   * frozenAt is reported even while disabled (monotonic history).
+   * the state is global. Returns { mmEnabled, frozenAt?, upstreamReadable,
+   * dualWrite }. frozenAt is reported even while disabled (monotonic
+   * history). dualWrite is the last assertNoDualWrite() outcome
+   * { checked, detected, checkedAt?, note? } (MM-85); read-only, no effect
+   * on the guards.
    */
   async function readCoexistenceState(_query) {
-    const state = { mmEnabled, upstreamReadable: true };
+    const state = { mmEnabled, upstreamReadable: true, dualWrite: { ...lastDualWriteCheck } };
     if (frozenAt) state.frozenAt = frozenAt;
     return state;
   }
@@ -242,17 +256,46 @@ function createCoexistenceSwitch(opts) {
    * active, the injectable write probe reports upstream write activity
    * timestamps; anything NEWER than frozenAt means two systems wrote after
    * the freeze: throw. With MM off there is nothing frozen, so it passes.
+   *
+   * MM-85: every outcome is recorded in lastDualWriteCheck and surfaced via
+   * readCoexistenceState().dualWrite. The probe is FAIL-OPEN: no probe
+   * configured, or any probe error, records checked=false with a plain note
+   * and does NOT throw — absence of a detection is not proof of no
+   * dual-write, and a probe failure must not block startup.
    */
   async function assertNoDualWrite() {
     if (!mmEnabled) return { ok: true, frozen: false };
-    const hits = [];
-    if (writeProbe) {
-      const reported = (await writeProbe()) || [];
-      for (const h of reported) {
-        if (h && h.at && new Date(h.at).getTime() > new Date(frozenAt).getTime()) hits.push(h);
-      }
+    const checkedAt = now();
+    if (!writeProbe) {
+      lastDualWriteCheck = {
+        checked: false,
+        detected: false,
+        checkedAt,
+        note: 'probe unavailable: no upstream write probe configured (no upstream URI)',
+      };
+      return { ok: true, frozen: true, frozenAt, failOpen: true };
     }
-    if (hits.length) throw dualWriteError(hits);
+    let reported;
+    try {
+      reported = (await writeProbe()) || [];
+    } catch (e) {
+      lastDualWriteCheck = {
+        checked: false,
+        detected: false,
+        checkedAt,
+        note: `probe error: ${(e && e.message) || String(e)}`,
+      };
+      return { ok: true, frozen: true, frozenAt, failOpen: true };
+    }
+    const hits = [];
+    for (const h of reported) {
+      if (h && h.at && new Date(h.at).getTime() > new Date(frozenAt).getTime()) hits.push(h);
+    }
+    if (hits.length) {
+      lastDualWriteCheck = { checked: true, detected: true, checkedAt };
+      throw dualWriteError(hits);
+    }
+    lastDualWriteCheck = { checked: true, detected: false, checkedAt };
     return { ok: true, frozen: true, frozenAt };
   }
 
