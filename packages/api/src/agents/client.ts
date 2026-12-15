@@ -87,16 +87,14 @@ type ContentBlock = {
   tool_call?: { id?: string; name?: string; args?: string; output?: string };
 };
 
-export type FormattedMessageContentPart = {
-  type?: string;
-  text?: string;
-  [key: string]: unknown;
-};
-
-export type FormattedMessageWithContent = {
-  role?: string;
-  content?: string | FormattedMessageContentPart[];
-};
+export type {
+  FormattedMessageContentPart,
+  FormattedMessageWithContent,
+} from './formatted-message-types';
+import type {
+  FormattedMessageContentPart,
+  FormattedMessageWithContent,
+} from './formatted-message-types';
 
 /**
  * Substitutes stand-in text for a user turn that carries attachments but has

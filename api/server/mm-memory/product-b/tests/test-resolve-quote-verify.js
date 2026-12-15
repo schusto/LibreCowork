@@ -317,7 +317,8 @@ test('quote matching normalizes whitespace: the true quote with different spacin
 // ingestion quote gate (MM-107): normalize both sides to NFC.
 const NFC_A = '\u00e4'; // precomposed ä
 const NFD_A = 'a\u0308'; // a + combining diaeresis
-const NFD_MESSAGE = 'jag har jobbat med ' + NFD_A + 'lagen i ' + NFD_A + 'tvälvue̊ r och det ' + NFC_A + 'r viktigt';
+const NFD_MESSAGE =
+  'jag har jobbat med ' + NFD_A + 'lagen i ' + NFD_A + 'tvälvue̊ r och det ' + NFC_A + 'r viktigt';
 const NFC_QUOTE = 'jag har jobbat med ' + NFC_A + 'lagen';
 assert.strictEqual(NFD_A.normalize('NFC'), NFC_A, 'fixtures are equal under NFC');
 

@@ -38,7 +38,12 @@ function test(name, fn) {
     const r = fn();
     if (r && typeof r.then === 'function') {
       // Async test: resolve before the exit block reads results.
-      pending.push(r.then(() => done(true), (e) => done(false, e.message)));
+      pending.push(
+        r.then(
+          () => done(true),
+          (e) => done(false, e.message),
+        ),
+      );
       return;
     }
     done(true);
@@ -58,16 +63,18 @@ function tmpYaml(content) {
 // ── (a) resolveConfig ────────────────────────────────────────────────────────
 
 test('resolveConfig: valid yaml with memory.mm -> source yaml, mm passed through', () => {
-  const p = tmpYaml([
-    'version: 1.0.2',
-    'memory:',
-    '  mm:',
-    '    enabled: true',
-    '    dbName: mm_custom_test',
-    '    ingest:',
-    '      intervalHours: 24',
-    '',
-  ].join('\n'));
+  const p = tmpYaml(
+    [
+      'version: 1.0.2',
+      'memory:',
+      '  mm:',
+      '    enabled: true',
+      '    dbName: mm_custom_test',
+      '    ingest:',
+      '      intervalHours: 24',
+      '',
+    ].join('\n'),
+  );
   const cfg = cli.resolveConfig({ configPath: p });
   assert.strictEqual(cfg.source, 'yaml');
   assert.strictEqual(cfg.mm.dbName, 'mm_custom_test');
@@ -91,8 +98,10 @@ test('resolveConfig: yaml without memory.mm -> source env, warning observable', 
   const p = tmpYaml('version: 1.0.2\nendpoints:\n  custom: []\n');
   const cfg = cli.resolveConfig({ configPath: p });
   assert.strictEqual(cfg.source, 'env');
-  assert(Array.isArray(cfg.warnings) && cfg.warnings.some((w) => /memory\.mm/.test(w)),
-    'warning names the missing memory.mm block');
+  assert(
+    Array.isArray(cfg.warnings) && cfg.warnings.some((w) => /memory\.mm/.test(w)),
+    'warning names the missing memory.mm block',
+  );
   // appConfig is still surfaced (the yaml parsed fine; only mm is absent)
   assert.strictEqual(cfg.appConfig.version, '1.0.2');
 });
@@ -166,7 +175,7 @@ test('withProgressLogging: proxy passes the result through, counts calls, keeps 
     meter,
     zeroLLM: false,
     shapeInput: (x) => String(x),
-    async call(tier, req) {
+    async call(_tier, _req) {
       seenThis = this;
       return sentinel;
     },
@@ -194,7 +203,11 @@ test('withProgressLogging: proxy passes the result through, counts calls, keeps 
 // ── teardown + exit ──────────────────────────────────────────────────────────
 
 for (const f of tmpFiles) {
-  try { fs.unlinkSync(f); } catch (_) { /* best effort */ }
+  try {
+    fs.unlinkSync(f);
+  } catch (_) {
+    /* best effort */
+  }
 }
 
 Promise.all(pending).then(() => {

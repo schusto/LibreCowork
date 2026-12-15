@@ -106,9 +106,15 @@ async function fakeFetch(url, opts) {
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 let client, store, promptStore;
 let dbsBefore = [];
@@ -151,18 +157,26 @@ async function main() {
   test('the assembled prompt carries ONE output contract (the transport envelope)', async () => {
     await runPersonalPass();
     ok(lastInput, 'the pass made a model call');
-    ok(/"proposals"/.test(lastInput),
-      'the assembled prompt (store text + PERSONAL_OUTPUT_SHAPE) must state the {"proposals": [...]} envelope the transport parses');
-    ok(!/Output only a JSON array/i.test(lastInput),
-      'the assembled prompt must not still demand a bare JSON array (the transport cannot parse one)');
+    ok(
+      /"proposals"/.test(lastInput),
+      'the assembled prompt (store text + PERSONAL_OUTPUT_SHAPE) must state the {"proposals": [...]} envelope the transport parses',
+    );
+    ok(
+      !/Output only a JSON array/i.test(lastInput),
+      'the assembled prompt must not still demand a bare JSON array (the transport cannot parse one)',
+    );
   });
 
   test('the prompt-store seed text does not contradict the envelope', async () => {
     const text = await promptStore.getEffectiveText(USER, 'personal-learning');
-    ok(/"proposals"/.test(text),
-      'the seeded personal-learning text must itself carry the output-shape contract (single source of truth)');
-    ok(!/Output only a JSON array/i.test(text),
-      'the seeded text must not demand a bare JSON array');
+    ok(
+      /"proposals"/.test(text),
+      'the seeded personal-learning text must itself carry the output-shape contract (single source of truth)',
+    );
+    ok(
+      !/Output only a JSON array/i.test(text),
+      'the seeded text must not demand a bare JSON array',
+    );
   });
 
   test('a compliant model reply lands as a personal proposal with entity_hint.name === subject', async () => {
@@ -176,10 +190,15 @@ async function main() {
     eq(res.reasons.length, 0, `no reasons expected, got ${JSON.stringify(res.reasons)}`);
     eq(res.proposals.length, 1, 'exactly one personal proposal survived the chain');
     const p = res.proposals[0];
-    ok(p && p.entity_hint && p.entity_hint.name === 'ledger verification workflow',
-      `entity_hint.name must equal the model subject, got ${JSON.stringify(p && p.entity_hint)}`);
-    eq(p.lesson, 'The user wants the ledger verified before any export is generated.',
-      'the statement became the proposal lesson');
+    ok(
+      p && p.entity_hint && p.entity_hint.name === 'ledger verification workflow',
+      `entity_hint.name must equal the model subject, got ${JSON.stringify(p && p.entity_hint)}`,
+    );
+    eq(
+      p.lesson,
+      'The user wants the ledger verified before any export is generated.',
+      'the statement became the proposal lesson',
+    );
     eq(p.quote, USER_QUOTE, 'the verbatim quote survived');
   });
 
@@ -192,7 +211,11 @@ async function main() {
     await probe.connect();
     const dbsAfter = (await probe.db().admin().listDatabases()).databases.map((d) => d.name).sort();
     await probe.close();
-    eq(dbsAfter, dbsBefore.filter((n) => n !== DB_NAME), 'db list unchanged after teardown');
+    eq(
+      dbsAfter,
+      dbsBefore.filter((n) => n !== DB_NAME),
+      'db list unchanged after teardown',
+    );
     console.log(`DBS AFTER: ${JSON.stringify(dbsAfter)}`);
   });
 

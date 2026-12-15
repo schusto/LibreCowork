@@ -514,7 +514,6 @@ const startServer = async () => {
   app.use('/api/mcp', routes.mcp);
   app.use('/api/rum', routes.rum);
 
-
   app.use('/metrics', metricsRouter);
 
   app.use('/api', routes.openapi);
@@ -563,13 +562,18 @@ const startServer = async () => {
         // Fallback: some Node 20 Alpine builds expose it without the node: prefix
         ({ setGlobalDispatcher, Agent } = require('undici'));
       } catch (e2) {
-        console.warn('[server] undici not available — long-prefill timeout not disabled:', e2.message);
+        console.warn(
+          '[server] undici not available — long-prefill timeout not disabled:',
+          e2.message,
+        );
         return;
       }
     }
     try {
       setGlobalDispatcher(new Agent({ headersTimeout: 0, bodyTimeout: 0 }));
-      console.info('[server] undici global dispatcher set — headersTimeout and bodyTimeout disabled');
+      console.info(
+        '[server] undici global dispatcher set — headersTimeout and bodyTimeout disabled',
+      );
     } catch (e) {
       console.warn('[server] setGlobalDispatcher failed:', e.message);
     }

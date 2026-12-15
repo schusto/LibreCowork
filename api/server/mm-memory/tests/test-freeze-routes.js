@@ -30,11 +30,19 @@ const Module = require('module');
 const MM_DIR = path.resolve(__dirname, '..');
 const SERVER_DIR = path.resolve(MM_DIR, '..');
 
-let pass = 0, fail = 0;
+let pass = 0,
+  fail = 0;
 const failures = [];
 async function test(name, fn) {
-  try { await fn(); pass++; console.log(`  ok  ${name}`); }
-  catch (e) { fail++; failures.push(name); console.log(`FAIL  ${name}\n      ${e.message}`); }
+  try {
+    await fn();
+    pass++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    fail++;
+    failures.push(name);
+    console.log(`FAIL  ${name}\n      ${e.message}`);
+  }
 }
 
 // ── module stubs for the real files' unresolvable imports ──────────────────
@@ -72,7 +80,9 @@ function makeRouterRecorder() {
     patch: (...a) => routes.push({ method: 'patch', tuple: a }),
     put: (...a) => routes.push({ method: 'put', tuple: a }),
     delete: (...a) => routes.push({ method: 'delete', tuple: a }),
-    use: (...a) => { routes.push({ method: 'use', tuple: a }); /* express router.use returns undefined */ },
+    use: (...a) => {
+      routes.push({ method: 'use', tuple: a }); /* express router.use returns undefined */
+    },
   };
   return router;
 }
@@ -99,12 +109,15 @@ function realConfigMiddleware(req, res, next) {
   req.config = APP_CONFIG;
   next();
 }
-const MIDDLEWARE_STUB = { requireJwtAuth: realRequireJwtAuth, configMiddleware: realConfigMiddleware };
+const MIDDLEWARE_STUB = {
+  requireJwtAuth: realRequireJwtAuth,
+  configMiddleware: realConfigMiddleware,
+};
 stubModule(path.join(SERVER_DIR, 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
 // Inert stubs for memories.js's host imports.
-const inert = () => (req, res, next) => next();
+const _inert = () => (req, res, next) => next();
 const inertAsync = () => async (req, res, next) => next();
 stubModule('@librechat/data-schemas', {
   isValidMemoryKey: (k) => /^[a-z_]+$/.test(k),
@@ -148,10 +161,12 @@ stubModule('~/models', {
 // Layout-aware: the canonical tree carries no host routes. Skip cleanly there.
 const MEMORIES_ROUTE = path.resolve(SERVER_DIR, 'routes', 'memories.js');
 if (!require('fs').existsSync(MEMORIES_ROUTE)) {
-  console.log('SKIP: routes/memories.js not present in this tree (canonical carries no host routes). Run from base/ to execute.');
+  console.log(
+    'SKIP: routes/memories.js not present in this tree (canonical carries no host routes). Run from base/ to execute.',
+  );
   process.exit(0);
 }
-const memoriesRouter = require(MEMORIES_ROUTE);
+const _memoriesRouter = require(MEMORIES_ROUTE);
 
 // ── helpers: replay a recorded route's chain ────────────────────────────────
 function makeRes() {
@@ -159,8 +174,15 @@ function makeRes() {
     statusCode: 200,
     body: null,
     headersSent: false,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; res.headersSent = true; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      res.headersSent = true;
+      return res;
+    },
   };
   return res;
 }
@@ -176,7 +198,12 @@ async function replay(tuple, req) {
   const fns = [...useFns, ...routeFns];
   let i = 0;
   const next = (err) => {
-    if (err) { res.statusCode = 500; res.body = { error: String(err) }; res.headersSent = true; return; }
+    if (err) {
+      res.statusCode = 500;
+      res.body = { error: String(err) };
+      res.headersSent = true;
+      return;
+    }
     if (i >= fns.length) return;
     const fn = fns[i++];
     if (res.headersSent) return; // a handler already responded
@@ -216,8 +243,10 @@ async function main() {
       .filter((r) => r.method === 'use')
       .flatMap((r) => (typeof r.tuple[0] === 'string' ? r.tuple.slice(1) : r.tuple));
     assert(useFns.includes(realRequireJwtAuth), 'router must apply requireJwtAuth');
-    assert(useFns.includes(realConfigMiddleware),
-      'C1 regression: router must apply configMiddleware so req.config is set before any guard');
+    assert(
+      useFns.includes(realConfigMiddleware),
+      'C1 regression: router must apply configMiddleware so req.config is set before any guard',
+    );
   });
 
   await test('POST / with mm.enabled=true returns 409 MM_ACTIVE (write frozen)', async () => {
@@ -225,7 +254,11 @@ async function main() {
     assert(route, 'POST / route must exist');
     const req = { user: { id: 'u1' }, body: { key: 'test_key', value: 'test value' }, query: {} };
     const res = await replay(route.tuple, req);
-    assert.strictEqual(res.statusCode, 409, `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+    assert.strictEqual(
+      res.statusCode,
+      409,
+      `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`,
+    );
     assert.strictEqual(res.body && res.body.error, 'MM_ACTIVE');
   });
 
@@ -234,7 +267,11 @@ async function main() {
     assert(route, 'PATCH /id/:id route must exist');
     const req = { user: { id: 'u1' }, params: { id: 'abc' }, body: { value: 'x' }, query: {} };
     const res = await replay(route.tuple, req);
-    assert.strictEqual(res.statusCode, 409, `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+    assert.strictEqual(
+      res.statusCode,
+      409,
+      `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`,
+    );
     assert.strictEqual(res.body && res.body.error, 'MM_ACTIVE');
   });
 
@@ -243,7 +280,11 @@ async function main() {
     assert(route, 'DELETE /:key route must exist');
     const req = { user: { id: 'u1' }, params: { key: 'test_key' }, query: {} };
     const res = await replay(route.tuple, req);
-    assert.strictEqual(res.statusCode, 409, `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+    assert.strictEqual(
+      res.statusCode,
+      409,
+      `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`,
+    );
     assert.strictEqual(res.body && res.body.error, 'MM_ACTIVE');
   });
 
@@ -265,10 +306,21 @@ async function main() {
   await test('wrapUpstreamMemoryWrite: frozen write throws MM_ACTIVE before fn runs', async () => {
     mmFreeze.setMmFreezeForTests(true);
     let fnRan = false;
-    const fakeSetMemory = async () => { fnRan = true; return { ok: true }; };
-    const wrapped = mmFreeze.wrapUpstreamMemoryWrite(fakeSetMemory, { config: {} }, 'test:setMemory');
+    const fakeSetMemory = async () => {
+      fnRan = true;
+      return { ok: true };
+    };
+    const wrapped = mmFreeze.wrapUpstreamMemoryWrite(
+      fakeSetMemory,
+      { config: {} },
+      'test:setMemory',
+    );
     let err = null;
-    try { await wrapped({ userId: 'u1', key: 'k', value: 'v' }); } catch (e) { err = e; }
+    try {
+      await wrapped({ userId: 'u1', key: 'k', value: 'v' });
+    } catch (e) {
+      err = e;
+    }
     assert(err, 'wrapped write must throw while frozen');
     assert.strictEqual(err.code, 'MM_ACTIVE');
     assert(!fnRan, 'the underlying write must NEVER run while frozen');
@@ -279,12 +331,19 @@ async function main() {
     mmFreeze.setMmFreezeForTests(false); // process-global off
     let fnRan = false;
     const wrapped = mmFreeze.wrapUpstreamMemoryWrite(
-      async () => { fnRan = true; return { ok: true }; },
+      async () => {
+        fnRan = true;
+        return { ok: true };
+      },
       { config: { memory: { mm: { enabled: true } } } },
       'test:reqConfig',
     );
     let err = null;
-    try { await wrapped({}); } catch (e) { err = e; }
+    try {
+      await wrapped({});
+    } catch (e) {
+      err = e;
+    }
     assert(err && err.code === 'MM_ACTIVE', 'req.config flag must freeze the write');
     assert(!fnRan);
   });
@@ -293,7 +352,10 @@ async function main() {
     mmFreeze.setMmFreezeForTests(false);
     let called = null;
     const wrapped = mmFreeze.wrapUpstreamMemoryWrite(
-      async (arg) => { called = arg; return { ok: true, echoed: arg }; },
+      async (arg) => {
+        called = arg;
+        return { ok: true, echoed: arg };
+      },
       { config: {} },
       'test:passthrough',
     );
@@ -323,8 +385,14 @@ async function main() {
   });
 
   console.log(`\n${pass} passed, ${fail} failed`);
-  if (fail) { console.log('failures: ' + failures.join(', ')); process.exit(1); }
+  if (fail) {
+    console.log('failures: ' + failures.join(', '));
+    process.exit(1);
+  }
   process.exit(0);
 }
 
-main().catch((e) => { console.error('FATAL', e); process.exit(1); });
+main().catch((e) => {
+  console.error('FATAL', e);
+  process.exit(1);
+});

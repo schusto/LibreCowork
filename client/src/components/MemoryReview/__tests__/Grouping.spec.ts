@@ -4,6 +4,7 @@
  * total function of its inputs (wg-browser cluster.js contract: same input ->
  * byte-identical partition).
  */
+import type { MMGroupInput, MMRelatedEdge } from '../api';
 import {
   MAX_MEMBERS_DEFAULT,
   MAX_MEMBERS_MAX,
@@ -16,11 +17,12 @@ import {
   subjectKey,
   tokenize,
 } from '../grouping';
-import type { MMGroupInput, MMRelatedEdge } from '../api';
 
 const edge = (to: string, type = 'related'): MMRelatedEdge => ({ type, to });
 
-function input(entries: Array<{ slug: string; seeAlso?: MMRelatedEdge[]; subject?: string }>): MMGroupInput[] {
+function input(
+  entries: Array<{ slug: string; seeAlso?: MMRelatedEdge[]; subject?: string }>,
+): MMGroupInput[] {
   return entries.map((e) => ({ slug: e.slug, subject: e.subject, see_also: e.seeAlso }));
 }
 
@@ -72,11 +74,7 @@ describe('overlapSimilarity (wg-browser hSuggest scoring shape)', () => {
 
 describe('groupPages mode=none', () => {
   it('returns one flat group of every page in input order', () => {
-    const pages = input([
-      { slug: 'b' },
-      { slug: 'a' },
-      { slug: 'c' },
-    ]);
+    const pages = input([{ slug: 'b' }, { slug: 'a' }, { slug: 'c' }]);
     const groups = groupPages(pages, { mode: 'none' });
     expect(groups).toHaveLength(1);
     expect(groups[0].members.map((m) => m.slug)).toEqual(['b', 'a', 'c']);
@@ -132,10 +130,7 @@ describe('groupPages mode=graph (cluster.js component port)', () => {
   });
 
   it('ignores edges to slugs outside the displayed set', () => {
-    const pages = input([
-      { slug: 'alpha', seeAlso: [edge('ghost-page')] },
-      { slug: 'beta' },
-    ]);
+    const pages = input([{ slug: 'alpha', seeAlso: [edge('ghost-page')] }, { slug: 'beta' }]);
     const groups = groupPages(pages, { mode: 'graph' });
     const labels = groups.map((g) => g.label);
     expect(labels).toContain('unlinked');
@@ -166,10 +161,13 @@ describe('groupPages mode=graph (cluster.js component port)', () => {
 
   it('componentKey derives the deterministic component name', () => {
     // Pure helper: union-find over the edge list, name = smallest member.
-    const key = componentKey(['a', 'b', 'c'], [
-      { from: 'b', to: 'a' },
-      { from: 'c', to: 'b' },
-    ]);
+    const key = componentKey(
+      ['a', 'b', 'c'],
+      [
+        { from: 'b', to: 'a' },
+        { from: 'c', to: 'b' },
+      ],
+    );
     expect(key).toBe('a');
   });
 });

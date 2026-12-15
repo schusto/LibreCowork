@@ -101,7 +101,9 @@ function signalFilter(turns, opts = {}) {
   // replaced by their omission markers), not raw text: 3 real sentences
   // amid 75k of pasted logs must still qualify.
   const userChars = userTurns.reduce(
-    (n, t) => n + hygiene.cleanTurn(t.content, opts).trim().length, 0);
+    (n, t) => n + hygiene.cleanTurn(t.content, opts).trim().length,
+    0,
+  );
 
   if (userTurns.length < MIN_USER_TURNS) {
     return { skip: true, reason: `too few user turns (${userTurns.length} < ${MIN_USER_TURNS})` };
@@ -198,9 +200,10 @@ function createIngestAdapter(opts = {}) {
   const msgCollName = options.msgCollection || MSG_COLLECTION;
   const limit = Number.isFinite(options.limit) ? options.limit : 300;
   // MM-101: hard per-turn cap for the shaping step (default 8,000 chars).
-  const maxTurnChars = Number.isFinite(options.maxTurnChars) && options.maxTurnChars > 0
-    ? options.maxTurnChars
-    : hygiene.DEFAULT_MAX_TURN_CHARS;
+  const maxTurnChars =
+    Number.isFinite(options.maxTurnChars) && options.maxTurnChars > 0
+      ? options.maxTurnChars
+      : hygiene.DEFAULT_MAX_TURN_CHARS;
   const hygieneOpts = { maxTurnChars };
 
   const injectedClient = options.mongoClient || null;
@@ -406,7 +409,10 @@ function createIngestAdapter(opts = {}) {
       // MM-101: per-turn hygiene BEFORE the signal filter and the shaping:
       // paste turns and over-cap turns carry their omission marker from here
       // on (filter, model input and batch turns all see cleaned text).
-      const turns = rawTurns.map((t) => ({ ...t, content: hygiene.cleanTurn(t.content, hygieneOpts) }));
+      const turns = rawTurns.map((t) => ({
+        ...t,
+        content: hygiene.cleanTurn(t.content, hygieneOpts),
+      }));
       const filter = signalFilter(turns, hygieneOpts);
       if (filter.skip) continue; // deterministic skip: no model call, no batch
 

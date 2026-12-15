@@ -32,52 +32,78 @@ const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
 // ── fixtures (synthetic, contract-shaped) ───────────────────────────────────
 
 function lessonRow(over) {
-  return Object.assign({
-    id: 'aabbccddeeff',
-    conv: 'conv-2026-0001',
-    date: '2026-12-01',
-    entity: { name: 'example-method', type: 'task-type', slug: 'example-method', scope: 'collaboration' },
-    lesson: 'Example lesson text for synthetic testing.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'assumption',
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'aabbccddeeff',
+      conv: 'conv-2026-0001',
+      date: '2026-12-01',
+      entity: {
+        name: 'example-method',
+        type: 'task-type',
+        slug: 'example-method',
+        scope: 'collaboration',
+      },
+      lesson: 'Example lesson text for synthetic testing.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'assumption',
+    },
+    over || {},
+  );
 }
 
 function bookkeepingRow(over) {
-  return Object.assign({
-    id: 'ff00ff00ff00',
-    kind: 'cooccur',
-    a: 'example-method',
-    b: 'other-method',
-    conv: 'conv-2026-0001',
-    n: 1,
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'ff00ff00ff00',
+      kind: 'cooccur',
+      a: 'example-method',
+      b: 'other-method',
+      conv: 'conv-2026-0001',
+      n: 1,
+    },
+    over || {},
+  );
 }
 
 function page(over) {
-  return Object.assign({
-    slug: 'example-method',
-    name: 'Example Method',
-    scope: 'collaboration',
-    status: 'active',
-    facts: [{ text: 'Example lesson text for synthetic testing.', provenance: { type: 'inferred' } }],
-    see_also: [],
-    sources: 1,
-    fact_count: 1,
-    front_matter: { title: 'Example Method', scope: 'collaboration', links: [] },
-  }, over || {});
+  return Object.assign(
+    {
+      slug: 'example-method',
+      name: 'Example Method',
+      scope: 'collaboration',
+      status: 'active',
+      facts: [
+        { text: 'Example lesson text for synthetic testing.', provenance: { type: 'inferred' } },
+      ],
+      see_also: [],
+      sources: 1,
+      fact_count: 1,
+      front_matter: { title: 'Example Method', scope: 'collaboration', links: [] },
+    },
+    over || {},
+  );
 }
 
 // ── tiny test harness (same shape as core/tests) ────────────────────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 async function throwsAsync(promise, label) {
   let threw = null;
-  try { await promise; } catch (e) { threw = e; }
+  try {
+    await promise;
+  } catch (e) {
+    threw = e;
+  }
   ok(threw, `expected a throw: ${label}`);
   return threw;
 }
@@ -137,7 +163,10 @@ test('isolation: user A rows are invisible to user B (and reverse)', async () =>
   const aGetsB = await s.getRow('user-a', { id: 'abcdef000000' });
   eq(aGetsB, null, 'user A cannot read a row it does not own by id');
   const bSeesA = await s.listRows('user-b', {});
-  ok(bSeesA.every((r) => r.lesson !== 'Example lesson text for synthetic testing.'), 'B never sees A lesson text');
+  ok(
+    bSeesA.every((r) => r.lesson !== 'Example lesson text for synthetic testing.'),
+    'B never sees A lesson text',
+  );
 });
 
 test('idempotent replay: appendRow twice with same (userId,id) is a no-op returning the existing row', async () => {
@@ -145,37 +174,55 @@ test('idempotent replay: appendRow twice with same (userId,id) is a no-op return
   const first = await s.appendRow('user-a', row);
   const second = await s.appendRow('user-a', row);
   eq(second.id, first.id, 'second call returns the existing row');
-  const count = await db.collection('mm_ledger').countDocuments({ userId: 'user-a', id: 'aaaaaa000001' });
+  const count = await db
+    .collection('mm_ledger')
+    .countDocuments({ userId: 'user-a', id: 'aaaaaa000001' });
   eq(count, 1, 'exactly one stored row after replay');
 });
 
 test('different users, same id -> two distinct rows (id space is per-user)', async () => {
   await s.appendRow('user-a', lessonRow({ id: 'aaaaaa000002' }));
   await s.appendRow('user-b', lessonRow({ id: 'aaaaaa000002', lesson: 'B version.' }));
-  const aCount = await db.collection('mm_ledger').countDocuments({ userId: 'user-a', id: 'aaaaaa000002' });
-  const bCount = await db.collection('mm_ledger').countDocuments({ userId: 'user-b', id: 'aaaaaa000002' });
-  eq(aCount, 1); eq(bCount, 1);
+  const aCount = await db
+    .collection('mm_ledger')
+    .countDocuments({ userId: 'user-a', id: 'aaaaaa000002' });
+  const bCount = await db
+    .collection('mm_ledger')
+    .countDocuments({ userId: 'user-b', id: 'aaaaaa000002' });
+  eq(aCount, 1);
+  eq(bCount, 1);
   const aRow = await s.getRow('user-a', { id: 'aaaaaa000002' });
   const bRow = await s.getRow('user-b', { id: 'aaaaaa000002' });
   ok(aRow.lesson !== bRow.lesson, 'the two rows are distinct');
 });
 
 test('listRows filters: kind, lifecycle, since', async () => {
-  await s.appendRow('user-a', lessonRow({ id: 'aaaaaa0000f1', date: '2026-12-01', lifecycle: 'assumption' }));
-  await s.appendRow('user-a', lessonRow({ id: 'aaaaaa0000f2', date: '2026-12-10', lifecycle: 'confirmed' }));
+  await s.appendRow(
+    'user-a',
+    lessonRow({ id: 'aaaaaa0000f1', date: '2026-12-01', lifecycle: 'assumption' }),
+  );
+  await s.appendRow(
+    'user-a',
+    lessonRow({ id: 'aaaaaa0000f2', date: '2026-12-10', lifecycle: 'confirmed' }),
+  );
   await s.appendRow('user-a', bookkeepingRow({ id: 'aaaaaa0000f3' }));
   const lessons = await s.listRows('user-a', { kind: null }); // kind:null -> lesson class only
   ok(lessons.length >= 2 && lessons.every((r) => !r.kind), 'kind filter isolates lesson rows');
   const bk = await s.listRows('user-a', { kind: 'cooccur' });
-  eq(bk.length, 1); eq(bk[0].kind, 'cooccur');
+  eq(bk.length, 1);
+  eq(bk[0].kind, 'cooccur');
   const conf = await s.listRows('user-a', { lifecycle: 'confirmed' });
-  eq(conf.length, 1); eq(conf[0].id, 'aaaaaa0000f2');
+  eq(conf.length, 1);
+  eq(conf[0].id, 'aaaaaa0000f2');
   const since = await s.listRows('user-a', { since: '2026-12-05T00:00:00Z' });
   // since compares date/valid_from; bookkeeping rows carry no date field and
   // cannot be proven "since", so the store excludes them (documented choice).
   ok(since.length >= 1 && since.every((r) => r.date), 'since keeps dated rows only');
   ok(!since.some((r) => r.id === 'aaaaaa0000f1'), 'since excludes the early lesson row');
-  ok(since.some((r) => r.id === 'aaaaaa0000f2'), 'since keeps the later lesson row');
+  ok(
+    since.some((r) => r.id === 'aaaaaa0000f2'),
+    'since keeps the later lesson row',
+  );
 });
 
 test('page upsert replaces; getPage/listPages scoped', async () => {
@@ -217,9 +264,19 @@ test('indexes exist after init: compound (userId,id) + (userId,slug) + query ind
   const pageIdx = await db.collection('mm_pages').indexes();
   const has = (idx, key) => idx.some((i) => JSON.stringify(i.key) === JSON.stringify(key));
   ok(has(ledgerIdx, { userId: 1, id: 1 }), 'ledger (userId,id) index');
-  ok(ledgerIdx.some((i) => (i.unique === true) && JSON.stringify(i.key) === JSON.stringify({ userId: 1, id: 1 })), 'ledger (userId,id) is UNIQUE');
+  ok(
+    ledgerIdx.some(
+      (i) => i.unique === true && JSON.stringify(i.key) === JSON.stringify({ userId: 1, id: 1 }),
+    ),
+    'ledger (userId,id) is UNIQUE',
+  );
   ok(has(pageIdx, { userId: 1, slug: 1 }), 'pages (userId,slug) index');
-  ok(pageIdx.some((i) => (i.unique === true) && JSON.stringify(i.key) === JSON.stringify({ userId: 1, slug: 1 })), 'pages (userId,slug) is UNIQUE');
+  ok(
+    pageIdx.some(
+      (i) => i.unique === true && JSON.stringify(i.key) === JSON.stringify({ userId: 1, slug: 1 }),
+    ),
+    'pages (userId,slug) is UNIQUE',
+  );
   ok(has(ledgerIdx, { userId: 1, kind: 1 }), 'ledger (userId,kind) query index');
   ok(has(ledgerIdx, { userId: 1, lifecycle: 1 }), 'ledger (userId,lifecycle) query index');
 });
@@ -228,7 +285,10 @@ test('indexes exist after init: compound (userId,id) + (userId,slug) + query ind
 
 test('markdown export: one md file per page with front-matter mirror, per-user content', async () => {
   await s.upsertPage('user-a', page({ userId: 'user-a', name: 'Alpha Secret Page' }));
-  await s.upsertPage('user-b', page({ slug: 'beta-secret-page', name: 'Beta Secret Page', userId: 'user-b' }));
+  await s.upsertPage(
+    'user-b',
+    page({ slug: 'beta-secret-page', name: 'Beta Secret Page', userId: 'user-b' }),
+  );
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-b1-export-'));
   const written = await s.exportMarkdown('user-a', { outDir: tmpDir });
   ok(Array.isArray(written) && written.length >= 1, 'exportMarkdown returns written files');
@@ -251,7 +311,11 @@ test('teardown: drop mm_b1_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b1_eval is gone');
   await client.close();
   if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });

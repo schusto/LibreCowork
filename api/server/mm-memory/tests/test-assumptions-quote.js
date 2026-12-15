@@ -54,7 +54,11 @@ Module._resolveFilename = function (request, ...rest) {
   return origResolve.call(this, request, ...rest);
 };
 function fakeExpress() {
-  const router = { routes: [], get: (...a) => router.routes.push(a), post: (...a) => router.routes.push(a) };
+  const router = {
+    routes: [],
+    get: (...a) => router.routes.push(a),
+    post: (...a) => router.routes.push(a),
+  };
   const app = { use: () => app };
   app.Router = () => router;
   return app;
@@ -65,15 +69,32 @@ function realRequireJwtAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
   next();
 }
-function realConfigMiddleware(req, res, next) { req.config = config; next(); }
+function realConfigMiddleware(req, res, next) {
+  req.config = config;
+  next();
+}
 stubModule('express', fakeExpress());
-const MIDDLEWARE_STUB = { requireJwtAuth: realRequireJwtAuth, configMiddleware: realConfigMiddleware };
+const MIDDLEWARE_STUB = {
+  requireJwtAuth: realRequireJwtAuth,
+  configMiddleware: realConfigMiddleware,
+};
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
-const ROUTE_FILE = path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js');
+const ROUTE_FILE = path.resolve(
+  MM_DIR,
+  '..',
+  '..',
+  '..',
+  'api',
+  'server',
+  'routes',
+  'mm-memory.js',
+);
 if (!require('fs').existsSync(ROUTE_FILE)) {
-  console.log('SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes).');
+  console.log(
+    'SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes).',
+  );
   process.exit(0);
 }
 const routeMod = require(ROUTE_FILE);
@@ -88,24 +109,39 @@ for (const entry of router.routes || []) {
 // ── fixtures (synthetic, contract-shaped) ───────────────────────────────────
 
 function assumptionRow(over) {
-  return Object.assign({
-    id: 'aaaaaa0000a1',
-    conv: 'conv-2026-0001',
-    date: '2026-12-02',
-    entity: { name: 'example-person', type: 'person', slug: 'example-person', scope: 'person', subject: 'Example Person' },
-    lesson: 'Example Person prefers morning standups.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'assumption',
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'aaaaaa0000a1',
+      conv: 'conv-2026-0001',
+      date: '2026-12-02',
+      entity: {
+        name: 'example-person',
+        type: 'person',
+        slug: 'example-person',
+        scope: 'person',
+        subject: 'Example Person',
+      },
+      lesson: 'Example Person prefers morning standups.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'assumption',
+    },
+    over || {},
+  );
 }
 
 // ── tiny test harness ───────────────────────────────────────────────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── minimal req/res + full-chain replay ─────────────────────────────────────
 
@@ -115,8 +151,15 @@ function makeRes() {
     statusCode: 200,
     body: null,
     headersSent: false,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; res.headersSent = true; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      res.headersSent = true;
+      return res;
+    },
   };
   return res;
 }
@@ -165,8 +208,23 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
   // second conversation) also carrying the quote.
   const QUOTE = 'Yes, I said the standup should stay at 09:15 sharp.';
   await s.appendRow('user-a', assumptionRow({ id: 'aaaaaa0000a1', quote: QUOTE }));
-  await s.appendRow('user-a', assumptionRow({ id: 'aaaaaa0000a2', lesson: 'Example Person owns a blue bicycle.', conv: 'conv-2026-0002' }));
-  await s.appendRow('user-a', assumptionRow({ id: 'aaaaaa0000a3', lesson: 'Example Person prefers morning standups.', conv: 'conv-2026-0003', quote: QUOTE }));
+  await s.appendRow(
+    'user-a',
+    assumptionRow({
+      id: 'aaaaaa0000a2',
+      lesson: 'Example Person owns a blue bicycle.',
+      conv: 'conv-2026-0002',
+    }),
+  );
+  await s.appendRow(
+    'user-a',
+    assumptionRow({
+      id: 'aaaaaa0000a3',
+      lesson: 'Example Person prefers morning standups.',
+      conv: 'conv-2026-0003',
+      quote: QUOTE,
+    }),
+  );
 });
 
 // ── the quote on the assumptions payload ────────────────────────────────────
@@ -174,7 +232,9 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
 test('ledger row WITH a quote: the assumptions payload carries it verbatim', async () => {
   const res = await callAssumptions({}, { id: 'user-a' });
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
-  const quoted = res.body.assumptions.find((a) => a.text === 'Example Person prefers morning standups.');
+  const quoted = res.body.assumptions.find(
+    (a) => a.text === 'Example Person prefers morning standups.',
+  );
   ok(quoted, 'the quoted assumption is present');
   eq(quoted.quote, 'Yes, I said the standup should stay at 09:15 sharp.', 'quote carried verbatim');
 });
@@ -191,8 +251,24 @@ test('payload shape otherwise unchanged: existing fields intact, recurrence grou
   const res = await callAssumptions({}, { id: 'user-a' });
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}`);
   eq(res.body.total, 2, 'two distinct statements (recurrence grouped)');
-  const entry = res.body.assumptions.find((a) => a.text === 'Example Person prefers morning standups.');
-  for (const field of ['id', 'ids', 'text', 'slug', 'subject', 'scope', 'date', 'conv', 'seen_in', 'sources', 'ready_to_promote', 'reason', 'lifecycle']) {
+  const entry = res.body.assumptions.find(
+    (a) => a.text === 'Example Person prefers morning standups.',
+  );
+  for (const field of [
+    'id',
+    'ids',
+    'text',
+    'slug',
+    'subject',
+    'scope',
+    'date',
+    'conv',
+    'seen_in',
+    'sources',
+    'ready_to_promote',
+    'reason',
+    'lifecycle',
+  ]) {
     ok(field in entry, `field ${field} still present`);
   }
   eq(entry.lifecycle, 'assumption', 'lifecycle unchanged');
@@ -212,7 +288,11 @@ test('teardown: drop mm_b43_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b43_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

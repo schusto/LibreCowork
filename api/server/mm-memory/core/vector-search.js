@@ -30,7 +30,7 @@
 // Degrade-not-throw (zero-dependency doctrine): an embed failure, a missing
 // vector, or an aggregation error yields [] — the semantic leg simply
 // contributes nothing and the keyword leg carries the search.
-"use strict";
+'use strict';
 
 // Cosine similarity in one $reduce pipeline stage. qv is the query vector;
 // each doc's `vector` is dotted with it and divided by the product of the
@@ -38,22 +38,39 @@
 function cosineReduceStage(qv) {
   const dot = {
     $reduce: {
-      input: { $map: { input: { $range: [0, { $size: { $literal: qv } }] }, as: "i", in: { $multiply: [{ $arrayElemAt: [{ $literal: qv }, "$$i"] }, { $arrayElemAt: ["$vector", "$$i"] }] } } },
+      input: {
+        $map: {
+          input: { $range: [0, { $size: { $literal: qv } }] },
+          as: 'i',
+          in: {
+            $multiply: [
+              { $arrayElemAt: [{ $literal: qv }, '$$i'] },
+              { $arrayElemAt: ['$vector', '$$i'] },
+            ],
+          },
+        },
+      },
       initialValue: 0,
-      in: { $add: ["$$value", "$$this"] },
+      in: { $add: ['$$value', '$$this'] },
     },
   };
   const norm = (field) => ({
     $sqrt: {
       $reduce: {
-        input: { $map: { input: { $range: [0, { $size: { $literal: qv } }] }, as: "i", in: { $multiply: [{ $arrayElemAt: [field, "$$i"] }, { $arrayElemAt: [field, "$$i"] }] } } },
+        input: {
+          $map: {
+            input: { $range: [0, { $size: { $literal: qv } }] },
+            as: 'i',
+            in: { $multiply: [{ $arrayElemAt: [field, '$$i'] }, { $arrayElemAt: [field, '$$i'] }] },
+          },
+        },
         initialValue: 0,
-        in: { $add: ["$$value", "$$this"] },
+        in: { $add: ['$$value', '$$this'] },
       },
     },
   });
   const qNorm = norm({ $literal: qv });
-  const dNorm = norm("$vector");
+  const dNorm = norm('$vector');
   return {
     $cond: [
       { $or: [{ $eq: [qNorm, 0] }, { $eq: [dNorm, 0] }] },
@@ -80,24 +97,25 @@ function cosineReduceStage(qv) {
 function createMongoVectorSearch(opts) {
   const options = opts || {};
   const db = options.db;
-  if (!db || typeof db.collection !== "function") {
-    throw new Error("vector-search: a Mongo Database handle (db) is required");
+  if (!db || typeof db.collection !== 'function') {
+    throw new Error('vector-search: a Mongo Database handle (db) is required');
   }
   const embedder = options.embedder;
-  if (!embedder || typeof embedder.embed !== "function") {
-    throw new Error("vector-search: an embedder with .embed(text) is required");
+  if (!embedder || typeof embedder.embed !== 'function') {
+    throw new Error('vector-search: an embedder with .embed(text) is required');
   }
-  const collectionName = options.collection || "mm_embeddings";
+  const collectionName = options.collection || 'mm_embeddings';
 
   async function query(queryText, limit, ctx) {
     const c = ctx || {};
     const lim = Number.isInteger(limit) && limit >= 1 ? Math.min(limit, 50) : 10;
-    if (typeof queryText !== "string" || !queryText.trim()) return [];
+    if (typeof queryText !== 'string' || !queryText.trim()) return [];
     // Per-call embedder override (tests inject a deterministic embedder for
     // constructed-vector geometry; production never passes it).
-    const override = c.embedderOverride && typeof c.embedderOverride.embed === "function"
-      ? c.embedderOverride
-      : null;
+    const override =
+      c.embedderOverride && typeof c.embedderOverride.embed === 'function'
+        ? c.embedderOverride
+        : null;
     const embedFn = override ? override.embed.bind(override) : embedder.embed.bind(embedder);
     // The override's model defines which stored vectors are comparable;
     // without it the configured embedder's model does.
@@ -119,18 +137,22 @@ function createMongoVectorSearch(opts) {
         { $sort: { similarity: -1, slug: 1 } }, // stable tie-break by slug
         { $limit: lim },
       ];
-      const rows = await db.collection(collectionName).aggregate(pipeline, { allowDiskUse: false }).toArray();
+      const rows = await db
+        .collection(collectionName)
+        .aggregate(pipeline, { allowDiskUse: false })
+        .toArray();
       return rows
-        .filter((r) => r && typeof r.slug === "string" && Number.isFinite(r.similarity))
+        .filter((r) => r && typeof r.slug === 'string' && Number.isFinite(r.similarity))
         .map((r) => ({ id: r.slug, score: r.similarity }));
     } catch (e) {
-      if (process.env.MM_VECTOR_DEBUG) console.error('[vector-search] aggregation failed:', e.message);
+      if (process.env.MM_VECTOR_DEBUG)
+        console.error('[vector-search] aggregation failed:', e.message);
       return []; // aggregation failure degrades, never throws
     }
   }
 
   function status() {
-    const s = typeof embedder.status === "function" ? embedder.status() : {};
+    const s = typeof embedder.status === 'function' ? embedder.status() : {};
     return Object.assign({ collection: collectionName }, s);
   }
 

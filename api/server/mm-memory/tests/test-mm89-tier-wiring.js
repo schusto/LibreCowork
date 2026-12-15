@@ -92,13 +92,21 @@ const USER_QUOTE = 'no, always read the ledger before you edit any export';
 const transportStub = {
   calls: [],
   async call(req) {
-    transportStub.calls.push({ tier: req.tier, model: req.model, input: String(req.input || ''), messages: req.messages || null });
+    transportStub.calls.push({
+      tier: req.tier,
+      model: req.model,
+      input: String(req.input || ''),
+      messages: req.messages || null,
+    });
     if (req.tier === 'extraction') {
       return {
         verdict: {
           verdict: 'ok',
           proposals: [
-            { lesson: 'Synthetic extraction lesson: align on the contract before schema changes.', kind: 'fact' },
+            {
+              lesson: 'Synthetic extraction lesson: align on the contract before schema changes.',
+              kind: 'fact',
+            },
           ],
         },
         usage: { input_tokens: 100, output_tokens: 40 },
@@ -109,15 +117,24 @@ const transportStub = {
         verdict: {
           verdict: 'ok',
           proposals: [
-            { lesson: 'Synthetic moment lesson: read the ledger before editing the export.', quote: USER_QUOTE },
-            { lesson: 'Synthetic moment lesson two: the ledger is the source of truth for replays.', quote: USER_QUOTE },
+            {
+              lesson: 'Synthetic moment lesson: read the ledger before editing the export.',
+              quote: USER_QUOTE,
+            },
+            {
+              lesson: 'Synthetic moment lesson two: the ledger is the source of truth for replays.',
+              quote: USER_QUOTE,
+            },
           ],
         },
         usage: { input_tokens: 50, output_tokens: 20 },
       };
     }
     if (req.tier === 'baseline') {
-      return { verdict: { verdict: 'ok', proposals: ['concrete'] }, usage: { input_tokens: 20, output_tokens: 2 } };
+      return {
+        verdict: { verdict: 'ok', proposals: ['concrete'] },
+        usage: { input_tokens: 20, output_tokens: 2 },
+      };
     }
     if (req.tier === 'distill') {
       // Fold contract: every input lesson must be covered by some output.
@@ -158,7 +175,11 @@ const transportStub = {
           sections: {
             extraction: {
               proposals: [
-                { lesson: 'Synthetic extraction lesson: align on the contract before schema changes.', kind: 'fact' },
+                {
+                  lesson:
+                    'Synthetic extraction lesson: align on the contract before schema changes.',
+                  kind: 'fact',
+                },
               ],
             },
             personal: {
@@ -327,9 +348,9 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
   console.log(`DBS BEFORE: ${JSON.stringify(dbsBefore)}`);
 
   evalDb = client.db(DB_NAME);
-  await evalDb.collection('conversations').insertOne(
-    convoDoc(USER_A, 'mm89-conv-1', 'Synthetic tier-wiring conversation', ts(7)),
-  );
+  await evalDb
+    .collection('conversations')
+    .insertOne(convoDoc(USER_A, 'mm89-conv-1', 'Synthetic tier-wiring conversation', ts(7)));
   await evalDb.collection('messages').insertMany(convMessages('mm89-conv-1'));
 
   // The route's env-driven construction: everything points at the eval db.
@@ -388,10 +409,22 @@ test('transport received per-tier model ids: configured distill wins, others def
   // MM-104 (D3): extraction+personal are carried by the combined tier, so the
   // combined tier defaults to extractionModel and no separate extraction or
   // personal call is made.
-  eq(modelsByTier.combined, 'synthetic-extraction-model', 'combined tier defaults to extractionModel (MM-104)');
+  eq(
+    modelsByTier.combined,
+    'synthetic-extraction-model',
+    'combined tier defaults to extractionModel (MM-104)',
+  );
   eq(modelsByTier.moment, 'synthetic-extraction-model', 'moment tier defaults to extractionModel');
-  eq(modelsByTier.baseline, 'synthetic-extraction-model', 'baseline tier defaults to extractionModel');
-  eq(modelsByTier.distill, 'synthetic-distill-model', 'distill tier carries its configured model id');
+  eq(
+    modelsByTier.baseline,
+    'synthetic-extraction-model',
+    'baseline tier defaults to extractionModel',
+  );
+  eq(
+    modelsByTier.distill,
+    'synthetic-distill-model',
+    'distill tier carries its configured model id',
+  );
   eq(modelsByTier.extraction, undefined, 'no separate extraction call under combined routing');
   eq(modelsByTier.personal, undefined, 'no separate personal call under combined routing');
 });
@@ -434,10 +467,13 @@ test('per-tier prompt correctness: each tier call carries its own instructions',
     combinedCalls.every((c) => Array.isArray(c.messages) && c.messages.length >= 2),
     'the combined call carries prebuilt messages',
   );
-  const combinedSystem = combinedCalls[0].messages.find((m) => m.role === 'system') || { content: '' };
+  const combinedSystem = combinedCalls[0].messages.find((m) => m.role === 'system') || {
+    content: '',
+  };
   const combinedUser = combinedCalls[0].messages.find((m) => m.role === 'user') || { content: '' };
   ok(
-    /EXTRACTION INSTRUCTIONS/.test(combinedSystem.content) && /PERSONAL INSTRUCTIONS/.test(combinedSystem.content),
+    /EXTRACTION INSTRUCTIONS/.test(combinedSystem.content) &&
+      /PERSONAL INSTRUCTIONS/.test(combinedSystem.content),
     `the combined system message carries BOTH instruction sections: ${String(combinedSystem.content).slice(0, 200)}`,
   );
   ok(/Transcript/.test(combinedUser.content), 'the combined user message carries the transcript');

@@ -31,7 +31,7 @@ const Module = require('module');
 function loadYaml() {
   try {
     return require('js-yaml');
-  } catch (e) {
+  } catch (_e) {
     return require('/Users/erik/proj/cowork/LibreCowork/node_modules/js-yaml');
   }
 }
@@ -64,14 +64,19 @@ function resolveConfig(opts = {}) {
       warnings.push(`WARNING: ${configPath} parsed to a non-object; falling back to env config.`);
     }
   } catch (e) {
-    warnings.push(`WARNING: could not read config ${configPath} (${e.message}); falling back to env config.`);
+    warnings.push(
+      `WARNING: could not read config ${configPath} (${e.message}); falling back to env config.`,
+    );
   }
   const mm = yamlOk && appConfig.memory && appConfig.memory.mm ? appConfig.memory.mm : null;
   if (yamlOk && !mm) {
-    warnings.push(`WARNING: ${configPath} has no memory.mm block; falling back to env config. This run may differ from production.`);
+    warnings.push(
+      `WARNING: ${configPath} has no memory.mm block; falling back to env config. This run may differ from production.`,
+    );
   }
   if (!mm) {
-    for (const w of warnings) console.error(w + ' (source: env — config may DIFFER from production)');
+    for (const w of warnings)
+      console.error(w + ' (source: env — config may DIFFER from production)');
     return { mm: {}, appConfig: yamlOk ? appConfig : {}, source: 'env', warnings };
   }
   return { mm, appConfig, source: 'yaml', warnings };
@@ -85,7 +90,10 @@ function resolveConfig(opts = {}) {
 // (same pattern as tests/test-mm89-tier-wiring.js).
 function loadRoute() {
   const stub = { requireJwtAuth: () => {}, configMiddleware: () => {} };
-  const stubbedIds = new Set(['~/server/middleware', path.resolve(__dirname, '..', '..', 'middleware.js')]);
+  const stubbedIds = new Set([
+    '~/server/middleware',
+    path.resolve(__dirname, '..', '..', 'middleware.js'),
+  ]);
   for (const id of stubbedIds) {
     const m = new Module();
     m.id = m.filename = id;
@@ -123,8 +131,9 @@ async function buildStore(mm) {
   await store.connect();
   await Promise.race([
     store.init(),
-    new Promise((_, reject) => setTimeout(
-      () => reject(new Error('store.init() timed out after 15s')), 15000).unref()),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('store.init() timed out after 15s')), 15000).unref(),
+    ),
   ]);
   return store;
 }
@@ -140,8 +149,14 @@ function printTierReport(modelLayer, mm) {
     for (const k of ['extractionBaseUrl', 'extractionModel']) {
       if (mm[k]) names.push(`${k}=set`);
     }
-    const tiers = (mm.tiers && typeof mm.tiers === 'object') ? mm.tiers : {};
-    for (const t of ['momentModel', 'distillModel', 'baselineModel', 'personalModel', 'linkJudgeModel']) {
+    const tiers = mm.tiers && typeof mm.tiers === 'object' ? mm.tiers : {};
+    for (const t of [
+      'momentModel',
+      'distillModel',
+      'baselineModel',
+      'personalModel',
+      'linkJudgeModel',
+    ]) {
       if (tiers[t]) names.push(`${t}=${tiers[t]}`);
     }
     models = names.length ? names.join(' ') : 'default tier model (no per-tier overrides)';
@@ -168,9 +183,13 @@ function computeVerdict(summary) {
 
 function printVerdict(summary) {
   const v = computeVerdict(summary);
-  console.error(`[mm-admin] verdict: llmCalls=${v.llmCalls} disabledCalls=${v.disabledCalls} phases=[${v.phases.join(',')}] tiersLive=${v.tiersLive}`);
+  console.error(
+    `[mm-admin] verdict: llmCalls=${v.llmCalls} disabledCalls=${v.disabledCalls} phases=[${v.phases.join(',')}] tiersLive=${v.tiersLive}`,
+  );
   if (v.disabledCalls > 0) {
-    console.error(`[mm-admin] WARNING: ${v.disabledCalls} disabled call(s) — tiers may not be live (check memory.mm.tiers / extraction config). Exiting 0; the operator judges.`);
+    console.error(
+      `[mm-admin] WARNING: ${v.disabledCalls} disabled call(s) — tiers may not be live (check memory.mm.tiers / extraction config). Exiting 0; the operator judges.`,
+    );
   }
   return v;
 }
@@ -209,9 +228,11 @@ function withProgressLogging(modelLayer) {
   const original = modelLayer.call;
   const loggedCall = async function (tier, req) {
     const n = ++stats.callCount;
-    const input = (req && req.input != null) ? String(req.input) : '';
+    const input = req && req.input != null ? String(req.input) : '';
     const model = (req && req.model) || (tier && tier.model) || '-';
-    console.error(`[mm-admin] call #${n} phase=${tier || '-'} model=${model} inputChars=${input.length}`);
+    console.error(
+      `[mm-admin] call #${n} phase=${tier || '-'} model=${model} inputChars=${input.length}`,
+    );
     const t0 = Date.now();
     // `this` semantics: bind to the wrapped layer itself (the object callers
     // hold), not the spread copy that happens to invoke this function.
@@ -220,10 +241,13 @@ function withProgressLogging(modelLayer) {
     const verdictName = (result && result.verdict && result.verdict.verdict) || '-';
     const cached = !!(result && result.cached);
     const usage = (result && result.usage) || null;
-    const usageStr = (usage && usage.input_tokens != null && usage.output_tokens != null)
-      ? `${usage.input_tokens}/${usage.output_tokens}`
-      : '-';
-    console.error(`[mm-admin] call #${n} done in ${secs}s verdict=${verdictName} cached=${cached} usage=${usageStr}`);
+    const usageStr =
+      usage && usage.input_tokens != null && usage.output_tokens != null
+        ? `${usage.input_tokens}/${usage.output_tokens}`
+        : '-';
+    console.error(
+      `[mm-admin] call #${n} done in ${secs}s verdict=${verdictName} cached=${cached} usage=${usageStr}`,
+    );
     return result;
   };
   return {
@@ -245,11 +269,18 @@ async function ingestRun(flags) {
   // Heartbeat: every 60s, one stderr line so silence never means "dead".
   // unref'd => never keeps the loop alive on its own; cleared in finally.
   const heartbeat = setInterval(() => {
-    console.error(`[mm-admin] still running, elapsed=${Math.round((Date.now() - startedAt) / 1000)}s, calls completed=${stats.callCount}`);
+    console.error(
+      `[mm-admin] still running, elapsed=${Math.round((Date.now() - startedAt) / 1000)}s, calls completed=${stats.callCount}`,
+    );
   }, 60000);
   heartbeat.unref();
   try {
-    const stack = route.buildIngestionStack({ mmCfg: cfg.mm, store, modelLayer, appConfig: cfg.appConfig });
+    const stack = route.buildIngestionStack({
+      mmCfg: cfg.mm,
+      store,
+      modelLayer,
+      appConfig: cfg.appConfig,
+    });
     await stack.promptStore.init(); // fail loud; the builder's own init is fire-and-forget
     const summary = await stack.loop.runPass(flags.user ? { userId: flags.user } : {});
     console.log(JSON.stringify(summary, null, 2));
@@ -267,7 +298,7 @@ async function costOverview() {
   const route = loadRoute();
   const { createCostAggregator, rebuildMoney } = require('../product-b/cost-events.js');
   const costCfg = (cfg.mm && cfg.mm.cost) || {};
-  const prices = (costCfg.prices && typeof costCfg.prices === 'object') ? costCfg.prices : {};
+  const prices = costCfg.prices && typeof costCfg.prices === 'object' ? costCfg.prices : {};
   const store = await buildStore(cfg.mm);
   try {
     const agg = createCostAggregator({ store, prices });
@@ -278,10 +309,19 @@ async function costOverview() {
     let rebuildProjection = null;
     try {
       const modelLayer = route.buildModelLayer(cfg.mm, cfg.appConfig);
-      const stack = route.buildIngestionStack({ mmCfg: cfg.mm, store, modelLayer, appConfig: cfg.appConfig });
+      const stack = route.buildIngestionStack({
+        mmCfg: cfg.mm,
+        store,
+        modelLayer,
+        appConfig: cfg.appConfig,
+      });
       await stack.promptStore.init();
       const { createRebuild } = require('../product-b/rebuild.js');
-      const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../product-b/ingest-passes.js');
+      const {
+        createAgentImprovementPass,
+        createPersonalLearningPass,
+        runDistillSubPass,
+      } = require('../product-b/ingest-passes.js');
       const passesCfg = (cfg.mm && cfg.mm.ingest && cfg.mm.ingest.passes) || {};
       const runner = createRebuild({
         store,
@@ -299,14 +339,24 @@ async function costOverview() {
       });
       const userIds = await runner.listUserIds();
       const plans = [];
-      for (const uid of userIds) plans.push((await runner.estimate({ userId: uid, scope: 'user' })).plan);
-      const totals = plans.reduce((acc, p) => ({
-        conversations: acc.conversations + p.conversations,
-        estimated_new_calls: acc.estimated_new_calls + p.estimated_new_calls,
-        estimated_input_tokens: acc.estimated_input_tokens + p.estimated_tokens.input,
-        estimated_output_tokens: acc.estimated_output_tokens + p.estimated_tokens.output,
-        estimated_total_tokens: acc.estimated_total_tokens + p.estimated_tokens.total,
-      }), { conversations: 0, estimated_new_calls: 0, estimated_input_tokens: 0, estimated_output_tokens: 0, estimated_total_tokens: 0 });
+      for (const uid of userIds)
+        plans.push((await runner.estimate({ userId: uid, scope: 'user' })).plan);
+      const totals = plans.reduce(
+        (acc, p) => ({
+          conversations: acc.conversations + p.conversations,
+          estimated_new_calls: acc.estimated_new_calls + p.estimated_new_calls,
+          estimated_input_tokens: acc.estimated_input_tokens + p.estimated_tokens.input,
+          estimated_output_tokens: acc.estimated_output_tokens + p.estimated_tokens.output,
+          estimated_total_tokens: acc.estimated_total_tokens + p.estimated_tokens.total,
+        }),
+        {
+          conversations: 0,
+          estimated_new_calls: 0,
+          estimated_input_tokens: 0,
+          estimated_output_tokens: 0,
+          estimated_total_tokens: 0,
+        },
+      );
       rebuildProjection = {
         scope: 'all',
         users: plans.length,
@@ -327,11 +377,17 @@ async function costOverview() {
       intervalHours: cfg.mm && cfg.mm.ingest && cfg.mm.ingest.intervalHours,
       rebuildProjection,
     });
-    console.log(JSON.stringify({
-      ...overview,
-      pricesConfigured: Object.keys(prices).length > 0,
-      note: 'actual = persisted per-run snapshots (mm_cost_events); projection.nightly = last nightly run x cadence; projection.rebuild = the { mode: "estimate" } plan path. Money computed at read time from memory.mm.cost.prices.',
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          ...overview,
+          pricesConfigured: Object.keys(prices).length > 0,
+          note: 'actual = persisted per-run snapshots (mm_cost_events); projection.nightly = last nightly run x cadence; projection.rebuild = the { mode: "estimate" } plan path. Money computed at read time from memory.mm.cost.prices.',
+        },
+        null,
+        2,
+      ),
+    );
   } finally {
     await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
   }
@@ -401,7 +457,9 @@ async function main(argv = process.argv.slice(2)) {
     // (unref'd timer => never keeps the loop alive on its own.)
     const hardStopMs = resolveHardStopMs(flags);
     const hardStop = setTimeout(() => {
-      console.error(`[mm-admin] fatal: hard stop after ${Math.round(hardStopMs / 1000)}s — run still in progress? raise --timeout <ms> or check the model endpoint`);
+      console.error(
+        `[mm-admin] fatal: hard stop after ${Math.round(hardStopMs / 1000)}s — run still in progress? raise --timeout <ms> or check the model endpoint`,
+      );
       process.exit(1);
     }, hardStopMs);
     hardStop.unref();
@@ -416,15 +474,24 @@ async function main(argv = process.argv.slice(2)) {
   process.exitCode = 2;
 }
 
-module.exports = { resolveConfig, computeVerdict, printVerdict, resolveHardStopMs, withProgressLogging, main };
+module.exports = {
+  resolveConfig,
+  computeVerdict,
+  printVerdict,
+  resolveHardStopMs,
+  withProgressLogging,
+  main,
+};
 
 if (require.main === module) {
-  main().then(() => {
-    // Explicit exit so lingering driver handles cannot keep the CLI alive,
-    // but NEVER clobber a usage-error exit code set via process.exitCode.
-    process.exit(process.exitCode || 0);
-  }).catch((e) => {
-    console.error('[mm-admin] fatal:', e && e.message ? e.message : e);
-    process.exit(1);
-  });
+  main()
+    .then(() => {
+      // Explicit exit so lingering driver handles cannot keep the CLI alive,
+      // but NEVER clobber a usage-error exit code set via process.exitCode.
+      process.exit(process.exitCode || 0);
+    })
+    .catch((e) => {
+      console.error('[mm-admin] fatal:', e && e.message ? e.message : e);
+      process.exit(1);
+    });
 }

@@ -68,7 +68,8 @@ function loadTierConfig() {
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      throw new Error('not an object');
     return parsed;
   } catch (_) {
     return {}; // malformed config degrades, never throws
@@ -76,7 +77,9 @@ function loadTierConfig() {
 }
 
 /** The tier config as the layer sees it (env JSON MEMORY_MODEL_TIERS). */
-function MEMORY_MODEL_TIERS() { return loadTierConfig(); }
+function MEMORY_MODEL_TIERS() {
+  return loadTierConfig();
+}
 
 // ── Default deterministic input shaping ──────────────────────────────────────
 /**
@@ -85,7 +88,9 @@ function MEMORY_MODEL_TIERS() { return loadTierConfig(); }
  * pattern generalized) via the `shape` option.
  */
 function defaultShape(input) {
-  return String(input == null ? '' : input).replace(/\s+/g, ' ').trim();
+  return String(input == null ? '' : input)
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 // Deterministic signal filter: inputs shorter than this carry too little signal
@@ -113,16 +118,23 @@ function memoKey(tier, shaped, promptHash) {
 function memoryCache() {
   const map = new Map();
   return {
-    async get(key) { return map.has(key) ? map.get(key) : null; },
-    async set(key, value) { map.set(key, value); },
+    async get(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    async set(key, value) {
+      map.set(key, value);
+    },
   };
 }
 
 // ── Cost meter ───────────────────────────────────────────────────────────────
 function createMeter() {
-  let llmCalls = 0, disabledCalls = 0, skippedCalls = 0, cacheHits = 0;
-  const byPhase = new Map();   // tier -> { calls, inputTokens, outputTokens }
-  const byUser = new Map();    // userId -> { calls, inputTokens, outputTokens }
+  let llmCalls = 0,
+    disabledCalls = 0,
+    skippedCalls = 0,
+    cacheHits = 0;
+  const byPhase = new Map(); // tier -> { calls, inputTokens, outputTokens }
+  const byUser = new Map(); // userId -> { calls, inputTokens, outputTokens }
 
   function bucket(map, key) {
     if (!map.has(key)) map.set(key, { calls: 0, inputTokens: 0, outputTokens: 0 });
@@ -132,17 +144,21 @@ function createMeter() {
     llmCalls++;
     const b = bucket(byPhase, phase);
     b.calls++;
-    const u = (usage && typeof usage === 'object') ? usage : {};
+    const u = usage && typeof usage === 'object' ? usage : {};
     const it = Number(u.input_tokens) || 0;
     const ot = Number(u.output_tokens) || 0;
-    b.inputTokens += it; b.outputTokens += ot;
+    b.inputTokens += it;
+    b.outputTokens += ot;
     if (userId != null && userId !== '') {
       const ub = bucket(byUser, String(userId));
-      ub.calls++; ub.inputTokens += it; ub.outputTokens += ot;
+      ub.calls++;
+      ub.inputTokens += it;
+      ub.outputTokens += ot;
     }
   }
   function snapshot() {
-    const phase = {}, user = {};
+    const phase = {},
+      user = {};
     for (const [k, v] of byPhase) phase[k] = { ...v };
     for (const [k, v] of byUser) user[k] = { ...v };
     return { llmCalls, disabledCalls, skippedCalls, cacheHits, byPhase: phase, byUser: user };
@@ -150,14 +166,27 @@ function createMeter() {
   function resetRun() {
     // Fresh bucket maps: a post-reset snapshot reports empty byPhase/byUser
     // (products read byPhase[tier] defensively; a missing phase means zero).
-    llmCalls = 0; disabledCalls = 0; skippedCalls = 0; cacheHits = 0;
-    byPhase.clear(); byUser.clear();
+    llmCalls = 0;
+    disabledCalls = 0;
+    skippedCalls = 0;
+    cacheHits = 0;
+    byPhase.clear();
+    byUser.clear();
   }
-  return { record, snapshot, resetRun,
+  return {
+    record,
+    snapshot,
+    resetRun,
     _counters: {
-      disabled: () => { disabledCalls++; },
-      skipped: () => { skippedCalls++; },
-      hit: () => { cacheHits++; },
+      disabled: () => {
+        disabledCalls++;
+      },
+      skipped: () => {
+        skippedCalls++;
+      },
+      hit: () => {
+        cacheHits++;
+      },
     },
   };
 }
@@ -194,18 +223,35 @@ function createMeter() {
  * layer.meter -> { snapshot(), resetRun() } cost meter.
  */
 function createModelLayer(layerOptions = {}) {
-  const opts = (layerOptions && typeof layerOptions === 'object') ? layerOptions : {};
-  const transport = (opts.transport && typeof opts.transport.call === 'function') ? opts.transport : null;
-  const tiers = (opts.tiers && typeof opts.tiers === 'object' && !Array.isArray(opts.tiers))
-    ? opts.tiers : loadTierConfig();
-  const cache = (opts.cache && typeof opts.cache.get === 'function' && typeof opts.cache.set === 'function')
-    ? opts.cache : memoryCache();
+  const opts = layerOptions && typeof layerOptions === 'object' ? layerOptions : {};
+  const transport =
+    opts.transport && typeof opts.transport.call === 'function' ? opts.transport : null;
+  const tiers =
+    opts.tiers && typeof opts.tiers === 'object' && !Array.isArray(opts.tiers)
+      ? opts.tiers
+      : loadTierConfig();
+  const cache =
+    opts.cache && typeof opts.cache.get === 'function' && typeof opts.cache.set === 'function'
+      ? opts.cache
+      : memoryCache();
   const shape = typeof opts.shape === 'function' ? opts.shape : defaultShape;
-  const minLen = Number.isFinite(opts.minShapedLength) ? opts.minShapedLength : DEFAULT_MIN_SHAPED_LENGTH;
+  const minLen = Number.isFinite(opts.minShapedLength)
+    ? opts.minShapedLength
+    : DEFAULT_MIN_SHAPED_LENGTH;
   const meter = createMeter();
 
-  const DISABLED = () => ({ verdict: 'disabled', disabled: true, reason: 'no model transport configured (zero-LLM mode)', proposals: [] });
-  const SKIPPED = () => ({ verdict: 'skipped', skipped: true, reason: `shaped input shorter than ${minLen} chars (deterministic signal filter)`, proposals: [] });
+  const DISABLED = () => ({
+    verdict: 'disabled',
+    disabled: true,
+    reason: 'no model transport configured (zero-LLM mode)',
+    proposals: [],
+  });
+  const SKIPPED = () => ({
+    verdict: 'skipped',
+    skipped: true,
+    reason: `shaped input shorter than ${minLen} chars (deterministic signal filter)`,
+    proposals: [],
+  });
 
   async function call(tier, req = {}) {
     const input = req && req.input;
@@ -214,7 +260,8 @@ function createModelLayer(layerOptions = {}) {
     // Optional prompt identity (MM-38): a promptHash joins the memo key, or a
     // promptText is hashed here (sha256 hex, same as the prompt store's
     // promptHash()). Absent => the key is exactly the pre-MM-38 construction.
-    let promptHash = req && typeof req.promptHash === 'string' && req.promptHash ? req.promptHash : null;
+    let promptHash =
+      req && typeof req.promptHash === 'string' && req.promptHash ? req.promptHash : null;
     if (!promptHash && req && typeof req.promptText === 'string' && req.promptText.length > 0) {
       promptHash = crypto.createHash('sha256').update(req.promptText).digest('hex');
     }
@@ -241,7 +288,11 @@ function createModelLayer(layerOptions = {}) {
     const probeRead = req.__mm104RetryProbe === true;
     let hit = null;
     if (!probeRead) {
-      try { hit = await cache.get(key); } catch (_) { hit = null; } // cache failure degrades to a miss
+      try {
+        hit = await cache.get(key);
+      } catch (_) {
+        hit = null;
+      } // cache failure degrades to a miss
     }
     if (hit && typeof hit === 'object' && hit.verdict) {
       meter._counters.hit();
@@ -262,10 +313,15 @@ function createModelLayer(layerOptions = {}) {
       // A transport failure must not abort the run: degrade to a disabled
       // verdict. The meter shows the attempt, never a silent success.
       meter._counters.disabled();
-      return { verdict: { ...DISABLED(), reason: 'transport call failed (degraded, not thrown)' }, cached: false, key };
+      return {
+        verdict: { ...DISABLED(), reason: 'transport call failed (degraded, not thrown)' },
+        cached: false,
+        key,
+      };
     }
 
-    const verdict = (result && typeof result === 'object' && result.verdict) ? result.verdict : DISABLED();
+    const verdict =
+      result && typeof result === 'object' && result.verdict ? result.verdict : DISABLED();
     meter.record(tier, result && result.usage, userId);
     // MM-104 (D8): a disabled verdict produced by the COMBINED tier's retry
     // probe is NOT cached. The retry already spent the one immediate attempt
@@ -275,7 +331,11 @@ function createModelLayer(layerOptions = {}) {
     // every other tier's disabled verdict, caches exactly as before.
     const skipCache = verdict && verdict.disabled === true && req.__mm104RetryProbe === true;
     if (!skipCache) {
-      try { await cache.set(key, { verdict }); } catch (_) { /* cache failure degrades, never throws */ }
+      try {
+        await cache.set(key, { verdict });
+      } catch (_) {
+        /* cache failure degrades, never throws */
+      }
     }
     return { verdict, cached: false, key };
   }

@@ -52,7 +52,8 @@ function mmFreezeGuard(req, res, next) {
   if (isMmFreezeActive() || (mm && mm.enabled === true)) {
     return res.status(409).json({
       error: 'MM_ACTIVE',
-      message: 'Upstream memory writes are frozen: the MM memory store is the source of truth while the MM module is enabled. Existing memories remain readable.',
+      message:
+        'Upstream memory writes are frozen: the MM memory store is the source of truth while the MM module is enabled. Existing memories remain readable.',
     });
   }
   next();
@@ -445,21 +446,27 @@ router.patch('/:key', mmFreezeGuard, updateMemoryMiddleware, async (req, res) =>
  * Deletes a memory entry for the authenticated user.
  * Returns 200 and { deleted: true } when successful.
  */
-router.delete('/:key', mmFreezeGuard, checkMemoryDelete, validateDeletedAgentPartition, async (req, res) => {
-  const { key } = req.params;
-  const agentId = getMemoryAgentIdParam(req.query.agentId);
+router.delete(
+  '/:key',
+  mmFreezeGuard,
+  checkMemoryDelete,
+  validateDeletedAgentPartition,
+  async (req, res) => {
+    const { key } = req.params;
+    const agentId = getMemoryAgentIdParam(req.query.agentId);
 
-  try {
-    const result = await deleteMemory({ userId: req.user.id, key, agentId });
+    try {
+      const result = await deleteMemory({ userId: req.user.id, key, agentId });
 
-    if (!result.ok) {
-      return res.status(404).json({ error: 'Memory not found.' });
+      if (!result.ok) {
+        return res.status(404).json({ error: 'Memory not found.' });
+      }
+
+      res.json({ deleted: true });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
     }
-
-    res.json({ deleted: true });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
+  },
+);
 
 module.exports = router;

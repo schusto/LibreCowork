@@ -21,7 +21,8 @@ const DEFAULT_MAX_TURN_CHARS = 8000; // hard per-turn cap; configurable per adap
 // Terminal prompt markers at line start: "erik@host:~$", "$ ", "# ".
 const PROMPT_LINE = /^[^\s@]{1,64}@[^\s@]{1,128}[:$#]|^\$ |^# /;
 // docker/kubectl/npm log-line patterns.
-const TOOL_LOG_LINE = /^\s*(docker|kubectl|npm|yarn|pnpm|git|systemctl|journalctl)\b|^\s*{"level":"|^\s*\{"kind":"Pod"|^\s*NAME\s+READY\s+STATUS|^\s*CONTAINER\s+ID\s+/;
+const TOOL_LOG_LINE =
+  /^\s*(docker|kubectl|npm|yarn|pnpm|git|systemctl|journalctl)\b|^\s*{"level":"|^\s*\{"kind":"Pod"|^\s*NAME\s+READY\s+STATUS|^\s*CONTAINER\s+ID\s+/;
 
 function pasteMarker(n) {
   return `[user pasted terminal output: ${n} chars, omitted]`;
@@ -59,9 +60,10 @@ function isPastedOutput(text) {
  * with the same omission semantics. Returns the cleaned text.
  */
 function cleanTurn(text, opts = {}) {
-  const cap = Number.isFinite(opts.maxTurnChars) && opts.maxTurnChars > 0
-    ? opts.maxTurnChars
-    : DEFAULT_MAX_TURN_CHARS;
+  const cap =
+    Number.isFinite(opts.maxTurnChars) && opts.maxTurnChars > 0
+      ? opts.maxTurnChars
+      : DEFAULT_MAX_TURN_CHARS;
   const raw = String(text == null ? '' : text);
   if (isPastedOutput(raw)) return pasteMarker(raw.length);
   if (raw.length > cap) return `${truncMarker(cap, raw.length)} ${raw.slice(0, cap)}`;

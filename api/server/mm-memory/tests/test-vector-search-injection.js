@@ -41,36 +41,56 @@ const U1 = 'aaaaaaaaaaaaaaaa';
 
 // ── fixtures (synthetic) ────────────────────────────────────────────────────
 function page(over) {
-  return Object.assign({
-    slug: 'alpha-team',
-    name: 'Alpha Team',
-    scope: 'collaboration',
-    status: 'active',
-    facts: [{ text: 'Alpha team prefers short planning sessions.', provenance: { type: 'inferred' } }],
-    see_also: [],
-    sources: 1,
-    fact_count: 1,
-    front_matter: { title: 'Alpha Team', scope: 'collaboration', links: [] },
-  }, over || {});
+  return Object.assign(
+    {
+      slug: 'alpha-team',
+      name: 'Alpha Team',
+      scope: 'collaboration',
+      status: 'active',
+      facts: [
+        { text: 'Alpha team prefers short planning sessions.', provenance: { type: 'inferred' } },
+      ],
+      see_also: [],
+      sources: 1,
+      fact_count: 1,
+      front_matter: { title: 'Alpha Team', scope: 'collaboration', links: [] },
+    },
+    over || {},
+  );
 }
 function lessonRow(over) {
-  return Object.assign({
-    id: 'e68a00000069',
-    conv: 'conv-2026-0069',
-    date: '2026-12-16',
-    entity: { name: 'Alpha Team', type: 'project', slug: 'alpha-team', scope: 'collaboration', keywords: ['planning'] },
-    lesson: 'Alpha team prefers short planning sessions.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'confirmed',
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'e68a00000069',
+      conv: 'conv-2026-0069',
+      date: '2026-12-16',
+      entity: {
+        name: 'Alpha Team',
+        type: 'project',
+        slug: 'alpha-team',
+        scope: 'collaboration',
+        keywords: ['planning'],
+      },
+      lesson: 'Alpha team prefers short planning sessions.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'confirmed',
+    },
+    over || {},
+  );
 }
 
 // ── harness ─────────────────────────────────────────────────────────────────
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── local stub endpoint (never the live one) ────────────────────────────────
 const crypto = require('crypto');
@@ -79,28 +99,39 @@ const fakeEmbed = (t) => {
   return [h[0] / 255, h[1] / 255, h[2] / 255];
 };
 const FAKE_MODEL = 'fake-embed-inj-v1';
-let stubServer = null, stubPort = null;
+let stubServer = null,
+  stubPort = null;
 function startStubServer() {
   return new Promise((resolve, reject) => {
     stubServer = http.createServer((req, res) => {
       let body = '';
-      req.on('data', (c) => { body += c; });
+      req.on('data', (c) => {
+        body += c;
+      });
       req.on('end', () => {
         const parsed = JSON.parse(body || '{}');
         const texts = Array.isArray(parsed.input) ? parsed.input : [parsed.input];
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({
-          data: texts.map((t, i) => ({ object: 'embedding', index: i, embedding: fakeEmbed(t) })),
-          model: parsed.model || FAKE_MODEL,
-        }));
+        res.end(
+          JSON.stringify({
+            data: texts.map((t, i) => ({ object: 'embedding', index: i, embedding: fakeEmbed(t) })),
+            model: parsed.model || FAKE_MODEL,
+          }),
+        );
       });
     });
     stubServer.once('error', reject);
-    stubServer.listen(0, '127.0.0.1', () => { stubPort = stubServer.address().port; resolve(stubPort); });
+    stubServer.listen(0, '127.0.0.1', () => {
+      stubPort = stubServer.address().port;
+      resolve(stubPort);
+    });
   });
 }
 
-let client, db, s, dbsBefore = [];
+let client,
+  db,
+  s,
+  dbsBefore = [];
 
 // buildTools returns the MCP tool table ({name, handler}[]); the search
 // handler is the server-level entry into search_work_graph.
@@ -129,15 +160,33 @@ test('connect, record db list BEFORE, seed isolated db', async () => {
 test('createSemanticLeg: config absent -> null (nothing constructed)', () => {
   eq(embeddingsMod.createSemanticLeg({ db }), null, 'no appConfig -> null');
   eq(embeddingsMod.createSemanticLeg({ db, appConfig: {} }), null, 'empty config -> null');
-  eq(embeddingsMod.createSemanticLeg({ db, appConfig: { memory: { mm: {} } } }), null, 'mm without embeddings -> null');
+  eq(
+    embeddingsMod.createSemanticLeg({ db, appConfig: { memory: { mm: {} } } }),
+    null,
+    'mm without embeddings -> null',
+  );
 });
 
 test('createSemanticLeg: toggle off / missing -> null even with a URL configured', () => {
-  const cfgOn = { memory: { mm: { embeddings: { enabled: true, baseUrl: 'http://127.0.0.1:1/v1/embeddings' } } } };
-  eq(embeddingsMod.createSemanticLeg({ db, appConfig: cfgOn }) !== null, true, 'enabled -> constructed');
-  const cfgOff = { memory: { mm: { embeddings: { enabled: false, baseUrl: 'http://127.0.0.1:1/v1/embeddings' } } } };
-  eq(embeddingsMod.createSemanticLeg({ db, appConfig: cfgOff }), null, 'enabled:false -> null (DEFAULT OFF doctrine)');
-  const cfgAbsent = { memory: { mm: { embeddings: { baseUrl: 'http://127.0.0.1:1/v1/embeddings' } } } };
+  const cfgOn = {
+    memory: { mm: { embeddings: { enabled: true, baseUrl: 'http://127.0.0.1:1/v1/embeddings' } } },
+  };
+  eq(
+    embeddingsMod.createSemanticLeg({ db, appConfig: cfgOn }) !== null,
+    true,
+    'enabled -> constructed',
+  );
+  const cfgOff = {
+    memory: { mm: { embeddings: { enabled: false, baseUrl: 'http://127.0.0.1:1/v1/embeddings' } } },
+  };
+  eq(
+    embeddingsMod.createSemanticLeg({ db, appConfig: cfgOff }),
+    null,
+    'enabled:false -> null (DEFAULT OFF doctrine)',
+  );
+  const cfgAbsent = {
+    memory: { mm: { embeddings: { baseUrl: 'http://127.0.0.1:1/v1/embeddings' } } },
+  };
   eq(embeddingsMod.createSemanticLeg({ db, appConfig: cfgAbsent }), null, 'no enabled key -> null');
 });
 
@@ -146,7 +195,10 @@ test('createSemanticLeg: bad db handle -> null, logged, never throws', () => {
   let leg = null;
   const origErr = process.stderr.write;
   let logged = '';
-  process.stderr.write = (s) => { logged += s; return true; };
+  process.stderr.write = (s) => {
+    logged += s;
+    return true;
+  };
   try {
     leg = embeddingsMod.createSemanticLeg({ db: null, appConfig: cfg });
   } finally {
@@ -162,21 +214,47 @@ test('unreachable embed URL: leg constructed, search keyword-only, no throw, fla
   // Port 1: nothing listens. Construction must NOT probe the endpoint (that
   // would make startup depend on the embedder); the failure surfaces per
   // query and degrades.
-  const cfg = { memory: { mm: { embeddings: { enabled: true, model: FAKE_MODEL, baseUrl: 'http://127.0.0.1:1/v1/embeddings' } } } };
+  const cfg = {
+    memory: {
+      mm: {
+        embeddings: {
+          enabled: true,
+          model: FAKE_MODEL,
+          baseUrl: 'http://127.0.0.1:1/v1/embeddings',
+        },
+      },
+    },
+  };
   const leg = embeddingsMod.createSemanticLeg({ db, appConfig: cfg });
   ok(leg, 'leg constructed despite the unreachable endpoint');
-  const table = mcpServer.buildTools(s, async () => U1, () => { throw new Error('no conv db'); }, () => leg);
+  const table = mcpServer.buildTools(
+    s,
+    async () => U1,
+    () => {
+      throw new Error('no conv db');
+    },
+    () => leg,
+  );
   const res = await searchHandler(table)({ query: 'planning sessions' });
   eq(res.semantic_search_enabled, false, 'flag reports the degraded semantic leg');
   ok(res.hits.length >= 1, 'keyword leg still works');
-  ok(res.hits.every((h) => h.matched_via === 'keyword'), 'every hit is keyword-only');
+  ok(
+    res.hits.every((h) => h.matched_via === 'keyword'),
+    'every hit is keyword-only',
+  );
 });
 
 test('mcp-server buildTools: no factory + MM_EMBEDDINGS_ENABLED unset -> keyword-only, no throw', async () => {
   const saved = process.env.MM_EMBEDDINGS_ENABLED;
   delete process.env.MM_EMBEDDINGS_ENABLED;
   try {
-    const table = mcpServer.buildTools(s, async () => U1, () => { throw new Error('no conv db'); });
+    const table = mcpServer.buildTools(
+      s,
+      async () => U1,
+      () => {
+        throw new Error('no conv db');
+      },
+    );
     const res = await searchHandler(table)({ query: 'planning sessions' });
     eq(res.semantic_search_enabled, false, 'default OFF: no semantic leg');
     ok(res.hits.length >= 1, 'keyword leg works');
@@ -189,7 +267,17 @@ test('mcp-server buildTools: no factory + MM_EMBEDDINGS_ENABLED unset -> keyword
 
 test('reachable stub: semantic leg live end-to-end through buildTools', async () => {
   await startStubServer();
-  const cfg = { memory: { mm: { embeddings: { enabled: true, model: FAKE_MODEL, baseUrl: `http://127.0.0.1:${stubPort}/v1/embeddings` } } } };
+  const cfg = {
+    memory: {
+      mm: {
+        embeddings: {
+          enabled: true,
+          model: FAKE_MODEL,
+          baseUrl: `http://127.0.0.1:${stubPort}/v1/embeddings`,
+        },
+      },
+    },
+  };
   const leg = embeddingsMod.createSemanticLeg({ db, appConfig: cfg });
   ok(leg, 'leg constructed');
   eq(leg.status().constructed, true, 'status reports construction');
@@ -198,10 +286,20 @@ test('reachable stub: semantic leg live end-to-end through buildTools', async ()
   // semantic leg contributing.
   const p = await s.getPage(U1, { slug: 'alpha-team' });
   await leg.embedder.upsertPage(U1, p);
-  const table = mcpServer.buildTools(s, async () => U1, () => { throw new Error('no conv db'); }, () => leg);
+  const table = mcpServer.buildTools(
+    s,
+    async () => U1,
+    () => {
+      throw new Error('no conv db');
+    },
+    () => leg,
+  );
   const res = await searchHandler(table)({ query: 'planning sessions', limit: 5 });
   ok(res.hits.length >= 1, 'hits returned');
-  ok(res.hits.some((h) => h.slug === 'alpha-team'), 'the embedded page surfaces');
+  ok(
+    res.hits.some((h) => h.slug === 'alpha-team'),
+    'the embedded page surfaces',
+  );
   // The query embedding is hash-arbitrary, so the semantic leg may or may not
   // contribute for THIS query; what is binding is that the leg ran (no throw,
   // flag reflects actual contribution) and the keyword leg carried the page.
@@ -215,7 +313,11 @@ test('teardown: drop mm_b68_eval, close stub, print db list AFTER', async () => 
   if (stubServer) await new Promise((r) => stubServer.close(r));
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b68_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

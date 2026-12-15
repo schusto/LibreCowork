@@ -31,7 +31,7 @@ const Module = require('module');
 const MM_DIR = path.resolve(__dirname, '..');
 const PRODUCT_B_DIR = path.resolve(MM_DIR, 'product-b');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
-const lifecycle = require(path.join(MM_DIR, 'core', 'lifecycle.js'));
+const _lifecycle = require(path.join(MM_DIR, 'core', 'lifecycle.js'));
 
 const DB_NAME = 'mm_b54_eval'; // isolated test db, never anything else
 const DB_GUARD = /^mm_b54_eval/;
@@ -56,7 +56,11 @@ Module._resolveFilename = function (request, ...rest) {
   return origResolve.call(this, request, ...rest);
 };
 function fakeExpress() {
-  const router = { routes: [], get: (...a) => router.routes.push(a), post: (...a) => router.routes.push(a) };
+  const router = {
+    routes: [],
+    get: (...a) => router.routes.push(a),
+    post: (...a) => router.routes.push(a),
+  };
   const app = { use: () => app };
   app.Router = () => router;
   return app;
@@ -67,15 +71,32 @@ function realRequireJwtAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
   next();
 }
-function realConfigMiddleware(req, res, next) { req.config = config; next(); }
+function realConfigMiddleware(req, res, next) {
+  req.config = config;
+  next();
+}
 stubModule('express', fakeExpress());
-const MIDDLEWARE_STUB = { requireJwtAuth: realRequireJwtAuth, configMiddleware: realConfigMiddleware };
+const MIDDLEWARE_STUB = {
+  requireJwtAuth: realRequireJwtAuth,
+  configMiddleware: realConfigMiddleware,
+};
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
-const ROUTE_FILE = path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js');
+const ROUTE_FILE = path.resolve(
+  MM_DIR,
+  '..',
+  '..',
+  '..',
+  'api',
+  'server',
+  'routes',
+  'mm-memory.js',
+);
 if (!require('fs').existsSync(ROUTE_FILE)) {
-  console.log('SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes).');
+  console.log(
+    'SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes).',
+  );
   process.exit(0);
 }
 const routeMod = require(ROUTE_FILE);
@@ -90,25 +111,40 @@ for (const entry of router.routes || []) {
 // ── fixtures (synthetic, contract-shaped, neutral names only) ───────────────
 
 function lessonRow(over) {
-  return Object.assign({
-    id: 'aaaaaa0000a1',
-    conv: 'conv-2026-0001',
-    date: '2026-12-02',
-    entity: { name: 'widget', type: 'person', slug: 'alpha-page', scope: 'person', subject: 'widget' },
-    lesson: 'alpha lesson',
-    provenance: { type: 'user' },
-    lifecycle: 'confirmed',
-    attested: true,
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'aaaaaa0000a1',
+      conv: 'conv-2026-0001',
+      date: '2026-12-02',
+      entity: {
+        name: 'widget',
+        type: 'person',
+        slug: 'alpha-page',
+        scope: 'person',
+        subject: 'widget',
+      },
+      lesson: 'alpha lesson',
+      provenance: { type: 'user' },
+      lifecycle: 'confirmed',
+      attested: true,
+    },
+    over || {},
+  );
 }
 
 // ── tiny test harness ───────────────────────────────────────────────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── minimal req/res + full-chain replay ─────────────────────────────────────
 
@@ -118,8 +154,15 @@ function makeRes() {
     statusCode: 200,
     body: null,
     headersSent: false,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; res.headersSent = true; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      res.headersSent = true;
+      return res;
+    },
   };
   return res;
 }
@@ -185,9 +228,49 @@ test('setup: connect, drop db, print db list BEFORE, seed isolated db', async ()
   await s.init();
   // U1: confirmed row R1 (alpha lesson, attested) + identical-lesson sibling
   // R2 in another conversation. U2: unrelated row R3.
-  await s.appendRow('user-u1', lessonRow({ id: 'aaaaaa00000a1', lesson: 'alpha lesson', entity: { name: 'widget-page', type: 'person', slug: 'alpha-page', scope: 'person', subject: 'widget' } }));
-  await s.appendRow('user-u1', lessonRow({ id: 'aaaaaa00000a2', lesson: 'alpha lesson', conv: 'conv-2026-0002', entity: { name: 'widget-page', type: 'person', slug: 'alpha-page', scope: 'person', subject: 'widget' } }));
-  await s.appendRow('user-u2', lessonRow({ id: 'aaaaaa00000a3', lesson: 'beta lesson', entity: { name: 'gadget', type: 'person', slug: 'beta-page', scope: 'person', subject: 'gadget' } }));
+  await s.appendRow(
+    'user-u1',
+    lessonRow({
+      id: 'aaaaaa00000a1',
+      lesson: 'alpha lesson',
+      entity: {
+        name: 'widget-page',
+        type: 'person',
+        slug: 'alpha-page',
+        scope: 'person',
+        subject: 'widget',
+      },
+    }),
+  );
+  await s.appendRow(
+    'user-u1',
+    lessonRow({
+      id: 'aaaaaa00000a2',
+      lesson: 'alpha lesson',
+      conv: 'conv-2026-0002',
+      entity: {
+        name: 'widget-page',
+        type: 'person',
+        slug: 'alpha-page',
+        scope: 'person',
+        subject: 'widget',
+      },
+    }),
+  );
+  await s.appendRow(
+    'user-u2',
+    lessonRow({
+      id: 'aaaaaa00000a3',
+      lesson: 'beta lesson',
+      entity: {
+        name: 'gadget',
+        type: 'person',
+        slug: 'beta-page',
+        scope: 'person',
+        subject: 'gadget',
+      },
+    }),
+  );
 });
 
 // ── move: per-row refile + slug relocation ──────────────────────────────────
@@ -195,7 +278,10 @@ test('setup: connect, drop db, print db list BEFORE, seed isolated db', async ()
 let cloneId = null;
 
 test('move: R1 -> "Beta Page" tombstones R1, clone lands on beta-page confirmed, sibling R2 untouched, both pages republish', async () => {
-  const res = await callResolve({ id: 'aaaaaa00000a1', decision: 'move', title: 'Beta Page' }, { id: 'user-u1' });
+  const res = await callResolve(
+    { id: 'aaaaaa00000a1', decision: 'move', title: 'Beta Page' },
+    { id: 'user-u1' },
+  );
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
   eq(res.body.outcome.refiled, 'aaaaaa00000a1', 'outcome names the refiled (source) row');
   eq(res.body.outcome.moved_to, 'beta-page', 'outcome.moved_to names the target slug');
@@ -204,15 +290,28 @@ test('move: R1 -> "Beta Page" tombstones R1, clone lands on beta-page confirmed,
   const old = rowsU1.find((r) => r.id === 'aaaaaa00000a1');
   ok(old, 'source row still stored (append-only ledger)');
   eq(old.lifecycle, 'tombstone', 'source row tombstoned');
-  ok(String(old.reason || '').startsWith('moved to:'), `relocation marker on reason: ${old.reason}`);
+  ok(
+    String(old.reason || '').startsWith('moved to:'),
+    `relocation marker on reason: ${old.reason}`,
+  );
   ok(old.invalid_at, 'invalid_at stamped on the tombstone');
 
-  const clone = rowsU1.find((r) => r.id !== 'aaaaaa00000a1' && r.lesson === 'alpha lesson' && r.lifecycle !== 'tombstone' && r.id !== 'aaaaaa00000a2');
+  const clone = rowsU1.find(
+    (r) =>
+      r.id !== 'aaaaaa00000a1' &&
+      r.lesson === 'alpha lesson' &&
+      r.lifecycle !== 'tombstone' &&
+      r.id !== 'aaaaaa00000a2',
+  );
   ok(clone, 'a moved clone exists');
   cloneId = clone.id;
   eq(clone.entity.slug, 'beta-page', 'clone re-slugged to the target page');
   eq(clone.entity.subject, 'Beta Page', 'clone subject is the target title');
-  eq(clone.lifecycle, 'confirmed', 'attestation carried over: the move revives a confirmed fact as confirmed');
+  eq(
+    clone.lifecycle,
+    'confirmed',
+    'attestation carried over: the move revives a confirmed fact as confirmed',
+  );
   eq(clone.attested, true, 'attestation flag carried');
 
   // Doctrine: the recurrence sibling with the IDENTICAL lesson is untouched.
@@ -233,12 +332,18 @@ test('move: R1 -> "Beta Page" tombstones R1, clone lands on beta-page confirmed,
   const srcLiveAlphaRows = (srcPage.body.rows || []).filter(
     (r) => r.kind === undefined && r.lesson === 'alpha lesson' && r.lifecycle !== 'tombstone',
   );
-  eq(srcLiveAlphaRows.map((r) => r.id), ['aaaaaa00000a2'],
-    'source page keeps only the untouched sibling as a live alpha row');
+  eq(
+    srcLiveAlphaRows.map((r) => r.id),
+    ['aaaaaa00000a2'],
+    'source page keeps only the untouched sibling as a live alpha row',
+  );
   const tgtPage = await callPage('beta-page', { id: 'user-u1' });
   eq(tgtPage.statusCode, 200, `target page fetch 200: ${JSON.stringify(tgtPage.body)}`);
   const tgtLive = (tgtPage.body.page.facts || []).filter((f) => f.lifecycle !== 'tombstone');
-  ok(tgtLive.some((f) => f.text === 'alpha lesson'), 'target page lists the moved fact');
+  ok(
+    tgtLive.some((f) => f.text === 'alpha lesson'),
+    'target page lists the moved fact',
+  );
 
   // U2 untouched.
   const rowsU2 = await s.listRows('user-u2', {});
@@ -249,7 +354,10 @@ test('move: R1 -> "Beta Page" tombstones R1, clone lands on beta-page confirmed,
 // ── reject: exactly one row ─────────────────────────────────────────────────
 
 test('reject targets exactly one row: R2 tombstoned with fact_reject audit; clone and U2 row untouched', async () => {
-  const res = await callResolve({ id: 'aaaaaa00000a2', decision: 'reject', reason: 'wrong' }, { id: 'user-u1' });
+  const res = await callResolve(
+    { id: 'aaaaaa00000a2', decision: 'reject', reason: 'wrong' },
+    { id: 'user-u1' },
+  );
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
   eq(res.body.outcome.tombstoned, 'aaaaaa00000a2', 'decision names the tombstoned row');
 
@@ -272,7 +380,10 @@ test('reject targets exactly one row: R2 tombstoned with fact_reject audit; clon
 
 test('correct (=supersede wording) lands the newer wording: old row tombstoned, fresh row per attestation discipline', async () => {
   ok(cloneId, 'clone id known from the move test');
-  const res = await callResolve({ id: cloneId, decision: 'correct', new_text: 'alpha lesson v2' }, { id: 'user-u1' });
+  const res = await callResolve(
+    { id: cloneId, decision: 'correct', new_text: 'alpha lesson v2' },
+    { id: 'user-u1' },
+  );
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
   eq(res.body.outcome.corrected, cloneId, 'decision names the corrected row');
   ok(res.body.outcome.new_row_id, 'outcome.new_row_id present');
@@ -288,12 +399,18 @@ test('correct (=supersede wording) lands the newer wording: old row tombstoned, 
   // Attestation discipline (contract §4.4): attestation.type=attested
   // requires a VERIFIED verbatim quote; without one the correction lands as
   // an assumption (provenance user), never falsely stamped attested.
-  eq(fresh.lifecycle, 'assumption', 'unquoted correction lands assumption (attestation discipline)');
+  eq(
+    fresh.lifecycle,
+    'assumption',
+    'unquoted correction lands assumption (attestation discipline)',
+  );
   ok(fresh.attested !== true, 'no attested flag without a verified quote');
   // The fresh row inherits the source row's provenance (doCorrect clones the
   // row and only overwrites provenance when attested).
-  ok(fresh.provenance && typeof fresh.provenance.type === 'string',
-    'fresh row carries a provenance type');
+  ok(
+    fresh.provenance && typeof fresh.provenance.type === 'string',
+    'fresh row carries a provenance type',
+  );
 });
 
 // ── error mapping ───────────────────────────────────────────────────────────
@@ -312,24 +429,54 @@ test('move without title is rejected 400 (title is required, like refile)', asyn
 // ── confirm fan-out survives the change ─────────────────────────────────────
 
 test('confirm fan-out for identical statements still works: two assumption rows promote together', async () => {
-  await s.appendRow('user-u1', lessonRow({
-    id: 'aaaaaa00000b1', lesson: 'gamma lesson', conv: 'conv-2026-0011',
-    entity: { name: 'widget', type: 'person', slug: 'gamma-page', scope: 'person', subject: 'widget' },
-    lifecycle: 'assumption', provenance: { type: 'inferred' },
-  }));
-  await s.appendRow('user-u1', lessonRow({
-    id: 'aaaaaa00000b2', lesson: 'gamma lesson', conv: 'conv-2026-0012',
-    entity: { name: 'widget', type: 'person', slug: 'gamma-page', scope: 'person', subject: 'widget' },
-    lifecycle: 'assumption', provenance: { type: 'inferred' },
-  }));
+  await s.appendRow(
+    'user-u1',
+    lessonRow({
+      id: 'aaaaaa00000b1',
+      lesson: 'gamma lesson',
+      conv: 'conv-2026-0011',
+      entity: {
+        name: 'widget',
+        type: 'person',
+        slug: 'gamma-page',
+        scope: 'person',
+        subject: 'widget',
+      },
+      lifecycle: 'assumption',
+      provenance: { type: 'inferred' },
+    }),
+  );
+  await s.appendRow(
+    'user-u1',
+    lessonRow({
+      id: 'aaaaaa00000b2',
+      lesson: 'gamma lesson',
+      conv: 'conv-2026-0012',
+      entity: {
+        name: 'widget',
+        type: 'person',
+        slug: 'gamma-page',
+        scope: 'person',
+        subject: 'widget',
+      },
+      lifecycle: 'assumption',
+      provenance: { type: 'inferred' },
+    }),
+  );
   const res = await callResolve({ id: 'aaaaaa00000b1', decision: 'confirm' }, { id: 'user-u1' });
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
   eq(res.body.outcome.promoted, true, 'two-source rule promotes');
-  ok(Array.isArray(res.body.outcome.promoted_ids) && res.body.outcome.promoted_ids.length === 2,
-    `promoted_ids has both rows: ${JSON.stringify(res.body.outcome.promoted_ids)}`);
+  ok(
+    Array.isArray(res.body.outcome.promoted_ids) && res.body.outcome.promoted_ids.length === 2,
+    `promoted_ids has both rows: ${JSON.stringify(res.body.outcome.promoted_ids)}`,
+  );
   const rowsU1 = await s.listRows('user-u1', {});
   eq(rowsU1.find((r) => r.id === 'aaaaaa00000b1').lifecycle, 'confirmed', 'row 1 promoted');
-  eq(rowsU1.find((r) => r.id === 'aaaaaa00000b2').lifecycle, 'confirmed', 'identical-lesson sibling promoted');
+  eq(
+    rowsU1.find((r) => r.id === 'aaaaaa00000b2').lifecycle,
+    'confirmed',
+    'identical-lesson sibling promoted',
+  );
 });
 
 // ── teardown ────────────────────────────────────────────────────────────────
@@ -338,7 +485,11 @@ test('teardown: drop mm_b54_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b54_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

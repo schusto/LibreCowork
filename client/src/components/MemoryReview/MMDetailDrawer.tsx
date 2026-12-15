@@ -123,7 +123,7 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
               <Button
                 size="sm"
                 variant="outline"
-                className="border-border-medium"
+                className=""
                 disabled={busy}
                 onClick={() => resolve('confirm')}
               >
@@ -132,7 +132,7 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
               <Button
                 size="sm"
                 variant="outline"
-                className="border-border-medium"
+                className=""
                 disabled={busy}
                 onClick={() => resolve('reject')}
               >
@@ -141,7 +141,7 @@ export default function MMDetailDrawer({ slug, onClose }: { slug: string; onClos
               <Button
                 size="sm"
                 variant="outline"
-                className="border-border-medium"
+                className=""
                 disabled={busy}
                 onClick={() => setCorrecting((v) => !v)}
               >

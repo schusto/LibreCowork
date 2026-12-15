@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, ExternalLink } from 'lucide-react';
-import { Button, Spinner } from '@librechat/client';
-import { useLocalize } from '~/hooks';
 import { useNavigate } from 'react-router-dom';
+import { Button, Spinner } from '@librechat/client';
+import { AlertCircle, ExternalLink } from 'lucide-react';
 import ConfigRegion from './ConfigRegion';
+import { useLocalize } from '~/hooks';
 import { mmState } from './api';
 
 /**
@@ -101,7 +101,7 @@ export default function MMSidePanel() {
           <p className="text-text-secondary text-sm">
             {localize('com_ui_mm_review_disabled_body')}
           </p>
-          <Button variant="outline" size="sm" className="border-border-medium" onClick={probe}>
+          <Button variant="outline" size="sm" className="" onClick={probe}>
             {localize('com_ui_mm_review_retry')}
           </Button>
           {openFullReview}

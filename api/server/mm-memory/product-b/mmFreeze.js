@@ -10,7 +10,7 @@
 'use strict';
 
 let mmEnabledProcessGlobal = false;
-let loggerWarned = false;
+let _loggerWarned = false;
 
 function log(...args) {
   try {
@@ -27,7 +27,9 @@ function log(...args) {
 function setMmFreezeFromConfig(appConfig) {
   const mm = appConfig && appConfig.memory && appConfig.memory.mm;
   mmEnabledProcessGlobal = !!(mm && mm.enabled === true);
-  log(`[mm-freeze] upstream memory writes ${mmEnabledProcessGlobal ? 'FROZEN (MM_ACTIVE)' : 'active (MM off)'}`);
+  log(
+    `[mm-freeze] upstream memory writes ${mmEnabledProcessGlobal ? 'FROZEN (MM_ACTIVE)' : 'active (MM off)'}`,
+  );
 }
 
 function isMmFreezeActive() {
@@ -54,7 +56,7 @@ function wrapUpstreamMemoryWrite(fn, req, site) {
     if (frozen) {
       const err = new Error(
         `MM_ACTIVE: upstream memory writes are frozen while the MM memory module is enabled (${site || 'upstream'}); ` +
-        'the MM store is the source of truth. Upstream reads remain allowed.',
+          'the MM store is the source of truth. Upstream reads remain allowed.',
       );
       err.code = 'MM_ACTIVE';
       throw err;
@@ -63,4 +65,9 @@ function wrapUpstreamMemoryWrite(fn, req, site) {
   };
 }
 
-module.exports = { setMmFreezeFromConfig, isMmFreezeActive, setMmFreezeForTests, wrapUpstreamMemoryWrite };
+module.exports = {
+  setMmFreezeFromConfig,
+  isMmFreezeActive,
+  setMmFreezeForTests,
+  wrapUpstreamMemoryWrite,
+};

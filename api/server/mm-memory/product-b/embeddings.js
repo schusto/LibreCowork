@@ -27,14 +27,15 @@
 //
 // Scale note: see core/vector-search.js for the query-side ceiling; this
 // module's writes are O(1) per page regardless of scale.
-"use strict";
+'use strict';
 
-const DEFAULT_MODEL = "nomic-ai/nomic-embed-text-v1.5";
-const DEFAULT_BASE_URL = process.env.MM_EMBED_URL ||
+const DEFAULT_MODEL = 'nomic-ai/nomic-embed-text-v1.5';
+const DEFAULT_BASE_URL =
+  process.env.MM_EMBED_URL ||
   process.env.EMBED_URL ||
-  "http://host.docker.internal:9000/v1/embeddings";
+  'http://host.docker.internal:9000/v1/embeddings';
 const DEFAULT_TIMEOUT_MS = 10000;
-const EMBED_COLLECTION = "mm_embeddings";
+const EMBED_COLLECTION = 'mm_embeddings';
 // The reference embedder (nomic-embed-text) truncates well beyond this; the
 // cap only protects against pathological page sizes.
 const MAX_TEXT_CHARS = 8000;
@@ -63,37 +64,42 @@ const MAX_TEXT_CHARS = 8000;
 function createEmbeddingStore(opts) {
   const options = opts || {};
   const db = options.db;
-  if (!db || typeof db.collection !== "function") {
-    throw new Error("embeddings: a Mongo Database handle (db) is required");
+  if (!db || typeof db.collection !== 'function') {
+    throw new Error('embeddings: a Mongo Database handle (db) is required');
   }
   const enabled = options.enabled === true; // DEFAULT OFF: embedding costs calls
-  const model = typeof options.model === "string" && options.model ? options.model : DEFAULT_MODEL;
-  const baseUrl = typeof options.baseUrl === "string" && options.baseUrl ? options.baseUrl : DEFAULT_BASE_URL;
-  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
-    ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
+  const model = typeof options.model === 'string' && options.model ? options.model : DEFAULT_MODEL;
+  const baseUrl =
+    typeof options.baseUrl === 'string' && options.baseUrl ? options.baseUrl : DEFAULT_BASE_URL;
+  const timeoutMs =
+    Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TIMEOUT_MS;
 
   let indexed = false;
   async function coll() {
     const c = db.collection(EMBED_COLLECTION);
     if (!indexed) {
       // Idempotent: the unique key IS the idempotency mechanism.
-      await c.createIndexes([{ key: { userId: 1, slug: 1 }, name: "userId_slug_unique", unique: true }]);
+      await c.createIndexes([
+        { key: { userId: 1, slug: 1 }, name: 'userId_slug_unique', unique: true },
+      ]);
       indexed = true;
     }
     return c;
   }
 
   function status() {
-    return { enabled, model, state: enabled ? "ready" : "disabled" };
+    return { enabled, model, state: enabled ? 'ready' : 'disabled' };
   }
 
   /** The canonical embedded text for a page (documented above). */
   function pageText(page) {
     const p = page || {};
     const facts = (p.facts || [])
-      .filter((f) => f && f.lifecycle !== "tombstone" && typeof f.text === "string")
+      .filter((f) => f && f.lifecycle !== 'tombstone' && typeof f.text === 'string')
       .map((f) => f.text);
-    return [p.name, p.subject, ...facts].filter(Boolean).join("\n").slice(0, MAX_TEXT_CHARS);
+    return [p.name, p.subject, ...facts].filter(Boolean).join('\n').slice(0, MAX_TEXT_CHARS);
   }
 
   /**
@@ -103,7 +109,9 @@ function createEmbeddingStore(opts) {
    */
   async function embed(text) {
     if (!enabled) {
-      throw new Error("embeddings: the embedding store is disabled (memory.mm.embeddings.enabled is not true)");
+      throw new Error(
+        'embeddings: the embedding store is disabled (memory.mm.embeddings.enabled is not true)',
+      );
     }
     const body = JSON.stringify({ input: [String(text)], model });
     const controller = new AbortController();
@@ -111,8 +119,8 @@ function createEmbeddingStore(opts) {
     let res;
     try {
       res = await fetch(baseUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
         body,
         signal: controller.signal,
       });
@@ -125,7 +133,9 @@ function createEmbeddingStore(opts) {
     const result = await res.json();
     const vec = result && result.data && result.data[0] && result.data[0].embedding;
     if (!Array.isArray(vec) || !vec.length) {
-      throw new Error(`embeddings: unexpected endpoint response shape (${JSON.stringify(result).slice(0, 200)})`);
+      throw new Error(
+        `embeddings: unexpected endpoint response shape (${JSON.stringify(result).slice(0, 200)})`,
+      );
     }
     return vec;
   }
@@ -136,18 +146,28 @@ function createEmbeddingStore(opts) {
    * REPLACES the doc, never duplicates it.
    */
   async function upsertPage(userId, page) {
-    if (typeof userId !== "string" || !userId) {
-      throw new Error("embeddings: upsertPage requires a userId");
+    if (typeof userId !== 'string' || !userId) {
+      throw new Error('embeddings: upsertPage requires a userId');
     }
-    if (!page || typeof page.slug !== "string" || !page.slug) {
-      throw new Error("embeddings: upsertPage requires a page with a slug");
+    if (!page || typeof page.slug !== 'string' || !page.slug) {
+      throw new Error('embeddings: upsertPage requires a page with a slug');
     }
     const text = pageText(page);
     const vector = await embed(text);
     const c = await coll();
     await c.updateOne(
       { userId, slug: page.slug },
-      { $set: { userId, slug: page.slug, model, dim: vector.length, vector, text, updated: new Date().toISOString() } },
+      {
+        $set: {
+          userId,
+          slug: page.slug,
+          model,
+          dim: vector.length,
+          vector,
+          text,
+          updated: new Date().toISOString(),
+        },
+      },
       { upsert: true },
     );
     return { slug: page.slug, text, vector };
@@ -241,12 +261,25 @@ function createSemanticLeg(opts) {
     return {
       vectorSearch,
       embedder,
-      status: () => ({ constructed: true, embedder: embedder.status(), adapter: vectorSearch.status() }),
+      status: () => ({
+        constructed: true,
+        embedder: embedder.status(),
+        adapter: vectorSearch.status(),
+      }),
     };
   } catch (e) {
-    process.stderr.write(`[mm-memory] semantic leg not constructed (${e.message}); search stays keyword-only\n`);
+    process.stderr.write(
+      `[mm-memory] semantic leg not constructed (${e.message}); search stays keyword-only\n`,
+    );
     return null;
   }
 }
 
-module.exports = { createEmbeddingStore, resolveEmbeddingsConfig, createSemanticLeg, DEFAULT_MODEL, DEFAULT_BASE_URL, EMBED_COLLECTION };
+module.exports = {
+  createEmbeddingStore,
+  resolveEmbeddingsConfig,
+  createSemanticLeg,
+  DEFAULT_MODEL,
+  DEFAULT_BASE_URL,
+  EMBED_COLLECTION,
+};

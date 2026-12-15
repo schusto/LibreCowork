@@ -51,9 +51,9 @@
 // MM-101: shared per-turn content hygiene (same helper as ingest.js).
 const hygiene = require('./hygiene.js');
 
-const MAX_LESSONS_PER_PASS = 12;      // live MAX_PROPOSALS cap
-const MIN_USER_CHARS_PER_TURN = 8;    // a user turn carrying a self-statement is never 3 chars
-const MIN_USER_TURNS = 1;             // the deterministic floor for both new passes
+const MAX_LESSONS_PER_PASS = 12; // live MAX_PROPOSALS cap
+const MIN_USER_CHARS_PER_TURN = 8; // a user turn carrying a self-statement is never 3 chars
+const MIN_USER_TURNS = 1; // the deterministic floor for both new passes
 
 // ── sub-pass prompt constants (mechanics, not user-tunable; see header) ─────
 
@@ -111,7 +111,12 @@ const SUB_PASS_PROMPTS = Object.freeze({ distill: DISTILL_PROMPT, baseline: BASE
 // (NFC: U+00E4); every consumer of clean() (quote gate, excerpt shaping,
 // lesson shaping, transcript shaping) is safe under NFC, the canonical
 // display form. One normalization point beats patching each gate.
-function clean(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().normalize('NFC'); }
+function clean(s) {
+  return String(s == null ? '' : s)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .normalize('NFC');
+}
 
 function isToolOutput(text) {
   const t = String(text || '').trimStart();
@@ -124,9 +129,13 @@ function passSignalFilter(turns, opts = {}) {
   // their omission marker), never raw pasted logs.
   const userTurns = turns.filter((t) => t.role === 'user' && t.content && t.content.trim());
   const substantive = userTurns.filter(
-    (t) => hygiene.cleanTurn(t.content, opts).trim().length >= MIN_USER_CHARS_PER_TURN);
+    (t) => hygiene.cleanTurn(t.content, opts).trim().length >= MIN_USER_CHARS_PER_TURN,
+  );
   if (substantive.length < MIN_USER_TURNS) {
-    return { skip: true, reason: `too few substantive user turns (${substantive.length} < ${MIN_USER_TURNS})` };
+    return {
+      skip: true,
+      reason: `too few substantive user turns (${substantive.length} < ${MIN_USER_TURNS})`,
+    };
   }
   return { skip: false, reason: '' };
 }
@@ -139,7 +148,8 @@ function passSignalFilter(turns, opts = {}) {
  * and (b) a repeated user correction (>= 2 user turns starting with a
  * correction marker). Each moment carries an excerpt of the turns around it.
  */
-const CORRECTION_MARKERS = /^(no,|nope|that is wrong|that's wrong|wrong[,:]|incorrect|you missed|you forgot|again[,:]|i already (said|told)|stop|not what i)/i;
+const CORRECTION_MARKERS =
+  /^(no,|nope|that is wrong|that's wrong|wrong[,:]|incorrect|you missed|you forgot|again[,:]|i already (said|told)|stop|not what i)/i;
 
 function momentsFromTurns(turns) {
   const out = [];
@@ -151,8 +161,12 @@ function momentsFromTurns(turns) {
     if (toolish && runStart === -1) runStart = i;
     if (!toolish && runStart !== -1) {
       if (i - runStart >= 2) {
-        const lo = Math.max(0, runStart - 1), hi = Math.min(turns.length - 1, i);
-        out.push({ note: `tool_loop agent turns ${runStart + 1}-${i} are raw tool output`, excerpt: excerptOf(turns, lo, hi) });
+        const lo = Math.max(0, runStart - 1),
+          hi = Math.min(turns.length - 1, i);
+        out.push({
+          note: `tool_loop agent turns ${runStart + 1}-${i} are raw tool output`,
+          excerpt: excerptOf(turns, lo, hi),
+        });
       }
       runStart = -1;
     }
@@ -160,18 +174,23 @@ function momentsFromTurns(turns) {
   // (b) repeated user corrections
   const correctionIdx = [];
   turns.forEach((t, i) => {
-    if (t.role === 'user' && t.content && CORRECTION_MARKERS.test(t.content.trim())) correctionIdx.push(i);
+    if (t.role === 'user' && t.content && CORRECTION_MARKERS.test(t.content.trim()))
+      correctionIdx.push(i);
   });
   if (correctionIdx.length >= 2) {
     const lo = Math.max(0, correctionIdx[0] - 1);
     const hi = Math.min(turns.length - 1, correctionIdx[correctionIdx.length - 1] + 1);
-    out.push({ note: `repeated_correction user corrected the agent ${correctionIdx.length} times`, excerpt: excerptOf(turns, lo, hi) });
+    out.push({
+      note: `repeated_correction user corrected the agent ${correctionIdx.length} times`,
+      excerpt: excerptOf(turns, lo, hi),
+    });
   }
   return out.slice(0, 5); // live MAX_MOMENTS cap
 }
 
 function excerptOf(turns, lo, hi) {
-  return turns.slice(lo, hi + 1)
+  return turns
+    .slice(lo, hi + 1)
     .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${clean(t.content)}`)
     .join('\n')
     .slice(0, 2200); // live excerpt cap
@@ -185,23 +204,52 @@ function userQuoteOk(quote, turns) {
 }
 
 function parseJsonArray(raw) {
-  const txt = String(raw == null ? '' : raw).replace(/```[a-z]*\n?/gi, '').trim();
+  const txt = String(raw == null ? '' : raw)
+    .replace(/```[a-z]*\n?/gi, '')
+    .trim();
   const start = txt.indexOf('[');
   if (start === -1) return null;
   // Cut back to the last complete object, then close the array (live
   // parseJsonArray behaviour: recover complete entries from a truncated tail).
-  let depth = 0, inStr = false, esc = false, end = -1;
+  let depth = 0,
+    inStr = false,
+    esc = false,
+    end = -1;
   for (let i = start; i < txt.length; i++) {
     const c = txt[i];
-    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
     if (c === '"') inStr = true;
-    else if (c === '{') { depth++; if (depth === 1) end = i; }
-    else if (c === '}') { depth--; if (depth === 0) end = i; }
-    else if (c === ']' && depth === 0) { end = -2; break; }
+    else if (c === '{') {
+      depth++;
+      if (depth === 1) end = i;
+    } else if (c === '}') {
+      depth--;
+      if (depth === 0) end = i;
+    } else if (c === ']' && depth === 0) {
+      end = -2;
+      break;
+    }
   }
-  const slice = end === -2 ? txt.slice(start) : (end >= 0 ? txt.slice(start, end + 1) + ']' : null);
+  let slice;
+  if (end === -2) {
+    slice = txt.slice(start);
+  } else if (end >= 0) {
+    slice = txt.slice(start, end + 1) + ']';
+  } else {
+    slice = null;
+  }
   if (!slice) return null;
-  try { const v = JSON.parse(slice); return Array.isArray(v) ? v : null; } catch (_) { return null; }
+  try {
+    const v = JSON.parse(slice);
+    return Array.isArray(v) ? v : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 // ── verdict parsing ─────────────────────────────────────────────────────────
@@ -225,22 +273,40 @@ function parseFoldAnswer(raw, inputLessons) {
   // covered by some output, every output grounded in some input.
   if (out.length > inputLessons.length) return null;
   const overlap = (a, b) => {
-    const sa = new Set(a.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
-    const sb = new Set(b.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
-    let n = 0; for (const w of sa) if (sb.has(w)) n++;
+    const sa = new Set(
+      a
+        .toLowerCase()
+        .split(/\W+/)
+        .filter((w) => w.length > 3),
+    );
+    const sb = new Set(
+      b
+        .toLowerCase()
+        .split(/\W+/)
+        .filter((w) => w.length > 3),
+    );
+    let n = 0;
+    for (const w of sa) if (sb.has(w)) n++;
     return sa.size ? n / sa.size : 0;
   };
   const COVER = 0.4;
-  const uncovered = inputLessons.filter((l) => !out.some((o) => overlap(l, o) >= COVER || overlap(o, l) >= COVER));
+  const uncovered = inputLessons.filter(
+    (l) => !out.some((o) => overlap(l, o) >= COVER || overlap(o, l) >= COVER),
+  );
   if (uncovered.length) return null;
-  const ungrounded = out.filter((o) => !inputLessons.some((l) => overlap(l, o) >= COVER || overlap(o, l) >= COVER));
+  const ungrounded = out.filter(
+    (o) => !inputLessons.some((l) => overlap(l, o) >= COVER || overlap(o, l) >= COVER),
+  );
   if (ungrounded.length) return null;
   return out;
 }
 
 /** Baseline answer: exactly one word, concrete or general, else null. */
 function parseBaselineAnswer(raw) {
-  const t = String(raw == null ? '' : raw).replace(/<think>[\s\S]*?<\/think>/gi, '').trim().toLowerCase();
+  const t = String(raw == null ? '' : raw)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim()
+    .toLowerCase();
   if (t.startsWith('concrete')) return 'concrete';
   if (t.startsWith('general')) return 'general';
   return null;
@@ -249,7 +315,11 @@ function parseBaselineAnswer(raw) {
 /** Extract the raw answer text from a verdict (string proposal or text field). */
 function verdictText(verdict) {
   if (!verdict) return null;
-  if (Array.isArray(verdict.proposals) && verdict.proposals.length && typeof verdict.proposals[0] === 'string') {
+  if (
+    Array.isArray(verdict.proposals) &&
+    verdict.proposals.length &&
+    typeof verdict.proposals[0] === 'string'
+  ) {
     return verdict.proposals[0];
   }
   return typeof verdict.text === 'string' ? verdict.text : null;
@@ -272,11 +342,17 @@ function verdictText(verdict) {
  * contract's free-text slot); proposals stay lifecycle=assumption downstream.
  */
 function createAgentImprovementPass({ promptStore } = {}) {
-  if (!promptStore || typeof promptStore.getEffectiveText !== 'function' || typeof promptStore.promptHash !== 'function') {
-    throw new Error('ingest-passes: agent-improvement pass requires a promptStore with getEffectiveText + promptHash');
+  if (
+    !promptStore ||
+    typeof promptStore.getEffectiveText !== 'function' ||
+    typeof promptStore.promptHash !== 'function'
+  ) {
+    throw new Error(
+      'ingest-passes: agent-improvement pass requires a promptStore with getEffectiveText + promptHash',
+    );
   }
 
-  async function run({ userId, conversationId, turns, modelLayer }) {
+  async function run({ userId, _conversationId, turns, modelLayer }) {
     if (!modelLayer || typeof modelLayer.call !== 'function') {
       throw new Error('agent-improvement: modelLayer with a call() method is required');
     }
@@ -306,8 +382,14 @@ function createAgentImprovementPass({ promptStore } = {}) {
     for (const m of moments) {
       const input = `${momentPromptText}\n\nMOMENT: ${m.note}\n\nEXCERPT\n${m.excerpt}`;
       const { verdict } = await modelLayer.call('moment', { input, userId, promptHash });
-      if (verdict && verdict.disabled) { result.reasons.push({ phase: 'moment', reason: verdict.reason || 'zero-llm-no-transport' }); continue; }
-      if (verdict && verdict.skipped) { result.reasons.push({ phase: 'moment', reason: verdict.reason }); continue; }
+      if (verdict && verdict.disabled) {
+        result.reasons.push({ phase: 'moment', reason: verdict.reason || 'zero-llm-no-transport' });
+        continue;
+      }
+      if (verdict && verdict.skipped) {
+        result.reasons.push({ phase: 'moment', reason: verdict.reason });
+        continue;
+      }
       for (const l of verdictLessons(verdict)) {
         if (!userQuoteOk(l.quote, turns)) continue; // quote gate: the user must have said it
         candidates.push({ lesson: l.lesson, quote: l.quote });
@@ -336,7 +418,12 @@ function createAgentImprovementPass({ promptStore } = {}) {
         quote: c.quote,
         verification_status: 'unverified',
         provenance: { type: 'inferred' },
-        entity_hint: { name: 'agent-improvement', type: 'task-type', scope: 'collaboration', subject: label },
+        entity_hint: {
+          name: 'agent-improvement',
+          type: 'task-type',
+          scope: 'collaboration',
+          subject: label,
+        },
       });
     }
     return result;
@@ -358,17 +445,24 @@ function createAgentImprovementPass({ promptStore } = {}) {
  * quote verbatim, entity_hint { name: subject, type: 'fact', scope }.
  */
 function createPersonalLearningPass({ promptStore, maxTurnChars } = {}) {
-  if (!promptStore || typeof promptStore.getEffectiveText !== 'function' || typeof promptStore.promptHash !== 'function') {
-    throw new Error('ingest-passes: personal-learning pass requires a promptStore with getEffectiveText + promptHash');
+  if (
+    !promptStore ||
+    typeof promptStore.getEffectiveText !== 'function' ||
+    typeof promptStore.promptHash !== 'function'
+  ) {
+    throw new Error(
+      'ingest-passes: personal-learning pass requires a promptStore with getEffectiveText + promptHash',
+    );
   }
   // MM-101: hard per-turn cap for the transcript (default 8,000 chars).
   const hygieneOpts = {
-    maxTurnChars: Number.isFinite(maxTurnChars) && maxTurnChars > 0
-      ? maxTurnChars
-      : hygiene.DEFAULT_MAX_TURN_CHARS,
+    maxTurnChars:
+      Number.isFinite(maxTurnChars) && maxTurnChars > 0
+        ? maxTurnChars
+        : hygiene.DEFAULT_MAX_TURN_CHARS,
   };
 
-  async function run({ userId, conversationId, turns, modelLayer }) {
+  async function run({ userId, _conversationId, turns, modelLayer }) {
     if (!modelLayer || typeof modelLayer.call !== 'function') {
       throw new Error('personal-learning: modelLayer with a call() method is required');
     }
@@ -377,7 +471,10 @@ function createPersonalLearningPass({ promptStore, maxTurnChars } = {}) {
     // MM-101: per-turn hygiene BEFORE the filter and the transcript: the
     // model sees markers, not pasted logs; the quote gate checks cleaned
     // turns, so a quote can never come from a paste.
-    const cleanedTurns = turns.map((t) => ({ ...t, content: hygiene.cleanTurn(t.content, hygieneOpts) }));
+    const cleanedTurns = turns.map((t) => ({
+      ...t,
+      content: hygiene.cleanTurn(t.content, hygieneOpts),
+    }));
 
     const filter = passSignalFilter(cleanedTurns, hygieneOpts);
     if (filter.skip) {
@@ -410,9 +507,18 @@ function createPersonalLearningPass({ promptStore, maxTurnChars } = {}) {
       const statement = clean(p.statement != null ? p.statement : p.lesson);
       const quote = clean(p.quote);
       const subject = clean(p.subject);
-      if (!statement || statement.length < 8) { result.reasons.push({ phase: 'personal', reason: 'malformed:no-statement' }); continue; }
-      if (!subject) { result.reasons.push({ phase: 'personal', reason: 'malformed:no-subject' }); continue; }
-      if (!userQuoteOk(quote, cleanedTurns)) { result.reasons.push({ phase: 'personal', reason: 'malformed:quote-not-in-user-turns' }); continue; }
+      if (!statement || statement.length < 8) {
+        result.reasons.push({ phase: 'personal', reason: 'malformed:no-statement' });
+        continue;
+      }
+      if (!subject) {
+        result.reasons.push({ phase: 'personal', reason: 'malformed:no-subject' });
+        continue;
+      }
+      if (!userQuoteOk(quote, cleanedTurns)) {
+        result.reasons.push({ phase: 'personal', reason: 'malformed:quote-not-in-user-turns' });
+        continue;
+      }
       const scope = p.scope === 'context' ? 'context' : 'person';
       result.proposals.push({
         lesson: statement,
@@ -438,18 +544,31 @@ async function runDistillSubPass({ userId, lessons, modelLayer, promptHash }) {
   const inputLessons = Array.isArray(lessons) ? lessons.slice() : [];
   const out = { lessons: inputLessons.slice(), reason: null };
   if (!modelLayer || typeof modelLayer.call !== 'function') {
-    out.reason = 'no model layer'; return out;
+    out.reason = 'no model layer';
+    return out;
   }
-  if (inputLessons.length < 2) { out.reason = 'fewer than two lessons: nothing to fold'; return out; }
+  if (inputLessons.length < 2) {
+    out.reason = 'fewer than two lessons: nothing to fold';
+    return out;
+  }
   // MM-89: the distill tier's call carries the fold rule
   // (SUB_PASS_PROMPTS.distill) with the call, not only in the module.
   const input = `${SUB_PASS_PROMPTS.distill}\n\nLESSONS\n${inputLessons.map((t, i) => `${i + 1}. ${t}`).join('\n')}`;
   const { verdict } = await modelLayer.call('distill', { input, userId, promptHash });
-  if (verdict && verdict.disabled) { out.reason = verdict.reason || 'zero-llm-no-transport'; return out; }
-  if (verdict && verdict.skipped) { out.reason = verdict.reason; return out; }
+  if (verdict && verdict.disabled) {
+    out.reason = verdict.reason || 'zero-llm-no-transport';
+    return out;
+  }
+  if (verdict && verdict.skipped) {
+    out.reason = verdict.reason;
+    return out;
+  }
   const raw = verdictText(verdict);
   const folded = parseFoldAnswer(raw, inputLessons);
-  if (!folded) { out.reason = 'fold-contract-refused (input lessons kept)'; return out; }
+  if (!folded) {
+    out.reason = 'fold-contract-refused (input lessons kept)';
+    return out;
+  }
   const before = inputLessons.length;
   out.lessons = folded;
   out.reason = folded.length === before ? 'nothing-folded' : `folded ${before} -> ${folded.length}`;

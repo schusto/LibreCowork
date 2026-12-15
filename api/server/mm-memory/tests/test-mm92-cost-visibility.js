@@ -204,13 +204,36 @@ const ADMIN_ALT = { id: 'mm92-synthetic-admin-alt', roles: [{ role: 'ADMIN' }] }
 const T0 = new Date('2026-12-10T09:00:00Z');
 const ts = (mins) => new Date(T0.getTime() + mins * 60000);
 function userMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: true, sender: 'User', text, createdAt: when, messageId: `${convId}-u-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: true,
+    sender: 'User',
+    text,
+    createdAt: when,
+    messageId: `${convId}-u-${when.getTime()}`,
+  };
 }
 function agentMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: false, sender: 'Test Agent', text: '', content: [{ type: 'text', text }], createdAt: when, messageId: `${convId}-a-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: false,
+    sender: 'Test Agent',
+    text: '',
+    content: [{ type: 'text', text }],
+    createdAt: when,
+    messageId: `${convId}-a-${when.getTime()}`,
+  };
 }
 function convoDoc(userId, convId) {
-  return { conversationId: convId, user: userId, title: 'synthetic', createdAt: T0, updatedAt: ts(10), isArchived: false, endpoint: 'test' };
+  return {
+    conversationId: convId,
+    user: userId,
+    title: 'synthetic',
+    createdAt: T0,
+    updatedAt: ts(10),
+    isArchived: false,
+    endpoint: 'test',
+  };
 }
 
 // ── setup ───────────────────────────────────────────────────────────────────
@@ -246,20 +269,21 @@ test('connect to live Mongo, record db list BEFORE, isolated eval db ready', asy
   };
 
   // Seed: user A one signal-rich conversation, user B one signal-rich one.
-  await evalDb.collection('conversations').insertMany([
-    convoDoc(USER_A, 'conv-a-rich'),
-    convoDoc(USER_B, 'conv-b-rich'),
-  ]);
-  await evalDb.collection('messages').insertMany([
-    userMsg('conv-a-rich', 'please always verify the build before you claim it is fixed', ts(1)),
-    userMsg('conv-a-rich', 'also write the migration script before touching the schema', ts(2)),
-    userMsg('conv-a-rich', 'and remember: synthetic test data only, never real content', ts(3)),
-    agentMsg('conv-a-rich', 'Understood. I will verify builds before claiming fixes.', ts(4)),
-    userMsg('conv-b-rich', 'the deployment runs inside the container, never on the host', ts(7)),
-    userMsg('conv-b-rich', 'prefer intervalHours over cron for scheduled jobs', ts(8)),
-    userMsg('conv-b-rich', 'keep the review UI as the gate for every assumption', ts(9)),
-    agentMsg('conv-b-rich', 'Noted: in-container scheduling with the review gate.', ts(10)),
-  ]);
+  await evalDb
+    .collection('conversations')
+    .insertMany([convoDoc(USER_A, 'conv-a-rich'), convoDoc(USER_B, 'conv-b-rich')]);
+  await evalDb
+    .collection('messages')
+    .insertMany([
+      userMsg('conv-a-rich', 'please always verify the build before you claim it is fixed', ts(1)),
+      userMsg('conv-a-rich', 'also write the migration script before touching the schema', ts(2)),
+      userMsg('conv-a-rich', 'and remember: synthetic test data only, never real content', ts(3)),
+      agentMsg('conv-a-rich', 'Understood. I will verify builds before claiming fixes.', ts(4)),
+      userMsg('conv-b-rich', 'the deployment runs inside the container, never on the host', ts(7)),
+      userMsg('conv-b-rich', 'prefer intervalHours over cron for scheduled jobs', ts(8)),
+      userMsg('conv-b-rich', 'keep the review UI as the gate for every assumption', ts(9)),
+      agentMsg('conv-b-rich', 'Noted: in-container scheduling with the review gate.', ts(10)),
+    ]);
 });
 
 // ── 1. module-level: snapshot persistence across a "restart" ────────────────
@@ -272,7 +296,9 @@ test('(a) RED->GREEN: a run writes a timestamped snapshot; a fresh store instanc
   const store1 = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
   await store1.init();
   const adapter1 = createIngestAdapter({
-    mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME,
+    mongoClient: client,
+    dbName: DB_NAME,
+    stateDbName: DB_NAME,
   });
   await adapter1.initState();
 
@@ -289,7 +315,10 @@ test('(a) RED->GREEN: a run writes a timestamped snapshot; a fresh store instanc
 
   // The snapshot must exist WITHOUT a manual persist call: the run persists it.
   const docs = await evalDb.collection('mm_cost_events').find({ runKind: 'nightly' }).toArray();
-  ok(docs.length >= 1, `runPass persisted a cost snapshot to mm_cost_events (found ${docs.length})`);
+  ok(
+    docs.length >= 1,
+    `runPass persisted a cost snapshot to mm_cost_events (found ${docs.length})`,
+  );
   const snap = docs[docs.length - 1];
   ok(snap.ts instanceof Date || typeof snap.ts === 'string', 'snapshot carries a timestamp');
   ok(new Date(snap.ts).getTime() > 0, 'snapshot timestamp is a real date');
@@ -316,18 +345,28 @@ test('(a) a rebuild run persists a runKind:"rebuild" snapshot too', async () => 
   const { createIngestionLoop } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
 
   const store = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
-  const adapter = createIngestAdapter({ mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME });
+  const adapter = createIngestAdapter({
+    mongoClient: client,
+    dbName: DB_NAME,
+    stateDbName: DB_NAME,
+  });
   const layer = createModelLayer({ tiers: { extractionModel: 'stub-model' } });
   const loop = createIngestionLoop({ store, modelLayer: layer, ingestAdapter: adapter });
   const runner = createRebuild({
-    store, modelLayer: layer, ingestAdapter: adapter,
+    store,
+    modelLayer: layer,
+    ingestAdapter: adapter,
     promptStore: { promptHash: async () => 'mm92-hash' },
-    ingestLoop: loop, passes: {},
+    ingestLoop: loop,
+    passes: {},
   });
   const out = await runner.run({ userId: USER_B });
   eq(out.status, 'done', 'rebuild run completed');
 
-  const docs = await evalDb.collection('mm_cost_events').find({ runKind: 'rebuild', userId: USER_B }).toArray();
+  const docs = await evalDb
+    .collection('mm_cost_events')
+    .find({ runKind: 'rebuild', userId: USER_B })
+    .toArray();
   ok(docs.length >= 1, `rebuild persisted a cost snapshot (found ${docs.length})`);
   const snap = docs[docs.length - 1];
   ok(snap.meter && typeof snap.meter.llmCalls === 'number', 'rebuild snapshot carries the meter');
@@ -338,7 +377,10 @@ test('(a) a rebuild run persists a runKind:"rebuild" snapshot too', async () => 
 
 test('(d) RED->GREEN: aggregation splits by pass, by user, by month; empty => honest no-data', async () => {
   const aggMod = require(path.join(PRODUCT_B_DIR, 'cost-events.js'));
-  ok(aggMod && typeof aggMod.createCostAggregator === 'function', 'product-b/cost-events.js exposes createCostAggregator');
+  ok(
+    aggMod && typeof aggMod.createCostAggregator === 'function',
+    'product-b/cost-events.js exposes createCostAggregator',
+  );
   // Prices configured for extraction only (moment/personal stay unpriced:
   // the money block must cover ONLY the priced tier).
   const agg = aggMod.createCostAggregator({
@@ -349,18 +391,36 @@ test('(d) RED->GREEN: aggregation splits by pass, by user, by month; empty => ho
   // Two synthetic snapshots: different users, different months, two passes.
   await evalDb.collection('mm_cost_events').insertMany([
     {
-      ts: new Date('2026-11-05T02:00:00Z'), runKind: 'nightly', userId: USER_A,
-      meter: { llmCalls: 2, disabledCalls: 0, skippedCalls: 0, cacheHits: 0,
-        byPhase: { extraction: { calls: 1, inputTokens: 500, outputTokens: 80 },
-                   moment: { calls: 1, inputTokens: 300, outputTokens: 40 } },
-        byUser: { [USER_A]: { calls: 2, inputTokens: 800, outputTokens: 120 } } },
+      ts: new Date('2026-11-05T02:00:00Z'),
+      runKind: 'nightly',
+      userId: USER_A,
+      meter: {
+        llmCalls: 2,
+        disabledCalls: 0,
+        skippedCalls: 0,
+        cacheHits: 0,
+        byPhase: {
+          extraction: { calls: 1, inputTokens: 500, outputTokens: 80 },
+          moment: { calls: 1, inputTokens: 300, outputTokens: 40 },
+        },
+        byUser: { [USER_A]: { calls: 2, inputTokens: 800, outputTokens: 120 } },
+      },
     },
     {
-      ts: new Date('2026-12-15T02:00:00Z'), runKind: 'nightly', userId: USER_B,
-      meter: { llmCalls: 3, disabledCalls: 1, skippedCalls: 0, cacheHits: 2,
-        byPhase: { extraction: { calls: 2, inputTokens: 1000, outputTokens: 160 },
-                   personal: { calls: 1, inputTokens: 300, outputTokens: 40 } },
-        byUser: { [USER_B]: { calls: 3, inputTokens: 1300, outputTokens: 200 } } },
+      ts: new Date('2026-12-15T02:00:00Z'),
+      runKind: 'nightly',
+      userId: USER_B,
+      meter: {
+        llmCalls: 3,
+        disabledCalls: 1,
+        skippedCalls: 0,
+        cacheHits: 2,
+        byPhase: {
+          extraction: { calls: 2, inputTokens: 1000, outputTokens: 160 },
+          personal: { calls: 1, inputTokens: 300, outputTokens: 40 },
+        },
+        byUser: { [USER_B]: { calls: 3, inputTokens: 1300, outputTokens: 200 } },
+      },
     },
   ]);
 
@@ -394,7 +454,10 @@ test('(d) RED->GREEN: aggregation splits by pass, by user, by month; empty => ho
   // Money at read time: only extraction is priced in config.
   // extraction: 1500 in + (80+160)=240 out at inputPer1k 0.01 / outputPer1k 0.03
   const money = out.actual.money;
-  ok(money && typeof money.total === 'number', 'money computed at read time when prices configured');
+  ok(
+    money && typeof money.total === 'number',
+    'money computed at read time when prices configured',
+  );
   const expected = (1500 * 0.01 + 240 * 0.03) / 1000;
   ok(Math.abs(money.total - expected) < 1e-9, `money total ${money.total} ~= ${expected}`);
   ok(money.priced && money.priced.extraction, 'money broken out per priced pass');
@@ -403,15 +466,21 @@ test('(d) RED->GREEN: aggregation splits by pass, by user, by month; empty => ho
   const emptyOut = await agg.overview({ runKind: 'backfill' }); // no backfill snapshots exist
   eq(emptyOut.actual.runs, 0, 'no matching runs => runs: 0');
   eq(emptyOut.actual.byPass, {}, 'no matching runs => empty byPass (not zero buckets)');
-  ok(emptyOut.projection.nightly && emptyOut.projection.nightly.data === 'no-data',
-    'empty history => projection.nightly.data === "no-data", never a zero number');
+  ok(
+    emptyOut.projection.nightly && emptyOut.projection.nightly.data === 'no-data',
+    'empty history => projection.nightly.data === "no-data", never a zero number',
+  );
 });
 
 // ── 3. route-level: admin gate + endpoint shape + projections ───────────────
 
 test('(c) RED->GREEN: non-admin GET /cost/overview => 403 (same predicate as /cost)', async () => {
   const res = await callRoute('/cost/overview', NON_ADMIN);
-  eq(res.statusCode, 403, `non-admin must get 403, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+  eq(
+    res.statusCode,
+    403,
+    `non-admin must get 403, got ${res.statusCode}: ${JSON.stringify(res.body)}`,
+  );
   ok(!res.body || !res.body.actual, 'the 403 body must NOT carry cost data');
 });
 
@@ -426,7 +495,10 @@ test('admin (roles key ADMIN) GET /cost/overview => 200 with actual + projection
   const res = await callRoute('/cost/overview', ADMIN);
   eq(res.statusCode, 200, `admin must get 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
   ok(res.body.actual, 'response carries actual');
-  ok(res.body.actual.byPass && res.body.actual.byUser && res.body.actual.byMonth, 'actual splits by pass/user/month');
+  ok(
+    res.body.actual.byPass && res.body.actual.byUser && res.body.actual.byMonth,
+    'actual splits by pass/user/month',
+  );
   ok(res.body.projection && res.body.projection.nightly, 'response carries the nightly projection');
   ok(res.body.projection.rebuild, 'response carries the rebuild projection');
   console.log(`OVERVIEW: ${JSON.stringify(res.body).slice(0, 400)}`);
@@ -445,7 +517,9 @@ test('(b) RED->GREEN: nightly projection = last nightly run cost x cadence', asy
   // Cadence: ingest.intervalHours = 12 => 2 runs/day.
   // Scoped to the seeded window: the last nightly run in it is the USER_B
   // synthetic snapshot (1300 in / 200 out), not the real runs from test (a).
-  const res = await callRoute('/cost/overview', ADMIN, { query: { since: '2026-11-01T00:00:00Z', until: '2026-12-15T03:00:00Z' } });
+  const res = await callRoute('/cost/overview', ADMIN, {
+    query: { since: '2026-11-01T00:00:00Z', until: '2026-12-15T03:00:00Z' },
+  });
   const proj = res.body.projection.nightly;
   eq(proj.data, 'last-run', 'projection basis is the last nightly run');
   ok(proj.lastRun, 'projection carries the last run reference');
@@ -454,12 +528,20 @@ test('(b) RED->GREEN: nightly projection = last nightly run cost x cadence', asy
   eq(proj.lastRun.inputTokens, 1300, 'last run input tokens');
   eq(proj.lastRun.outputTokens, 200, 'last run output tokens');
   // projected per day at 12h cadence = 2 runs
-  ok(Math.abs(proj.projected.inputTokensPerDay - 2600) < 1e-9, `projected input/day 2600, got ${proj.projected.inputTokensPerDay}`);
-  ok(Math.abs(proj.projected.outputTokensPerDay - 400) < 1e-9, `projected output/day 400, got ${proj.projected.outputTokensPerDay}`);
+  ok(
+    Math.abs(proj.projected.inputTokensPerDay - 2600) < 1e-9,
+    `projected input/day 2600, got ${proj.projected.inputTokensPerDay}`,
+  );
+  ok(
+    Math.abs(proj.projected.outputTokensPerDay - 400) < 1e-9,
+    `projected output/day 400, got ${proj.projected.outputTokensPerDay}`,
+  );
   // money only for priced tiers: extraction 1000 in + 160 out at 12h cadence
   const expectedMoney = ((1000 * 0.01 + 160 * 0.03) / 1000) * 2;
-  ok(proj.projected.money && Math.abs(proj.projected.money.perDay - expectedMoney) < 1e-9,
-    `projected money/day ${proj.projected.money && proj.projected.money.perDay} ~= ${expectedMoney}`);
+  ok(
+    proj.projected.money && Math.abs(proj.projected.money.perDay - expectedMoney) < 1e-9,
+    `projected money/day ${proj.projected.money && proj.projected.money.perDay} ~= ${expectedMoney}`,
+  );
 });
 
 test('(b) empty-history projection is honest no-data (filtered window)', async () => {
@@ -467,8 +549,11 @@ test('(b) empty-history projection is honest no-data (filtered window)', async (
   const res = await callRoute('/cost/overview', ADMIN, { query: { runKind: 'backfill' } });
   eq(res.statusCode, 200, 'admin still gets 200');
   eq(res.body.projection.nightly.data, 'no-data', 'no nightly snapshots => no-data');
-  ok(res.body.projection.nightly.projected === null || res.body.projection.nightly.projected === undefined,
-    'no-data projection carries NO fabricated number');
+  ok(
+    res.body.projection.nightly.projected === null ||
+      res.body.projection.nightly.projected === undefined,
+    'no-data projection carries NO fabricated number',
+  );
 });
 
 test('rebuild projection: estimate wired in, per-user plans + totals', async () => {
@@ -486,7 +571,10 @@ test('rebuild projection: estimate wired in, per-user plans + totals', async () 
   // numeric estimate + per-pass priced map, or honestly absent.
   if (rb.totals.money) {
     ok(typeof rb.totals.money.estimated === 'number', 'money block carries a numeric estimate');
-    ok(rb.totals.money.priced && typeof rb.totals.money.priced === 'object', 'money block carries the per-pass priced map');
+    ok(
+      rb.totals.money.priced && typeof rb.totals.money.priced === 'object',
+      'money block carries the per-pass priced map',
+    );
   }
   console.log(`REBUILD PROJECTION: ${JSON.stringify(rb.totals).slice(0, 300)}`);
 });

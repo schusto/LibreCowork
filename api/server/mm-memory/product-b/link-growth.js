@@ -44,7 +44,7 @@
 // Writes go through store.appendRow — the same append-only ledger discipline
 // as ingest-loop (contract v1 validated at the store boundary).
 
-const { buildSeeAlso, pairKey, cooccurId, linkId, linkRejectId } = require('../core/see-also.js');
+const { _buildSeeAlso, pairKey, cooccurId, linkId, linkRejectId } = require('../core/see-also.js');
 const { tokenize } = require('../core/search.js');
 
 // MM-99: minimum distinct shared significant tokens for the deterministic
@@ -65,13 +65,25 @@ function llmPassEnabled() {
 // Same pattern as ingest-passes.js verdictText.
 function verdictText(verdict) {
   if (!verdict) return null;
-  if (Array.isArray(verdict.proposals) && verdict.proposals.length && typeof verdict.proposals[0] === 'string') {
+  if (
+    Array.isArray(verdict.proposals) &&
+    verdict.proposals.length &&
+    typeof verdict.proposals[0] === 'string'
+  ) {
     return verdict.proposals[0];
   }
   return typeof verdict.text === 'string' ? verdict.text : null;
 }
 
-function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapMinRatio, perSlugCap, runBudget } = {}) {
+function createLinkGrowth({
+  store,
+  modelLayer,
+  promptStore,
+  overlapMin,
+  overlapMinRatio,
+  perSlugCap,
+  runBudget,
+} = {}) {
   if (!store || typeof store.appendRow !== 'function' || typeof store.listRows !== 'function') {
     throw new Error('link-growth: a store with appendRow/listRows is required');
   }
@@ -84,9 +96,12 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
   // (the same per-user discipline as the ingestion passes). Without a store
   // the judge is not constructed: the LLM pass records a visible degradation
   // instead of guessing a prompt (MM-89 lesson).
-  const judgePromptStore = (promptStore
-    && typeof promptStore.getEffectiveText === 'function'
-    && typeof promptStore.promptHash === 'function') ? promptStore : null;
+  const judgePromptStore =
+    promptStore &&
+    typeof promptStore.getEffectiveText === 'function' &&
+    typeof promptStore.promptHash === 'function'
+      ? promptStore
+      : null;
 
   /**
    * runPass({ userId }) -> { cooccur: {proposed, appended}, link: {proposed, appended, llm}, errors }
@@ -100,7 +115,15 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
     const userId = a.userId;
     const summary = {
       cooccur: { proposed: 0, appended: 0 },
-      link: { proposed: 0, appended: 0, capped: 0, budgetSkipped: 0, replaySkipped: 0, llm: false, degraded: null },
+      link: {
+        proposed: 0,
+        appended: 0,
+        capped: 0,
+        budgetSkipped: 0,
+        replaySkipped: 0,
+        llm: false,
+        degraded: null,
+      },
       errors: [],
     };
 
@@ -108,10 +131,15 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
       store.listRows(userId, {}),
       store.listPages(userId, {}),
     ]);
-    const lessonRows = allRows.filter((r) => r && r.kind === undefined && r.entity && r.entity.slug && r.conv && r.lesson);
+    const lessonRows = allRows.filter(
+      (r) => r && r.kind === undefined && r.entity && r.entity.slug && r.conv && r.lesson,
+    );
     const existingIds = new Set(allRows.map((r) => r && r.id).filter(Boolean));
     const existingLinks = new Set(
-      allRows.filter((r) => r && r.kind === 'link').map((r) => pairKey(r.a, r.b)).filter(Boolean),
+      allRows
+        .filter((r) => r && r.kind === 'link')
+        .map((r) => pairKey(r.a, r.b))
+        .filter(Boolean),
     );
     // MM-99: the current per-slug link degree, so the cap constrains the
     // TOTAL degree of a slug across runs, not just one run's selection.
@@ -122,14 +150,20 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
       degree.set(r.b, (degree.get(r.b) || 0) + 1);
     }
     const rejected = new Set(
-      allRows.filter((r) => r && r.kind === 'link_reject').map((r) => pairKey(r.a, r.b)).filter(Boolean),
+      allRows
+        .filter((r) => r && r.kind === 'link_reject')
+        .map((r) => pairKey(r.a, r.b))
+        .filter(Boolean),
     );
 
     // ── 1. cooccur pass ─────────────────────────────────────────────────────
     const byConv = new Map();
     for (const r of lessonRows) {
       let set = byConv.get(r.conv);
-      if (!set) { set = new Set(); byConv.set(r.conv, set); }
+      if (!set) {
+        set = new Set();
+        byConv.set(r.conv, set);
+      }
       set.add(r.entity.slug);
     }
     const wantCooccur = [];
@@ -137,11 +171,15 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
       const slugs = [...slugSet].sort();
       for (let i = 0; i < slugs.length; i++) {
         for (let j = i + 1; j < slugs.length; j++) {
-          const x = slugs[i], y = slugs[j];
+          const x = slugs[i],
+            y = slugs[j];
           wantCooccur.push({
             id: cooccurId(x, y, conv),
             kind: 'cooccur',
-            a: x, b: y, conv, n: 1,
+            a: x,
+            b: y,
+            conv,
+            n: 1,
           });
         }
       }
@@ -165,7 +203,10 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
     const sigBySlug = new Map(); // slug -> { tokens: Set, name }
     const addToSig = (slug, name, text) => {
       let sig = sigBySlug.get(slug);
-      if (!sig) { sig = { tokens: new Set(), name: name || slug }; sigBySlug.set(slug, sig); }
+      if (!sig) {
+        sig = { tokens: new Set(), name: name || slug };
+        sigBySlug.set(slug, sig);
+      }
       for (const t of tokenize(text)) sig.tokens.add(t);
     };
     for (const p of pages || []) {
@@ -175,7 +216,11 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
     }
     for (const r of lessonRows) {
       const e = r.entity || {};
-      addToSig(e.slug, e.name, [e.name, e.subject, (e.keywords || []).join(' '), r.lesson].filter(Boolean).join(' '));
+      addToSig(
+        e.slug,
+        e.name,
+        [e.name, e.subject, (e.keywords || []).join(' '), r.lesson].filter(Boolean).join(' '),
+      );
     }
 
     const slugs = [...sigBySlug.keys()].sort();
@@ -183,22 +228,29 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
     const borderline = []; // pairs with exactly one shared token (LLM-pass candidates)
     for (let i = 0; i < slugs.length; i++) {
       for (let j = i + 1; j < slugs.length; j++) {
-        const x = slugs[i], y = slugs[j];
+        const x = slugs[i],
+          y = slugs[j];
         const key = pairKey(x, y);
         if (!key || rejected.has(key) || existingLinks.has(key)) continue; // negative memory / already decided
-        const tx = sigBySlug.get(x).tokens, ty = sigBySlug.get(y).tokens;
+        const tx = sigBySlug.get(x).tokens,
+          ty = sigBySlug.get(y).tokens;
         const shared = [...tx].filter((t) => ty.has(t)).sort();
         // MM-99: absolute AND relative floor. The ratio kills short
         // signatures that share incidental vocabulary with everything.
         const ratio = shared.length / Math.min(tx.size, ty.size);
         if (shared.length >= minShared && ratio >= minRatio) {
           candidates.push({
-            shared, ratio, x, y,
+            shared,
+            ratio,
+            x,
+            y,
             row: {
               id: linkId(x, y),
               kind: 'link',
-              a: x, b: y,
-              an: sigBySlug.get(x).name, bn: sigBySlug.get(y).name,
+              a: x,
+              b: y,
+              an: sigBySlug.get(x).name,
+              bn: sigBySlug.get(y).name,
               why: `token-overlap: ${shared.join(' ')}`,
               date: new Date().toISOString().slice(0, 10),
             },
@@ -213,9 +265,12 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
     }
     // MM-99: strongest-first selection. Strength = shared count, then ratio,
     // then pair key so the deterministic order never depends on iteration.
-    candidates.sort((p, q) => (q.shared.length - p.shared.length)
-      || (q.ratio - p.ratio)
-      || pairKey(p.x, p.y).localeCompare(pairKey(q.x, q.y)));
+    candidates.sort(
+      (p, q) =>
+        q.shared.length - p.shared.length ||
+        q.ratio - p.ratio ||
+        pairKey(p.x, p.y).localeCompare(pairKey(q.x, q.y)),
+    );
 
     // Per-slug top-K cap: a slug keeps its strongest candidates only, so no
     // page accumulates dozens of weak see-also edges.
@@ -229,11 +284,17 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
       // excluded BEFORE the cap consumes slots, so a replay reproduces the
       // original selection exactly (the cap is computed over the same set
       // the first run saw) instead of re-flooding on already-linked pairs.
-      if (existingIds.has(c.row.id)) { summary.link.replaySkipped++; continue; }
+      if (existingIds.has(c.row.id)) {
+        summary.link.replaySkipped++;
+        continue;
+      }
       // The cap is over TOTAL degree: existing links plus this run's picks.
       const nx = (degree.get(c.x) || 0) + (perSlug.get(c.x) || 0);
       const ny = (degree.get(c.y) || 0) + (perSlug.get(c.y) || 0);
-      if (nx >= slugCap || ny >= slugCap) { summary.link.capped++; continue; }
+      if (nx >= slugCap || ny >= slugCap) {
+        summary.link.capped++;
+        continue;
+      }
       perSlug.set(c.x, (perSlug.get(c.x) || 0) + 1);
       perSlug.set(c.y, (perSlug.get(c.y) || 0) + 1);
       wantLinks.push(c.row);
@@ -243,7 +304,10 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
     for (const row of wantLinks) {
       if (existingIds.has(row.id)) continue; // replay: the row already exists
       // MM-99: hard run-level budget. Drops are counted, never silent.
-      if (summary.link.appended >= budget) { summary.link.budgetSkipped++; continue; }
+      if (summary.link.appended >= budget) {
+        summary.link.budgetSkipped++;
+        continue;
+      }
       try {
         await store.appendRow(userId, row);
         existingIds.add(row.id);
@@ -264,9 +328,10 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
       if (!modelLayer || typeof modelLayer.call !== 'function' || !judgePromptStore) {
         summary.link.degraded = {
           pairs: borderline.length,
-          reason: !modelLayer || typeof modelLayer.call !== 'function'
-            ? 'MM_LINK_LLM_PASS=1 but no modelLayer.call injected; pass degraded to off'
-            : 'MM_LINK_LLM_PASS=1 but no promptStore with getEffectiveText/promptHash injected; pass degraded to off',
+          reason:
+            !modelLayer || typeof modelLayer.call !== 'function'
+              ? 'MM_LINK_LLM_PASS=1 but no modelLayer.call injected; pass degraded to off'
+              : 'MM_LINK_LLM_PASS=1 but no promptStore with getEffectiveText/promptHash injected; pass degraded to off',
         };
       } else {
         summary.link.llm = true;
@@ -278,17 +343,43 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
           if (verdict && verdict.disabled) {
             // Genuinely disabled (e.g. no linkJudgeModel configured): the
             // reason travels into the summary, the pass proposes nothing.
-            summary.link.degraded = { pairs: borderline.length, reason: verdict.reason || 'zero-llm (no linkJudgeModel configured)' };
+            summary.link.degraded = {
+              pairs: borderline.length,
+              reason: verdict.reason || 'zero-llm (no linkJudgeModel configured)',
+            };
           }
           const raw = verdictText(verdict);
           let verdicts = [];
-          try { verdicts = JSON.parse(String(raw).match(/\[[\s\S]*\]/) ? String(raw).match(/\[[\s\S]*\]/)[0] : '[]'); } catch (_) { verdicts = []; }
+          try {
+            verdicts = JSON.parse(
+              String(raw).match(/\[[\s\S]*\]/) ? String(raw).match(/\[[\s\S]*\]/)[0] : '[]',
+            );
+          } catch (_) {
+            verdicts = [];
+          }
           for (const v of Array.isArray(verdicts) ? verdicts : []) {
             const key = pairKey(v && v.a, v && v.b);
             if (!key || rejected.has(key) || existingLinks.has(key)) continue;
-            const row = v.approve === true
-              ? { id: linkId(v.a, v.b), kind: 'link', a: v.a, b: v.b, an: v.a, bn: v.b, why: `llm: ${v.why || 'related pages'}`, date: new Date().toISOString().slice(0, 10) }
-              : { id: linkRejectId(v.a, v.b), kind: 'link_reject', a: v.a, b: v.b, date: new Date().toISOString().slice(0, 10), reason: v.why || 'llm: not related' };
+            const row =
+              v.approve === true
+                ? {
+                    id: linkId(v.a, v.b),
+                    kind: 'link',
+                    a: v.a,
+                    b: v.b,
+                    an: v.a,
+                    bn: v.b,
+                    why: `llm: ${v.why || 'related pages'}`,
+                    date: new Date().toISOString().slice(0, 10),
+                  }
+                : {
+                    id: linkRejectId(v.a, v.b),
+                    kind: 'link_reject',
+                    a: v.a,
+                    b: v.b,
+                    date: new Date().toISOString().slice(0, 10),
+                    reason: v.why || 'llm: not related',
+                  };
             if (existingIds.has(row.id)) continue;
             try {
               await store.appendRow(userId, row);
@@ -310,4 +401,10 @@ function createLinkGrowth({ store, modelLayer, promptStore, overlapMin, overlapM
   return { runPass };
 }
 
-module.exports = { createLinkGrowth, TOKEN_OVERLAP_MIN, TOKEN_OVERLAP_MIN_RATIO, LINKS_PER_SLUG_CAP, LINK_RUN_BUDGET };
+module.exports = {
+  createLinkGrowth,
+  TOKEN_OVERLAP_MIN,
+  TOKEN_OVERLAP_MIN_RATIO,
+  LINKS_PER_SLUG_CAP,
+  LINK_RUN_BUDGET,
+};

@@ -28,7 +28,7 @@ const Module = require('module');
 const MM_DIR = path.resolve(__dirname, '..');
 const PRODUCT_B_DIR = path.resolve(MM_DIR, 'product-b');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
-const { createCoexistenceSwitch } = require(path.join(PRODUCT_B_DIR, 'coexistence.js'));
+const { _createCoexistenceSwitch } = require(path.join(PRODUCT_B_DIR, 'coexistence.js'));
 
 const DB_NAME = 'mm_b5_eval'; // isolated test db, never anything else
 const DB_GUARD = /^mm_b5_eval/;
@@ -58,12 +58,18 @@ Module._resolveFilename = function (request, ...rest) {
 };
 function fakeExpress() {
   // Express signature: router.get(path, ...middleware, handler).
-  const router = { routes: [], get: (...a) => router.routes.push(a), post: (...a) => router.routes.push(a) };
+  const router = {
+    routes: [],
+    get: (...a) => router.routes.push(a),
+    post: (...a) => router.routes.push(a),
+  };
   const app = { use: () => app };
   app.Router = () => router;
   return app;
 }
-function fakeRequireJwtAuth(req, res, next) { next(); }
+function fakeRequireJwtAuth(req, res, next) {
+  next();
+}
 stubModule('express', fakeExpress());
 // The route file resolves the middleware through module-alias ("~/server/...").
 // Stub both the resolved absolute path and the literal alias id so the
@@ -76,12 +82,14 @@ stubModule('~/server/middleware', MIDDLEWARE_STUB);
 // the canonical tree has no routes (they are host integration). Skip with a
 // clear message when running from a tree that does not carry them.
 const ROUTE_CANDIDATES = [
-  path.resolve(MM_DIR, '..', 'routes', 'mm-memory.js'),          // base layout
+  path.resolve(MM_DIR, '..', 'routes', 'mm-memory.js'), // base layout
   path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js'),
 ];
 const ROUTE_FILE = ROUTE_CANDIDATES.find((p) => require('fs').existsSync(p));
 if (!ROUTE_FILE) {
-  console.log('SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes). Run from base/ to execute.');
+  console.log(
+    'SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes). Run from base/ to execute.',
+  );
   process.exit(0);
 }
 const routeMod = require(ROUTE_FILE);
@@ -99,39 +107,58 @@ for (const entry of router.routes || []) {
 // ── fixtures (synthetic, contract-shaped) ───────────────────────────────────
 
 function lessonRow(over) {
-  return Object.assign({
-    id: 'aabbccddeeff',
-    conv: 'conv-2026-0002',
-    date: '2026-12-05',
-    entity: { name: 'example-method', type: 'task-type', slug: 'example-method', scope: 'collaboration' },
-    lesson: 'Example lesson text for synthetic testing.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'assumption',
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'aabbccddeeff',
+      conv: 'conv-2026-0002',
+      date: '2026-12-05',
+      entity: {
+        name: 'example-method',
+        type: 'task-type',
+        slug: 'example-method',
+        scope: 'collaboration',
+      },
+      lesson: 'Example lesson text for synthetic testing.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'assumption',
+    },
+    over || {},
+  );
 }
 
 function page(over) {
-  return Object.assign({
-    slug: 'example-method',
-    name: 'Example Method',
-    scope: 'collaboration',
-    status: 'active',
-    lifecycle: 'confirmed',
-    facts: [{ text: 'Example lesson text for synthetic testing.', provenance: { type: 'inferred' } }],
-    see_also: [],
-    sources: 1,
-    fact_count: 1,
-    front_matter: { title: 'Example Method', scope: 'collaboration', links: [] },
-  }, over || {});
+  return Object.assign(
+    {
+      slug: 'example-method',
+      name: 'Example Method',
+      scope: 'collaboration',
+      status: 'active',
+      lifecycle: 'confirmed',
+      facts: [
+        { text: 'Example lesson text for synthetic testing.', provenance: { type: 'inferred' } },
+      ],
+      see_also: [],
+      sources: 1,
+      fact_count: 1,
+      front_matter: { title: 'Example Method', scope: 'collaboration', links: [] },
+    },
+    over || {},
+  );
 }
 
 // ── tiny test harness (same shape as product-b/tests) ───────────────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── minimal req/res ─────────────────────────────────────────────────────────
 
@@ -140,8 +167,14 @@ function makeRes() {
   const res = {
     statusCode: 200,
     body: null,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      return res;
+    },
   };
   return res;
 }
@@ -172,16 +205,30 @@ test('connect to live Mongo, record db list BEFORE, seed store', async () => {
 
   // user-a: two pages + rows; user-b: one page.
   await s.upsertPage('user-a', page());
-  await s.upsertPage('user-a', page({
-    slug: 'other-method', name: 'Other Method', lifecycle: 'assumption',
-    facts: [{ text: 'Second synthetic fact.', provenance: { type: 'inferred' } }],
-  }));
+  await s.upsertPage(
+    'user-a',
+    page({
+      slug: 'other-method',
+      name: 'Other Method',
+      lifecycle: 'assumption',
+      facts: [{ text: 'Second synthetic fact.', provenance: { type: 'inferred' } }],
+    }),
+  );
   await s.upsertPage('user-b', page({ slug: 'beta-secret-page', name: 'Beta Secret Page' }));
   await s.appendRow('user-a', lessonRow());
-  await s.appendRow('user-a', lessonRow({
-    id: '112233445566', entity: { name: 'other-method', type: 'task-type', slug: 'other-method', scope: 'collaboration' },
-    lesson: 'Second synthetic lesson.',
-  }));
+  await s.appendRow(
+    'user-a',
+    lessonRow({
+      id: '112233445566',
+      entity: {
+        name: 'other-method',
+        type: 'task-type',
+        slug: 'other-method',
+        scope: 'collaboration',
+      },
+      lesson: 'Second synthetic lesson.',
+    }),
+  );
   await s.appendRow('user-b', lessonRow({ lesson: 'User B own lesson.' }));
 });
 
@@ -196,8 +243,15 @@ test('all three GET handlers are registered on the router', () => {
 test('pages: lists user A pages with total; filters by lifecycle', async () => {
   const all = await call(handlers['/pages'], { userId: 'user-a' });
   eq(all.total, 2, 'user A has two pages');
-  eq(all.pages.map((p) => p.slug), ['example-method', 'other-method']);
-  const filtered = await call(handlers['/pages'], { userId: 'user-a' }, { lifecycle: 'assumption' });
+  eq(
+    all.pages.map((p) => p.slug),
+    ['example-method', 'other-method'],
+  );
+  const filtered = await call(
+    handlers['/pages'],
+    { userId: 'user-a' },
+    { lifecycle: 'assumption' },
+  );
   eq(filtered.total, 1, 'one assumption-lifecycle page');
   eq(filtered.pages[0].slug, 'other-method');
 });
@@ -215,7 +269,10 @@ test('pages: userId scoping — user B sees only its own pages', async () => {
   const b = await call(handlers['/pages'], { userId: 'user-b' });
   eq(b.total, 1, 'user B sees exactly one page');
   eq(b.pages[0].slug, 'beta-secret-page');
-  ok(b.pages.every((p) => p.slug !== 'example-method'), 'B never sees A pages');
+  ok(
+    b.pages.every((p) => p.slug !== 'example-method'),
+    'B never sees A pages',
+  );
 });
 
 // ── GET /page ───────────────────────────────────────────────────────────────
@@ -224,16 +281,29 @@ test('page: returns the page plus its ledger rows (entity.slug match)', async ()
   const out = await call(handlers['/page'], { userId: 'user-a' }, { slug: 'example-method' });
   ok(out.page, 'page present');
   eq(out.page.slug, 'example-method');
-  eq(out.rows.map((r) => r.id), ['aabbccddeeff'], 'only the rows linked to this page');
-  ok(out.rows.every((r) => r.lesson !== 'Second synthetic lesson.'), 'no foreign rows');
+  eq(
+    out.rows.map((r) => r.id),
+    ['aabbccddeeff'],
+    'only the rows linked to this page',
+  );
+  ok(
+    out.rows.every((r) => r.lesson !== 'Second synthetic lesson.'),
+    'no foreign rows',
+  );
 });
 
 test('page: 404 for a missing slug; 404 for a foreign slug (userId scoping)', async () => {
   const missing = makeRes();
-  await handlers['/page']({ config, user: { id: 'user-a' }, body: {}, query: { slug: 'nope' } }, missing);
+  await handlers['/page'](
+    { config, user: { id: 'user-a' }, body: {}, query: { slug: 'nope' } },
+    missing,
+  );
   eq(missing.statusCode, 404, 'missing slug -> 404');
   const foreign = makeRes();
-  await handlers['/page']({ config, user: { id: 'user-b' }, body: {}, query: { slug: 'example-method' } }, foreign);
+  await handlers['/page'](
+    { config, user: { id: 'user-b' }, body: {}, query: { slug: 'example-method' } },
+    foreign,
+  );
   eq(foreign.statusCode, 404, "user B asking for A's slug -> 404");
   const noSlug = makeRes();
   await handlers['/page']({ config, user: { id: 'user-a' }, body: {}, query: {} }, noSlug);
@@ -257,7 +327,11 @@ test('teardown: drop mm_b5_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b5_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

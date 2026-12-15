@@ -40,7 +40,9 @@ jest.mock('~/data-provider', () => ({
  *  assert structure, not the design-system internals. */
 jest.mock('@librechat/client', () => ({
   Button: ({ children, ...rest }: Record<string, unknown>) => (
-    <button type="button" {...rest}>{children as React.ReactNode}</button>
+    <button type="button" {...rest}>
+      {children as React.ReactNode}
+    </button>
   ),
   CheckboxGlyph: () => <span />,
   Dropdown: () => <div data-testid="dropdown" />,

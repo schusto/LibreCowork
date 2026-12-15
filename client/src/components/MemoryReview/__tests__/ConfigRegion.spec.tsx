@@ -1,8 +1,6 @@
-/* eslint-disable i18next/no-literal-string -- Test harness controls are not product UI. */
 import React from 'react';
 import userEvent from '@testing-library/user-event';
 import { render, screen, waitFor, within } from '@testing-library/react';
-import ConfigRegion from '../ConfigRegion';
 import {
   mmPrompts,
   mmPromptHistory,
@@ -13,6 +11,7 @@ import {
   mmRebuildEstimate,
   mmRebuildRun,
 } from '../api';
+import ConfigRegion from '../ConfigRegion';
 
 jest.mock('../api', () => ({
   mmPrompts: jest.fn(),
@@ -119,14 +118,17 @@ const beforeInSlot = (slot: string, a: HTMLElement, b: HTMLElement): boolean => 
     document.querySelector(`[data-testid="mm-config-slot-${slot}"]`) as HTMLElement;
   const pos = a.compareDocumentPosition(b);
   return (
-    (pos & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
-    li(slot).contains(a) &&
-    li(slot).contains(b)
+    (pos & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && li(slot).contains(a) && li(slot).contains(b)
   );
 };
 
 const defaultPrompts = () =>
-  SLOTS.map((slot) => ({ slot, text: `default text for ${slot}`, source: 'default', createdBy: 'default' }));
+  SLOTS.map((slot) => ({
+    slot,
+    text: `default text for ${slot}`,
+    source: 'default',
+    createdBy: 'default',
+  }));
 
 const configResponse = () => ({
   passes: { extraction: true, agentImprovement: false, personalLearning: true },
@@ -191,9 +193,23 @@ describe('ConfigRegion', () => {
   it('renders three slots with effective text and the override badge when source is revision', async () => {
     mockMmPrompts.mockResolvedValue({
       prompts: [
-        { slot: 'memory-extraction', text: 'revised extraction', source: 'revision', createdBy: 'user', validFrom: '2026-01-01T00:00:00.000Z' },
-        { slot: 'agent-improvement', text: 'default text for agent-improvement', source: 'default' },
-        { slot: 'personal-learning', text: 'default text for personal-learning', source: 'default' },
+        {
+          slot: 'memory-extraction',
+          text: 'revised extraction',
+          source: 'revision',
+          createdBy: 'user',
+          validFrom: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          slot: 'agent-improvement',
+          text: 'default text for agent-improvement',
+          source: 'default',
+        },
+        {
+          slot: 'personal-learning',
+          text: 'default text for personal-learning',
+          source: 'default',
+        },
       ],
       overridable: true,
     });
@@ -201,8 +217,20 @@ describe('ConfigRegion', () => {
     mockMmPromptHistory.mockResolvedValue({
       slot: 'memory-extraction',
       history: [
-        { slot: 'memory-extraction', text: 'the seed default', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
-        { slot: 'memory-extraction', text: 'revised extraction', validFrom: '2026-01-01T00:00:00.000Z', seq: 1, createdBy: 'user' },
+        {
+          slot: 'memory-extraction',
+          text: 'the seed default',
+          validFrom: '2025-01-01T00:00:00.000Z',
+          seq: 0,
+          createdBy: 'seed',
+        },
+        {
+          slot: 'memory-extraction',
+          text: 'revised extraction',
+          validFrom: '2026-01-01T00:00:00.000Z',
+          seq: 1,
+          createdBy: 'user',
+        },
       ],
     });
     render(<ConfigRegion />);
@@ -212,14 +240,16 @@ describe('ConfigRegion', () => {
       expect(screen.getByTestId(`mm-config-slot-${slot}`)).toBeInTheDocument();
     }
     // MM-59: overridable renders the effective text in an editable textarea (value, not textContent).
-    expect(screen.getByTestId('mm-config-effective-memory-extraction')).toHaveValue('revised extraction');
+    expect(screen.getByTestId('mm-config-effective-memory-extraction')).toHaveValue(
+      'revised extraction',
+    );
     expect(screen.getByTestId('mm-config-override-badge-memory-extraction')).toBeInTheDocument();
-    expect(screen.queryByTestId('mm-config-override-badge-agent-improvement')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('mm-config-override-badge-agent-improvement'),
+    ).not.toBeInTheDocument();
     // MM-58: history is prefetched for revision-sourced slots without any
     // user action (the default underneath must not depend on expanding).
-    await waitFor(() =>
-      expect(mockMmPromptHistory).toHaveBeenCalledWith('memory-extraction'),
-    );
+    await waitFor(() => expect(mockMmPromptHistory).toHaveBeenCalledWith('memory-extraction'));
   });
 
   /* ── MM-59 item 1: in-place editing of the active prompt ─────────────── */
@@ -240,7 +270,14 @@ describe('ConfigRegion', () => {
 
   it('MM-59: editing the effective text and clicking Save POSTs the edited text and refreshes the slot', async () => {
     mockMmPrompts.mockResolvedValue({ prompts: defaultPrompts(), overridable: true });
-    mockMmPromptSave.mockResolvedValue({ revision: { seq: 1, text: 'revised extraction text', validFrom: '2026-01-02T00:00:00.000Z', createdBy: 'user' } });
+    mockMmPromptSave.mockResolvedValue({
+      revision: {
+        seq: 1,
+        text: 'revised extraction text',
+        validFrom: '2026-01-02T00:00:00.000Z',
+        createdBy: 'user',
+      },
+    });
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
 
@@ -260,7 +297,9 @@ describe('ConfigRegion', () => {
     // The refreshed effective text stays in the editor (never cleared to
     // empty). The default mock keeps serving the same text after the
     // refresh, so the editor must still hold the edited text.
-    expect(screen.getByTestId('mm-config-effective-memory-extraction')).toHaveValue('revised extraction text');
+    expect(screen.getByTestId('mm-config-effective-memory-extraction')).toHaveValue(
+      'revised extraction text',
+    );
   });
 
   it('MM-59: save is disabled while the text is unchanged from the effective text or empty', async () => {
@@ -304,8 +343,20 @@ describe('ConfigRegion', () => {
     mockMmPromptHistory.mockResolvedValue({
       slot: 'memory-extraction',
       history: [
-        { slot: 'memory-extraction', text: 'seed', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
-        { slot: 'memory-extraction', text: 'rev', validFrom: '2026-01-01T00:00:00.000Z', seq: 1, createdBy: 'user' },
+        {
+          slot: 'memory-extraction',
+          text: 'seed',
+          validFrom: '2025-01-01T00:00:00.000Z',
+          seq: 0,
+          createdBy: 'seed',
+        },
+        {
+          slot: 'memory-extraction',
+          text: 'rev',
+          validFrom: '2026-01-01T00:00:00.000Z',
+          seq: 1,
+          createdBy: 'user',
+        },
       ],
     });
     render(<ConfigRegion />);
@@ -319,14 +370,18 @@ describe('ConfigRegion', () => {
     expect(entry1).toHaveTextContent('2026-01-01T00:00:00.000Z');
     expect(entry1).toHaveTextContent('user');
     /** No destructive action anywhere in the history list. */
-    expect(within(screen.getByTestId('mm-config-slot-memory-extraction')).queryByText(/delete|remove/i)).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('mm-config-slot-memory-extraction')).queryByText(/delete|remove/i),
+    ).not.toBeInTheDocument();
   });
 
   it('history shows the empty state when no revisions exist', async () => {
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
     await userEvent.click(screen.getByTestId('mm-config-history-toggle-memory-extraction'));
-    expect(await screen.findByTestId('mm-config-history-empty-memory-extraction')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('mm-config-history-empty-memory-extraction'),
+    ).toBeInTheDocument();
   });
 
   it('renders pass toggles from /pass-prefs: user state drives the switch, /config still loads', async () => {
@@ -343,20 +398,41 @@ describe('ConfigRegion', () => {
     expect(extraction).toHaveAttribute('data-enabled', 'true');
     const agentImprovement = screen.getByTestId('mm-config-pass-agentImprovement');
     expect(agentImprovement).toHaveAttribute('data-enabled', 'false');
-    expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'false');
+    expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute(
+      'data-enabled',
+      'false',
+    );
     // Ceiling-enabled passes are user toggles: enabled Switch (MM-59: role="switch").
     expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toBeEnabled();
     expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toBeEnabled();
-    expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toHaveAttribute('role', 'switch');
-    expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toHaveAttribute(
+      'role',
+      'switch',
+    );
+    expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
     // Ceiling-disabled pass: disabled control + admin note.
     expect(screen.getByTestId('mm-config-pass-toggle-agentImprovement')).toBeDisabled();
-    expect(screen.getByTestId('mm-config-pass-toggle-agentImprovement')).toHaveAttribute('aria-checked', 'false');
-    expect(within(agentImprovement).getByTestId('mm-config-pass-admin-agentImprovement')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-config-pass-toggle-agentImprovement')).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    expect(
+      within(agentImprovement).getByTestId('mm-config-pass-admin-agentImprovement'),
+    ).toBeInTheDocument();
     // Enabled/disabled marking follows the effective state.
-    expect(within(agentImprovement).getByText('com_ui_mm_review_config_pass_disabled')).toBeInTheDocument();
-    expect(within(extraction).getByText('com_ui_mm_review_config_pass_enabled')).toBeInTheDocument();
+    expect(
+      within(agentImprovement).getByText('com_ui_mm_review_config_pass_disabled'),
+    ).toBeInTheDocument();
+    expect(
+      within(extraction).getByText('com_ui_mm_review_config_pass_enabled'),
+    ).toBeInTheDocument();
   });
 
   it('ceiling-disabled pass renders disabled with the admin note and is not clickable', async () => {
@@ -370,7 +446,10 @@ describe('ConfigRegion', () => {
     // A click on a disabled control fires nothing: no PUT, no state change.
     await userEvent.click(toggle);
     expect(mockMmPutPassPrefs).not.toHaveBeenCalled();
-    expect(screen.getByTestId('mm-config-pass-agentImprovement')).toHaveAttribute('data-enabled', 'false');
+    expect(screen.getByTestId('mm-config-pass-agentImprovement')).toHaveAttribute(
+      'data-enabled',
+      'false',
+    );
   });
 
   it('toggling a ceiling-enabled pass PUTs the new state and reflects the response', async () => {
@@ -393,10 +472,16 @@ describe('ConfigRegion', () => {
       }),
     );
     await waitFor(() =>
-      expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'true'),
+      expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute(
+        'data-enabled',
+        'true',
+      ),
     );
     // MM-59: the Switch reflects the stored truth via aria-checked.
-    expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('mm-config-pass-toggle-personalLearning')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
     expect(mockMmPutPassPrefs).toHaveBeenCalledTimes(1);
   });
 
@@ -456,7 +541,10 @@ describe('ConfigRegion', () => {
     // The error note appears and the switch reverts to the server truth.
     expect(await screen.findByTestId('mm-config-pass-error')).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute('data-enabled', 'false'),
+      expect(screen.getByTestId('mm-config-pass-personalLearning')).toHaveAttribute(
+        'data-enabled',
+        'false',
+      ),
     );
   });
 
@@ -496,7 +584,9 @@ describe('ConfigRegion', () => {
 
     const estimate = await screen.findByTestId('mm-config-rebuild-estimate');
     expect(estimate).toHaveTextContent('estimate note');
-    expect(within(estimate).getByText('com_ui_mm_review_config_rebuild_conversations')).toBeInTheDocument();
+    expect(
+      within(estimate).getByText('com_ui_mm_review_config_rebuild_conversations'),
+    ).toBeInTheDocument();
 
     await userEvent.click(within(estimate).getByText('com_ui_mm_review_config_rebuild_confirm'));
     await waitFor(() => expect(mockMmRebuildRun).toHaveBeenCalledTimes(1));
@@ -539,7 +629,9 @@ describe('ConfigRegion', () => {
     await screen.findByTestId('mm-config-region');
 
     await userEvent.click(screen.getByTestId('mm-config-history-toggle-memory-extraction'));
-    expect(await screen.findByTestId('mm-config-default-unavailable-memory-extraction')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('mm-config-default-unavailable-memory-extraction'),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId('mm-config-default-memory-extraction')).not.toBeInTheDocument();
   });
 
@@ -626,11 +718,22 @@ describe('ConfigRegion', () => {
     mockMmPromptHistory.mockResolvedValue({
       slot: 'memory-extraction',
       history: [
-        { slot: 'memory-extraction', text: 'seed', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
+        {
+          slot: 'memory-extraction',
+          text: 'seed',
+          validFrom: '2025-01-01T00:00:00.000Z',
+          seq: 0,
+          createdBy: 'seed',
+        },
       ],
     });
     mockMmPromptSave.mockResolvedValue({
-      revision: { seq: 1, text: 'new text', validFrom: '2026-01-02T00:00:00.000Z', createdBy: 'user' },
+      revision: {
+        seq: 1,
+        text: 'new text',
+        validFrom: '2026-01-02T00:00:00.000Z',
+        createdBy: 'user',
+      },
     });
     /** First fetch: seed only. The post-save re-fetch: the store now holds
      *  the appended revision (append-only trail, oldest first). */
@@ -638,14 +741,32 @@ describe('ConfigRegion', () => {
       .mockResolvedValueOnce({
         slot: 'memory-extraction',
         history: [
-          { slot: 'memory-extraction', text: 'seed', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
+          {
+            slot: 'memory-extraction',
+            text: 'seed',
+            validFrom: '2025-01-01T00:00:00.000Z',
+            seq: 0,
+            createdBy: 'seed',
+          },
         ],
       })
       .mockResolvedValue({
         slot: 'memory-extraction',
         history: [
-          { slot: 'memory-extraction', text: 'seed', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
-          { slot: 'memory-extraction', text: 'new text', validFrom: '2026-01-02T00:00:00.000Z', seq: 1, createdBy: 'user' },
+          {
+            slot: 'memory-extraction',
+            text: 'seed',
+            validFrom: '2025-01-01T00:00:00.000Z',
+            seq: 0,
+            createdBy: 'seed',
+          },
+          {
+            slot: 'memory-extraction',
+            text: 'new text',
+            validFrom: '2026-01-02T00:00:00.000Z',
+            seq: 1,
+            createdBy: 'user',
+          },
         ],
       });
     render(<ConfigRegion />);
@@ -685,8 +806,20 @@ describe('ConfigRegion', () => {
     mockMmPromptHistory.mockResolvedValue({
       slot: 'memory-extraction',
       history: [
-        { slot: 'memory-extraction', text: 'the seed default', validFrom: '2025-01-01T00:00:00.000Z', seq: 0, createdBy: 'seed' },
-        { slot: 'memory-extraction', text: 'revised', validFrom: '2026-01-01T00:00:00.000Z', seq: 1, createdBy: 'user' },
+        {
+          slot: 'memory-extraction',
+          text: 'the seed default',
+          validFrom: '2025-01-01T00:00:00.000Z',
+          seq: 0,
+          createdBy: 'seed',
+        },
+        {
+          slot: 'memory-extraction',
+          text: 'revised',
+          validFrom: '2026-01-01T00:00:00.000Z',
+          seq: 1,
+          createdBy: 'user',
+        },
       ],
     });
     render(<ConfigRegion />);
@@ -696,7 +829,9 @@ describe('ConfigRegion', () => {
     // row renders as the default underneath the override.
     const defaultBlock = await screen.findByTestId('mm-config-default-memory-extraction');
     expect(defaultBlock).toHaveTextContent('the seed default');
-    expect(screen.queryByTestId('mm-config-default-unavailable-memory-extraction')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('mm-config-default-unavailable-memory-extraction'),
+    ).not.toBeInTheDocument();
     expect(mockMmPromptHistory).toHaveBeenCalledWith('memory-extraction');
   });
 
@@ -709,7 +844,9 @@ describe('ConfigRegion', () => {
       const passKey = SLOT_PASS_KEY[slot];
       const li = screen.getByTestId(`mm-config-slot-${slot}`);
       // The pass row exists but carries the unavailable NOTE, not a control.
-      expect(within(li).getByText('com_ui_mm_review_config_passes_unavailable')).toBeInTheDocument();
+      expect(
+        within(li).getByText('com_ui_mm_review_config_passes_unavailable'),
+      ).toBeInTheDocument();
       expect(within(li).queryByTestId(`mm-config-pass-toggle-${passKey}`)).not.toBeInTheDocument();
       expect(within(li).queryByRole('switch')).not.toBeInTheDocument();
     }

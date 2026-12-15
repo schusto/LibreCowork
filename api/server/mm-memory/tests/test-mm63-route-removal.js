@@ -31,14 +31,14 @@ const Module = require('module');
 
 const MM_DIR = path.resolve(__dirname, '..');
 const PRODUCT_B_DIR = path.resolve(MM_DIR, 'product-b');
-const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
-const lifecycle = require(path.join(MM_DIR, 'core', 'lifecycle.js'));
+const _storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
+const _lifecycle = require(path.join(MM_DIR, 'core', 'lifecycle.js'));
 
 const DB_NAME = 'mm_b63_eval'; // isolated test db, never anything else
 const DB_GUARD = /^mm_b63_eval/;
 assert(DB_GUARD.test(DB_NAME), 'test db name must match the isolation guard');
 
-const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
+const _URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
 
 // ── stubs for the route file's unresolvable imports ─────────────────────────
 
@@ -57,7 +57,11 @@ Module._resolveFilename = function (request, ...rest) {
   return origResolve.call(this, request, ...rest);
 };
 function fakeExpress() {
-  const router = { routes: [], get: (...a) => router.routes.push(a), post: (...a) => router.routes.push(a) };
+  const router = {
+    routes: [],
+    get: (...a) => router.routes.push(a),
+    post: (...a) => router.routes.push(a),
+  };
   const app = { use: () => app };
   app.Router = () => router;
   return app;
@@ -68,15 +72,33 @@ function realRequireJwtAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
   next();
 }
-function realConfigMiddleware(req, res, next) { req.config = config; next(); }
+const config = { title: 'test', interface: {}, endPoints: {}, registration: {}, modelSpecs: {} };
+function realConfigMiddleware(req, res, next) {
+  req.config = config;
+  next();
+}
 stubModule('express', fakeExpress());
-const MIDDLEWARE_STUB = { requireJwtAuth: realRequireJwtAuth, configMiddleware: realConfigMiddleware };
+const MIDDLEWARE_STUB = {
+  requireJwtAuth: realRequireJwtAuth,
+  configMiddleware: realConfigMiddleware,
+};
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
-const ROUTE_FILE = path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js');
+const ROUTE_FILE = path.resolve(
+  MM_DIR,
+  '..',
+  '..',
+  '..',
+  'api',
+  'server',
+  'routes',
+  'mm-memory.js',
+);
 if (!require('fs').existsSync(ROUTE_FILE)) {
-  console.log('SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes).');
+  console.log(
+    'SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes).',
+  );
   process.exit(0);
 }
 const routeMod = require(ROUTE_FILE);
@@ -90,27 +112,41 @@ for (const entry of router.routes || []) {
 
 // ── fixtures (synthetic, contract-shaped, neutral names only) ───────────────
 
-function lessonRow(over) {
-  return Object.assign({
-    id: 'aaaaaa0000a1',
-    conv: 'conv-2026-0001',
-    date: '2026-12-02',
-    entity: { name: 'widget', type: 'person', slug: 'alpha-page', scope: 'person', subject: 'widget' },
-    lesson: 'alpha lesson',
-    provenance: { type: 'user' },
-    lifecycle: 'confirmed',
-    attested: true,
-  }, over || {});
+function _lessonRow(over) {
+  return Object.assign(
+    {
+      id: 'aaaaaa0000a1',
+      conv: 'conv-2026-0001',
+      date: '2026-12-02',
+      entity: {
+        name: 'widget',
+        type: 'person',
+        slug: 'alpha-page',
+        scope: 'person',
+        subject: 'widget',
+      },
+      lesson: 'alpha lesson',
+      provenance: { type: 'user' },
+      lifecycle: 'confirmed',
+      attested: true,
+    },
+    over || {},
+  );
 }
 
 // ── tiny test harness ───────────────────────────────────────────────────────
 
 const results = [];
-let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
-
+let _failures = 0;
+function _test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function _eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── assertions ──────────────────────────────────────────────────────────────
 
@@ -129,22 +165,34 @@ async function main() {
   // 4. The route file no longer requires import-live-state (no file-path
   //    wiring in the router; the ops tooling stays in import/ only).
   const src = require('fs').readFileSync(ROUTE_FILE, 'utf8');
-  ok(!src.includes("import-live-state"), 'router must not require import-live-state');
-  ok(!src.includes('MM_INGEST_LEDGER') && !src.includes('MM_INGEST_PAGES'),
-     'router must not read file-path env vars');
+  ok(!src.includes('import-live-state'), 'router must not require import-live-state');
+  ok(
+    !src.includes('MM_INGEST_LEDGER') && !src.includes('MM_INGEST_PAGES'),
+    'router must not read file-path env vars',
+  );
 
   // 5. Route file still loads and exports a router (sanity: removal did not
   //    break the module).
-  ok(router && Array.isArray(router.routes) && router.routes.length > 10,
-     'router still registered its routes');
+  ok(
+    router && Array.isArray(router.routes) && router.routes.length > 10,
+    'router still registered its routes',
+  );
 
   let failed = 0;
   for (const [name, fn] of results) {
-    try { await fn(); console.log(`PASS  ${name}`); }
-    catch (e) { failed++; console.log(`FAIL  ${name}: ${e.message}`); }
+    try {
+      await fn();
+      console.log(`PASS  ${name}`);
+    } catch (e) {
+      failed++;
+      console.log(`FAIL  ${name}: ${e.message}`);
+    }
   }
   console.log(failed === 0 ? 'ALL PASS' : `${failed} FAILURES`);
   process.exit(failed === 0 ? 0 : 1);
 }
 
-main().catch((e) => { console.error('HARNESS ERROR', e); process.exit(1); });
+main().catch((e) => {
+  console.error('HARNESS ERROR', e);
+  process.exit(1);
+});

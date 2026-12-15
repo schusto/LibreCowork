@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, ChevronDown, ChevronRight, CircleHelp } from 'lucide-react';
-import { Button, Spinner, Switch, TooltipAnchor } from '@librechat/client';
 import { SystemRoles } from 'librechat-data-provider';
+import { Button, Spinner, Switch, TooltipAnchor } from '@librechat/client';
+import { AlertCircle, ChevronDown, ChevronRight, CircleHelp } from 'lucide-react';
 import type { TranslationKeys } from '~/hooks/useLocalize';
-import { useLocalize, useAuthContext } from '~/hooks';
 import {
   mmPrompts,
   mmPromptHistory,
@@ -21,6 +20,7 @@ import {
   MMRebuildEstimate,
   MMRebuildSummary,
 } from './api';
+import { useLocalize, useAuthContext } from '~/hooks';
 
 /**
  * Left-hand prompts / configuration region (card MM-40 / UI-4).
@@ -230,7 +230,7 @@ export default function ConfigRegion() {
   /** Refresh one slot after a save (the endpoint is append-only; the list
    *  endpoint re-resolves the effective entry). */
   const refreshSlot = useCallback(
-    (slot: string) => {
+    (_slot: string) => {
       return mmPrompts().then((res) => {
         const list = res.prompts ?? [];
         setPrompts(list);
@@ -425,9 +425,11 @@ export default function ConfigRegion() {
         className="border-border-medium bg-surface-secondary rounded-lg border p-4 text-center"
       >
         <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
-        <p className="text-text-primary text-sm">{localize('com_ui_mm_review_config_load_failed')}</p>
+        <p className="text-text-primary text-sm">
+          {localize('com_ui_mm_review_config_load_failed')}
+        </p>
         {error && <p className="text-text-secondary mt-1 text-xs">{error}</p>}
-        <Button size="sm" variant="outline" className="border-border-medium mt-2" onClick={load}>
+        <Button size="sm" variant="outline" className="mt-2" onClick={load}>
           {localize('com_ui_mm_review_retry')}
         </Button>
       </div>
@@ -526,7 +528,7 @@ export default function ConfigRegion() {
                       {passPrefs.ceiling[passKey] !== true && (
                         <span
                           data-testid={`mm-config-pass-admin-${passKey}`}
-                          className="text-text-secondary rounded bg-surface-hover px-1.5 py-0.5 text-xs"
+                          className="text-text-secondary bg-surface-hover rounded px-1.5 py-0.5 text-xs"
                         >
                           {localize('com_ui_mm_review_config_pass_admin_set')}
                         </span>
@@ -554,7 +556,7 @@ export default function ConfigRegion() {
                           className={
                             passPrefs.user[passKey] === true
                               ? 'text-status-success text-xs'
-                              : 'text-text-secondary rounded bg-surface-hover px-1.5 py-0.5 text-xs'
+                              : 'text-text-secondary bg-surface-hover rounded px-1.5 py-0.5 text-xs'
                           }
                         >
                           {localize(
@@ -569,7 +571,11 @@ export default function ConfigRegion() {
                 </div>
               )}
               {passErr && (
-                <p data-testid="mm-config-pass-error" role="alert" className="text-text-secondary mt-1 text-xs">
+                <p
+                  data-testid="mm-config-pass-error"
+                  role="alert"
+                  className="text-text-secondary mt-1 text-xs"
+                >
                   {passErr}
                 </p>
               )}
@@ -580,6 +586,7 @@ export default function ConfigRegion() {
                   testid, an in-place textarea seeded from entry.text; a
                   save appends a new revision server-side. When not
                   overridable the read-only <pre> rendering is unchanged. */}
+              {/* eslint-disable-next-line no-nested-ternary */}
               {entry ? (
                 overridable ? (
                   <textarea
@@ -601,13 +608,16 @@ export default function ConfigRegion() {
                 ) : (
                   <pre
                     data-testid={`mm-config-effective-${slot}`}
-                    className="bg-surface-secondary text-text-primary mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded p-2 font-mono text-xs"
+                    className="bg-surface-secondary text-text-primary mt-2 max-h-40 overflow-y-auto rounded p-2 font-mono text-xs whitespace-pre-wrap"
                   >
                     {entry.text}
                   </pre>
                 )
               ) : (
-                <p data-testid={`mm-config-effective-missing-${slot}`} className="text-text-secondary mt-2 text-xs">
+                <p
+                  data-testid={`mm-config-effective-missing-${slot}`}
+                  className="text-text-secondary mt-2 text-xs"
+                >
                   {localize('com_ui_mm_review_config_slot_unavailable')}
                 </p>
               )}
@@ -620,12 +630,15 @@ export default function ConfigRegion() {
                 {defaultText !== null ? (
                   <pre
                     data-testid={`mm-config-default-${slot}`}
-                    className="text-text-secondary mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-dashed border-border-medium p-2 font-mono text-xs"
+                    className="text-text-secondary border-border-medium mt-1 max-h-32 overflow-y-auto rounded border border-dashed p-2 font-mono text-xs whitespace-pre-wrap"
                   >
                     {defaultText}
                   </pre>
                 ) : (
-                  <p data-testid={`mm-config-default-unavailable-${slot}`} className="text-text-secondary mt-1 text-xs">
+                  <p
+                    data-testid={`mm-config-default-unavailable-${slot}`}
+                    className="text-text-secondary mt-1 text-xs"
+                  >
                     {localize('com_ui_mm_review_config_default_unavailable')}
                   </p>
                 )}
@@ -688,17 +701,26 @@ export default function ConfigRegion() {
                 {hist.open && (
                   <div className="mt-1">
                     {hist.loading && (
-                      <p data-testid={`mm-config-history-loading-${slot}`} className="text-text-secondary text-xs">
+                      <p
+                        data-testid={`mm-config-history-loading-${slot}`}
+                        className="text-text-secondary text-xs"
+                      >
                         {localize('com_ui_mm_review_config_history_loading')}
                       </p>
                     )}
                     {hist.error && (
-                      <p data-testid={`mm-config-history-error-${slot}`} className="text-text-secondary text-xs">
+                      <p
+                        data-testid={`mm-config-history-error-${slot}`}
+                        className="text-text-secondary text-xs"
+                      >
                         {localize('com_ui_mm_review_config_history_failed')}
                       </p>
                     )}
                     {!hist.loading && !hist.error && hist.history.length === 0 && (
-                      <p data-testid={`mm-config-history-empty-${slot}`} className="text-text-secondary text-xs">
+                      <p
+                        data-testid={`mm-config-history-empty-${slot}`}
+                        className="text-text-secondary text-xs"
+                      >
                         {localize('com_ui_mm_review_config_history_empty')}
                       </p>
                     )}
@@ -754,26 +776,31 @@ export default function ConfigRegion() {
               }
             />
           </div>
-          <p className="text-text-secondary mt-1 text-xs">{localize('com_ui_mm_review_config_rebuild_note')}</p>
+          <p className="text-text-secondary mt-1 text-xs">
+            {localize('com_ui_mm_review_config_rebuild_note')}
+          </p>
 
           {rebuildError && (
-            <p data-testid="mm-config-rebuild-error" role="alert" className="text-text-secondary mt-2 text-xs">
+            <p
+              data-testid="mm-config-rebuild-error"
+              role="alert"
+              className="text-text-secondary mt-2 text-xs"
+            >
               {rebuildError}
             </p>
           )}
 
           {rebuildPhase === 'idle' && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="border-border-medium mt-2"
-              onClick={startEstimate}
-            >
+            <Button size="sm" variant="outline" className="mt-2" onClick={startEstimate}>
               {localize('com_ui_mm_review_config_rebuild')}
             </Button>
           )}
           {rebuildPhase === 'estimating' && (
-            <p data-testid="mm-config-rebuild-estimating" role="status" className="text-text-secondary mt-2 text-xs">
+            <p
+              data-testid="mm-config-rebuild-estimating"
+              role="status"
+              className="text-text-secondary mt-2 text-xs"
+            >
               {localize('com_ui_mm_review_config_rebuild_estimating')}
             </p>
           )}
@@ -806,7 +833,7 @@ export default function ConfigRegion() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="border-border-medium"
+                  className=""
                   onClick={() => {
                     setRebuildPhase('idle');
                     setEstimate(null);
@@ -818,7 +845,11 @@ export default function ConfigRegion() {
             </div>
           )}
           {rebuildPhase === 'running' && (
-            <p data-testid="mm-config-rebuild-running" role="status" className="text-text-secondary mt-2 text-xs">
+            <p
+              data-testid="mm-config-rebuild-running"
+              role="status"
+              className="text-text-secondary mt-2 text-xs"
+            >
               {localize('com_ui_mm_review_config_rebuild_running')}
             </p>
           )}

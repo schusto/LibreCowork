@@ -37,17 +37,30 @@ function pairKey(a, b) {
 // Stable row id: replaying the same decision appends nothing new (same
 // formula as the reference person-alias.js, so replayed rows keep their ids).
 const aliasRowId = (kind, a, b) =>
-  crypto.createHash('md5').update(kind + '|' + a + '|' + b).digest('hex').slice(0, 12);
+  crypto
+    .createHash('md5')
+    .update(kind + '|' + a + '|' + b)
+    .digest('hex')
+    .slice(0, 12);
 
 /** Alias verdict rows only, oldest first; ties broken by id for determinism. */
 function aliasRows(rows) {
   return (Array.isArray(rows) ? rows : [])
-    .filter((r) => r && typeof r === 'object'
-      && (r.kind === 'alias' || r.kind === 'alias_revoke')
-      && r.old && r.new && r.old !== r.new)
+    .filter(
+      (r) =>
+        r &&
+        typeof r === 'object' &&
+        (r.kind === 'alias' || r.kind === 'alias_revoke') &&
+        r.old &&
+        r.new &&
+        r.old !== r.new,
+    )
     .slice()
-    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))
-      || String(a.id || '').localeCompare(String(b.id || '')));
+    .sort(
+      (a, b) =>
+        String(a.date || '').localeCompare(String(b.date || '')) ||
+        String(a.id || '').localeCompare(String(b.id || '')),
+    );
 }
 
 /**
@@ -63,7 +76,12 @@ function aliasVerdicts(rows) {
     const stamp = `${String(r.date || '')}|${r.kind === 'alias_revoke' ? '1' : '0'}|${String(r.id || '')}`;
     const prev = best.get(key);
     if (!prev || stamp >= prev.stamp) {
-      best.set(key, { stamp, verdict: r.kind === 'alias_revoke' ? 'revoke' : 'merge', from: r.old, to: r.new });
+      best.set(key, {
+        stamp,
+        verdict: r.kind === 'alias_revoke' ? 'revoke' : 'merge',
+        from: r.old,
+        to: r.new,
+      });
     }
   }
   return best;
@@ -83,7 +101,8 @@ function aliasMap(rows) {
     let guard = 0;
     while (parent.has(root) && parent.get(root) !== root && guard++ < 64) root = parent.get(root);
     // Path compression, bounded by the guard above (cycle-proof).
-    let cur = x, steps = 0;
+    let cur = x,
+      steps = 0;
     while (parent.has(cur) && parent.get(cur) !== cur && steps++ < 64) {
       const nxt = parent.get(cur);
       parent.set(cur, root);
@@ -92,7 +111,8 @@ function aliasMap(rows) {
     return root;
   };
   const union = (a, b) => {
-    const ra = find(a), rb = find(b);
+    const ra = find(a),
+      rb = find(b);
     if (ra === rb) return;
     const [keep, drop] = ra < rb ? [ra, rb] : [rb, ra]; // deterministic survivor
     parent.set(drop, keep);
@@ -139,10 +159,14 @@ function canonicalOf(rows, slug) {
 /** Every distinct canonical winner among these raw row slugs. Pure. */
 function canonicalSlugs(slugs, rows) {
   const m = aliasMap(rows);
-  const seen = new Set(), out = [];
+  const seen = new Set(),
+    out = [];
   for (const s of slugs || []) {
     const c = m.has(s) ? m.get(s) : s;
-    if (!seen.has(c)) { seen.add(c); out.push(c); }
+    if (!seen.has(c)) {
+      seen.add(c);
+      out.push(c);
+    }
   }
   return out;
 }
@@ -156,6 +180,14 @@ function absorbedSlugs(rows) {
 }
 
 module.exports = {
-  pairKey, aliasRowId, aliasRows, aliasVerdicts, aliasMap,
-  resolveSlug, canonicalOf, canonicalSlugs, absorbedSlugs, MAX_HOPS,
+  pairKey,
+  aliasRowId,
+  aliasRows,
+  aliasVerdicts,
+  aliasMap,
+  resolveSlug,
+  canonicalOf,
+  canonicalSlugs,
+  absorbedSlugs,
+  MAX_HOPS,
 };

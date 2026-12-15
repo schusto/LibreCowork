@@ -35,7 +35,7 @@ const CREATED_BY = Object.freeze(['seed', 'admin', 'user']);
 
 // ── driver resolution (reused from store.js; no npm installs) ───────────────
 const { resolveDriverPath } = require('./store.js');
-const { ADMIN_DEFAULT_PROMPTS, SLOTS, defaultFor, loadDefaults } = require('./admin-defaults.js');
+const { ADMIN_DEFAULT_PROMPTS, SLOTS, _defaultFor, loadDefaults } = require('./admin-defaults.js');
 
 // ── scoping guard (same shape as store.js) ──────────────────────────────────
 
@@ -43,17 +43,18 @@ function requireUserId(userId) {
   if (typeof userId !== 'string' || userId.length === 0) {
     throw new Error(
       'prompt-store: userId is mandatory as the first argument; ' +
-      'a query without userId must never reach the database (mm-product-b §4).',
+        'a query without userId must never reach the database (mm-product-b §4).',
     );
   }
   return userId;
 }
 
 function requireSlot(slot) {
-  if (typeof slot !== 'string' || !Object.prototype.hasOwnProperty.call(ADMIN_DEFAULT_PROMPTS, slot)) {
-    throw new Error(
-      `prompt-store: unknown prompt slot "${slot}" (known: ${SLOTS.join(', ')})`,
-    );
+  if (
+    typeof slot !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(ADMIN_DEFAULT_PROMPTS, slot)
+  ) {
+    throw new Error(`prompt-store: unknown prompt slot "${slot}" (known: ${SLOTS.join(', ')})`);
   }
   return slot;
 }
@@ -182,10 +183,7 @@ function createPromptStore(opts) {
     requireUserId(userId);
     requireSlot(slot);
     await seedIfAbsent(userId);
-    const docs = await collection()
-      .find({ userId, slot })
-      .sort({ seq: 1 })
-      .toArray();
+    const docs = await collection().find({ userId, slot }).sort({ seq: 1 }).toArray();
     return docs.map(strip);
   }
 
@@ -247,7 +245,13 @@ function createPromptStore(opts) {
     // reported as source 'default' so the surface reads uniformly across
     // modes. Only admin/user revisions count as overrides.
     if (rev && rev.createdBy !== 'seed') {
-      return { slot, text: rev.text, source: 'revision', createdBy: rev.createdBy, validFrom: rev.validFrom };
+      return {
+        slot,
+        text: rev.text,
+        source: 'revision',
+        createdBy: rev.createdBy,
+        validFrom: rev.validFrom,
+      };
     }
     return {
       slot,
@@ -292,7 +296,7 @@ function createPromptStore(opts) {
     if (!adminEditable) {
       throw new Error(
         'prompt-store: prompt revisions are read-only in this deployment ' +
-        '(memory.mm.prompts.adminEditable is false); no revision can be appended.',
+          '(memory.mm.prompts.adminEditable is false); no revision can be appended.',
       );
     }
     if (typeof text !== 'string' || text.trim().length === 0) {

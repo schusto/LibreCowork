@@ -30,7 +30,12 @@ const fs = require('fs');
 const path = require('path');
 
 const PROMPTS_DIR = path.join(__dirname, 'prompts');
-const SLOTS = Object.freeze(['memory-extraction', 'agent-improvement', 'personal-learning', 'link-judge']);
+const SLOTS = Object.freeze([
+  'memory-extraction',
+  'agent-improvement',
+  'personal-learning',
+  'link-judge',
+]);
 
 /**
  * loadDefaults({ promptsDir?, overrides? }) — read the three slot defaults
@@ -56,11 +61,11 @@ function loadDefaults(opts) {
     if (text.trim().length === 0) {
       throw new Error(
         `admin-defaults: default prompt file is empty: ${file} ` +
-        '(a silent empty prompt is never acceptable)',
+          '(a silent empty prompt is never acceptable)',
       );
     }
     const override = overrides[slot];
-    out[slot] = (typeof override === 'string' && override.trim().length > 0) ? override : text;
+    out[slot] = typeof override === 'string' && override.trim().length > 0 ? override : text;
   }
   return Object.freeze(out);
 }
@@ -74,7 +79,9 @@ function cachedDefaults() {
   return _cache;
 }
 /** clearCache() — drop the cached load (tests that swap prompt files). */
-function clearCache() { _cache = null; }
+function clearCache() {
+  _cache = null;
+}
 
 const ADMIN_DEFAULT_PROMPTS = Object.freeze(Object.assign({}, cachedDefaults()));
 

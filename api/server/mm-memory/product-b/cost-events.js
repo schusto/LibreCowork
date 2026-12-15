@@ -62,7 +62,7 @@ async function appendCostEvent(store, event) {
       ts,
       runKind,
       userId,
-      meter: (e.meter && typeof e.meter === 'object') ? e.meter : null,
+      meter: e.meter && typeof e.meter === 'object' ? e.meter : null,
     };
     if (e.config && typeof e.config === 'object') doc.config = e.config;
     await store.db().collection(COST_EVENTS_COLLECTION).insertOne(doc);
@@ -85,8 +85,17 @@ async function listCostEvents(store, filter = {}) {
     if (filter.since) q.ts.$gte = filter.since;
     if (filter.until) q.ts.$lte = filter.until;
   }
-  const docs = await store.db().collection(COST_EVENTS_COLLECTION).find(q).sort({ ts: 1 }).toArray();
-  return docs.map((d) => { const out = Object.assign({}, d); delete out._id; return out; });
+  const docs = await store
+    .db()
+    .collection(COST_EVENTS_COLLECTION)
+    .find(q)
+    .sort({ ts: 1 })
+    .toArray();
+  return docs.map((d) => {
+    const out = Object.assign({}, d);
+    delete out._id;
+    return out;
+  });
 }
 
 // ── money at read time ───────────────────────────────────────────────────────
@@ -99,7 +108,10 @@ function normalizePrices(prices) {
       const ip = Number(p.inputPer1k);
       const op = Number(p.outputPer1k);
       if (Number.isFinite(ip) || Number.isFinite(op)) {
-        out[tier] = { inputPer1k: Number.isFinite(ip) ? ip : 0, outputPer1k: Number.isFinite(op) ? op : 0 };
+        out[tier] = {
+          inputPer1k: Number.isFinite(ip) ? ip : 0,
+          outputPer1k: Number.isFinite(op) ? op : 0,
+        };
       }
     }
   }
@@ -107,14 +119,14 @@ function normalizePrices(prices) {
 }
 
 /** Price one { calls, inputTokens, outputTokens } bucket against the table. */
-function priceBucket(bucket, prices) {
-  const calls = bucket && bucket.calls || 0;
-  const it = bucket && bucket.inputTokens || 0;
-  const ot = bucket && bucket.outputTokens || 0;
+function _priceBucket(bucket, _prices) {
+  const calls = (bucket && bucket.calls) || 0;
+  const it = (bucket && bucket.inputTokens) || 0;
+  const ot = (bucket && bucket.outputTokens) || 0;
   let total = 0;
   let priced = false;
-  const per = {};
-  for (const [tier, b] of Object.entries(bucket && bucket.byTier || {})) {
+  const _per = {};
+  for (const [_tier, _b] of Object.entries((bucket && bucket.byTier) || {})) {
     // per-tier pricing handled by the caller when it has tier granularity
   }
   return { calls, inputTokens: it, outputTokens: ot, money: total, priced };
@@ -184,8 +196,14 @@ function createCostAggregator({ store, prices } = {}) {
       const month = d.toISOString().slice(0, 7); // YYYY-MM (UTC: the run's own clock)
       bucketAdd(byMonth, month, {
         calls: meter.llmCalls || 0,
-        inputTokens: Object.values(meter.byPhase || {}).reduce((s, b) => s + ((b && b.inputTokens) || 0), 0),
-        outputTokens: Object.values(meter.byPhase || {}).reduce((s, b) => s + ((b && b.outputTokens) || 0), 0),
+        inputTokens: Object.values(meter.byPhase || {}).reduce(
+          (s, b) => s + ((b && b.inputTokens) || 0),
+          0,
+        ),
+        outputTokens: Object.values(meter.byPhase || {}).reduce(
+          (s, b) => s + ((b && b.outputTokens) || 0),
+          0,
+        ),
       });
     }
 
@@ -204,10 +222,13 @@ function createCostAggregator({ store, prices } = {}) {
     }
 
     const projection = {
-      nightly: nightlyProjection(events.filter((e) => e.runKind === 'nightly'), {
-        intervalHours: opts.intervalHours,
-        prices: priceTable,
-      }),
+      nightly: nightlyProjection(
+        events.filter((e) => e.runKind === 'nightly'),
+        {
+          intervalHours: opts.intervalHours,
+          prices: priceTable,
+        },
+      ),
     };
     if (opts.rebuildProjection) projection.rebuild = opts.rebuildProjection;
     return { actual, projection };
@@ -228,10 +249,13 @@ function createCostAggregator({ store, prices } = {}) {
  * (the scheduler's own default, scheduler.js).
  */
 function nightlyProjection(nightlyEvents, { intervalHours, prices } = {}) {
-  const noData = { data: 'no-data', reason: 'no persisted nightly run snapshots yet; projection would be a guess, not a number' };
+  const noData = {
+    data: 'no-data',
+    reason: 'no persisted nightly run snapshots yet; projection would be a guess, not a number',
+  };
   const events = Array.isArray(nightlyEvents) ? nightlyEvents.filter((e) => e && e.meter) : [];
   if (!events.length) return noData;
-  const hours = (Number.isFinite(intervalHours) && intervalHours > 0) ? intervalHours : 24;
+  const hours = Number.isFinite(intervalHours) && intervalHours > 0 ? intervalHours : 24;
   const runsPerDay = 24 / hours;
   const last = events[events.length - 1];
   const byPhase = last.meter.byPhase || {};
@@ -258,9 +282,13 @@ function nightlyProjection(nightlyEvents, { intervalHours, prices } = {}) {
     let any = false;
     for (const [tier, b] of Object.entries(byPhase)) {
       const m = moneyForTokens((b && b.inputTokens) || 0, (b && b.outputTokens) || 0, tier, prices);
-      if (m !== null) { perDay += m; any = true; }
+      if (m !== null) {
+        perDay += m;
+        any = true;
+      }
     }
-    if (any) out.projected.money = { perDay: perDay * runsPerDay, perMonth30: perDay * runsPerDay * 30 };
+    if (any)
+      out.projected.money = { perDay: perDay * runsPerDay, perMonth30: perDay * runsPerDay * 30 };
   }
   return out;
 }

@@ -85,7 +85,10 @@ const transportStub = {
   calls: [],
   async call(req) {
     transportStub.calls.push({ tier: req.tier, model: req.model, input: String(req.input || '') });
-    return { verdict: { verdict: 'ok', proposals: [] }, usage: { input_tokens: 111, output_tokens: 22 } };
+    return {
+      verdict: { verdict: 'ok', proposals: [] },
+      usage: { input_tokens: 111, output_tokens: 22 },
+    };
   },
 };
 stubModule(path.join(PRODUCT_B_DIR, 'transport.js'), {
@@ -218,7 +221,11 @@ test('observe: non-admin GET /cost — defect returns 200 + global snapshot', as
 
 test('RED->GREEN: non-admin authenticated GET /cost gets 403, no meter payload', async () => {
   const res = await callRoute('/cost', NON_ADMIN);
-  eq(res.statusCode, 403, `non-admin must get 403 (the defect returns 200 + global snapshot), got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+  eq(
+    res.statusCode,
+    403,
+    `non-admin must get 403 (the defect returns 200 + global snapshot), got ${res.statusCode}: ${JSON.stringify(res.body)}`,
+  );
   ok(!res.body || !res.body.meter, 'the 403 body must NOT carry the meter snapshot');
 });
 

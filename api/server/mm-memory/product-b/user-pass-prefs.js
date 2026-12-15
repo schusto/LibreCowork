@@ -38,7 +38,7 @@ function requireUserId(userId) {
   if (typeof userId !== 'string' || userId.length === 0) {
     throw new Error(
       'user-pass-prefs: userId is mandatory as the first argument; ' +
-      'a query without userId must never reach the database (mm-product-b §4).',
+        'a query without userId must never reach the database (mm-product-b §4).',
     );
   }
   return userId;
@@ -50,7 +50,7 @@ function requireUserId(userId) {
  *  Same default-true semantics as ingest-loop.js toggle(): only an explicit
  *  false disables a pass. Pure; never reads anything but its argument. */
 function ceilingFromConfig(passesCfg) {
-  const cfg = (passesCfg && typeof passesCfg === 'object') ? passesCfg : {};
+  const cfg = passesCfg && typeof passesCfg === 'object' ? passesCfg : {};
   const out = {};
   for (const key of PASS_KEYS) out[key] = cfg[key] !== false;
   return out;
@@ -64,10 +64,17 @@ function ceilingFromConfig(passesCfg) {
  */
 function effective(passesCfg, userDoc) {
   const ceiling = ceilingFromConfig(passesCfg);
-  const stored = (userDoc && userDoc.passes && typeof userDoc.passes === 'object') ? userDoc.passes : null;
+  const stored =
+    userDoc && userDoc.passes && typeof userDoc.passes === 'object' ? userDoc.passes : null;
   const out = {};
   for (const key of PASS_KEYS) {
-    out[key] = ceiling[key] ? (stored && typeof stored[key] === 'boolean' ? stored[key] : ceiling[key]) : false;
+    if (!ceiling[key]) {
+      out[key] = false;
+    } else if (stored && typeof stored[key] === 'boolean') {
+      out[key] = stored[key];
+    } else {
+      out[key] = ceiling[key];
+    }
   }
   return out;
 }
@@ -80,7 +87,7 @@ function effective(passesCfg, userDoc) {
  */
 function clampToCeiling(passesCfg, desired) {
   const ceiling = ceilingFromConfig(passesCfg);
-  const d = (desired && typeof desired === 'object') ? desired : {};
+  const d = desired && typeof desired === 'object' ? desired : {};
   const passes = {};
   const clamped = [];
   for (const key of PASS_KEYS) {
@@ -149,9 +156,7 @@ function createPassPrefsStore(opts) {
   /** Create the unique index. Idempotent; call once at startup. */
   async function init() {
     await connect();
-    await collection().createIndexes([
-      { key: { userId: 1 }, name: 'userId_unique', unique: true },
-    ]);
+    await collection().createIndexes([{ key: { userId: 1 }, name: 'userId_unique', unique: true }]);
   }
 
   function strip(doc) {
@@ -177,7 +182,10 @@ function createPassPrefsStore(opts) {
   async function getEffective(userId) {
     requireUserId(userId);
     const doc = await getDoc(userId);
-    return { ceiling: ceilingFromConfig(config.ingest && config.ingest.passes), user: effective(config.ingest && config.ingest.passes, doc) };
+    return {
+      ceiling: ceilingFromConfig(config.ingest && config.ingest.passes),
+      user: effective(config.ingest && config.ingest.passes, doc),
+    };
   }
 
   // ── write ──────────────────────────────────────────────────────────────────
@@ -192,11 +200,7 @@ function createPassPrefsStore(opts) {
     requireUserId(userId);
     const { passes, clamped } = clampToCeiling(config.ingest && config.ingest.passes, desired);
     const doc = { userId, passes, updatedAt: now().toISOString() };
-    await collection().updateOne(
-      { userId },
-      { $set: doc },
-      { upsert: true },
-    );
+    await collection().updateOne({ userId }, { $set: doc }, { upsert: true });
     const stored = await getDoc(userId);
     return { doc: stored, clamped };
   }
@@ -207,7 +211,7 @@ function createPassPrefsStore(opts) {
    * user; a disabled pass returns a skipped result with a reason code
    * (same shape as the passes' own signal-filter skips).
    */
-  function wrapPass(pass, userId) {
+  function wrapPass(pass, _userId) {
     if (!pass || typeof pass.run !== 'function') {
       throw new Error('user-pass-prefs: wrapPass requires a pass with a run() method');
     }

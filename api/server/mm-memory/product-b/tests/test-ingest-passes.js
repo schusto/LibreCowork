@@ -33,21 +33,51 @@ const USER_B = 'b9-synthetic-b';
 const T0 = new Date('2026-12-11T09:00:00Z');
 const ts = (mins) => new Date(T0.getTime() + mins * 60000);
 
-let passed = 0, failed = 0;
+let passed = 0,
+  failed = 0;
 async function test(name, fn) {
-  try { await fn(); passed++; console.log(`ok   ${name}`); }
-  catch (e) { failed++; console.log(`FAIL ${name}: ${e.message}`); }
+  try {
+    await fn();
+    passed++;
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${e.message}`);
+  }
 }
 
 // ── fixtures (synthetic; LibreChat message shape, mirroring test-ingest-loop.js) ──
 function userMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: true, sender: 'User', text, createdAt: when, messageId: `${convId}-u-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: true,
+    sender: 'User',
+    text,
+    createdAt: when,
+    messageId: `${convId}-u-${when.getTime()}`,
+  };
 }
 function agentMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: false, sender: 'Test Agent', text: '', content: [{ type: 'text', text }], createdAt: when, messageId: `${convId}-a-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: false,
+    sender: 'Test Agent',
+    text: '',
+    content: [{ type: 'text', text }],
+    createdAt: when,
+    messageId: `${convId}-a-${when.getTime()}`,
+  };
 }
 function convoDoc(userId, convId) {
-  return { conversationId: convId, user: userId, title: 'synthetic', createdAt: T0, updatedAt: ts(10), isArchived: false, endpoint: 'test' };
+  return {
+    conversationId: convId,
+    user: userId,
+    title: 'synthetic',
+    createdAt: T0,
+    updatedAt: ts(10),
+    isArchived: false,
+    endpoint: 'test',
+  };
 }
 
 // Quotes the stubs return verbatim from user turns (the quote gate requires it).
@@ -74,11 +104,18 @@ function momentConvoMessages(convId) {
 
 // ── stub transports (no real LLM) ───────────────────────────────────────────
 
-const TIERS = ['extraction', 'moment', 'baseline', 'distill', 'personal'];
+const _TIERS = ['extraction', 'moment', 'baseline', 'distill', 'personal'];
 // MM-104: combinedModel joins the tier set. With extraction AND
 // personalLearning both effective (the default here), the loop routes to
 // the combined tier (D3) instead of the separate extraction+personal calls.
-const ALL_TIERS = { extractionModel: 'stub-model', momentModel: 'stub-model', baselineModel: 'stub-model', distillModel: 'stub-model', personalModel: 'stub-model', combinedModel: 'stub-model' };
+const ALL_TIERS = {
+  extractionModel: 'stub-model',
+  momentModel: 'stub-model',
+  baselineModel: 'stub-model',
+  distillModel: 'stub-model',
+  personalModel: 'stub-model',
+  combinedModel: 'stub-model',
+};
 
 function stubTransport() {
   const calls = [];
@@ -89,7 +126,17 @@ function stubTransport() {
       calls.push({ tier, model, input, key });
       if (tier === 'extraction') {
         return {
-          verdict: { verdict: 'ok', proposals: [{ lesson: 'User requires the build to be verified before a fix is claimed.', kind: 'preference', quote: Q_PREFERENCE, scope: 'collaboration' }] },
+          verdict: {
+            verdict: 'ok',
+            proposals: [
+              {
+                lesson: 'User requires the build to be verified before a fix is claimed.',
+                kind: 'preference',
+                quote: Q_PREFERENCE,
+                scope: 'collaboration',
+              },
+            ],
+          },
           usage: { input_tokens: 500, output_tokens: 80 },
         };
       }
@@ -99,31 +146,60 @@ function stubTransport() {
         // repeated correction) => two moment calls => two lessons.
         const n = calls.filter((c) => c.tier === 'moment').length;
         return {
-          verdict: { verdict: 'ok', proposals: [
-            n === 1
-              ? { lesson: 'When the agent runs tool output, wait for a summary before continuing.', quote: Q_CORRECTION }
-              : { lesson: 'When the user repeats a correction, stop and re-read the original instruction.', quote: Q_CORRECTION },
-          ] },
+          verdict: {
+            verdict: 'ok',
+            proposals: [
+              n === 1
+                ? {
+                    lesson:
+                      'When the agent runs tool output, wait for a summary before continuing.',
+                    quote: Q_CORRECTION,
+                  }
+                : {
+                    lesson:
+                      'When the user repeats a correction, stop and re-read the original instruction.',
+                    quote: Q_CORRECTION,
+                  },
+            ],
+          },
           usage: { input_tokens: 400, output_tokens: 90 },
         };
       }
       if (tier === 'baseline') {
-        return { verdict: { verdict: 'ok', proposals: ['concrete'] }, usage: { input_tokens: 120, output_tokens: 4 } };
+        return {
+          verdict: { verdict: 'ok', proposals: ['concrete'] },
+          usage: { input_tokens: 120, output_tokens: 4 },
+        };
       }
       if (tier === 'distill') {
         // Fold contract (parseFoldAnswer): <= inputs, every input covered by
         // some output and every output grounded in some input (word overlap
         // >= 0.4). This fold repeats both sources' content words.
         return {
-          verdict: { verdict: 'ok', proposals: [JSON.stringify(['When the agent runs tool output, wait for a summary before continuing, and when the user repeats a correction, stop and re-read the original instruction.'])] },
+          verdict: {
+            verdict: 'ok',
+            proposals: [
+              JSON.stringify([
+                'When the agent runs tool output, wait for a summary before continuing, and when the user repeats a correction, stop and re-read the original instruction.',
+              ]),
+            ],
+          },
           usage: { input_tokens: 200, output_tokens: 60 },
         };
       }
       if (tier === 'personal') {
         return {
-          verdict: { verdict: 'ok', proposals: [
-            { statement: 'The user has been a backend engineer for twelve years.', quote: Q_SELF, subject: 'engineering background', scope: 'person' },
-          ] },
+          verdict: {
+            verdict: 'ok',
+            proposals: [
+              {
+                statement: 'The user has been a backend engineer for twelve years.',
+                quote: Q_SELF,
+                subject: 'engineering background',
+                scope: 'person',
+              },
+            ],
+          },
           usage: { input_tokens: 450, output_tokens: 70 },
         };
       }
@@ -133,14 +209,31 @@ function stubTransport() {
       // exactly what the separate extraction/personal stubs returned.
       if (tier === 'combined') {
         return {
-          verdict: { verdict: 'ok', sections: {
-            extraction: { proposals: [
-              { lesson: 'User requires the build to be verified before a fix is claimed.', kind: 'preference', quote: Q_PREFERENCE, scope: 'collaboration' },
-            ] },
-            personal: { proposals: [
-              { statement: 'The user has been a backend engineer for twelve years.', quote: Q_SELF, subject: 'engineering background', scope: 'person' },
-            ] },
-          } },
+          verdict: {
+            verdict: 'ok',
+            sections: {
+              extraction: {
+                proposals: [
+                  {
+                    lesson: 'User requires the build to be verified before a fix is claimed.',
+                    kind: 'preference',
+                    quote: Q_PREFERENCE,
+                    scope: 'collaboration',
+                  },
+                ],
+              },
+              personal: {
+                proposals: [
+                  {
+                    statement: 'The user has been a backend engineer for twelve years.',
+                    quote: Q_SELF,
+                    subject: 'engineering background',
+                    scope: 'person',
+                  },
+                ],
+              },
+            },
+          },
           usage: { input_tokens: 950, output_tokens: 150 },
         };
       }
@@ -157,24 +250,37 @@ function loadAjvValidator() {
     const AjvCtor = require(process.env.MM_AJV_PATH);
     const Ajv = AjvCtor.default || AjvCtor;
     const ajv = new Ajv({ strict: false });
-    const schema = JSON.parse(fs.readFileSync(path.join(MM_DIR, 'contract', 'v1', 'schemas', 'ledger-row.schema.json'), 'utf8'));
-    const { $schema, ...rest } = schema;
+    const schema = JSON.parse(
+      fs.readFileSync(
+        path.join(MM_DIR, 'contract', 'v1', 'schemas', 'ledger-row.schema.json'),
+        'utf8',
+      ),
+    );
+    const { _$schema, ...rest } = schema;
     ajv.addSchema(rest, 'ledger-row');
     return ajv.getSchema('ledger-row');
-  } catch (_) { return null; }
+  } catch (_) {
+    return null;
+  }
 }
 const validateLedgerRow = loadAjvValidator();
 
 function assertProposalShape(p) {
   assert.ok(p && typeof p === 'object', 'proposal is an object');
   assert.ok(typeof p.lesson === 'string' && p.lesson.length > 0, 'lesson non-empty string');
-  assert.ok(typeof p.quote === 'string' && p.quote.length >= 15 && p.quote.length <= 200, `quote 15-200 chars (got ${p.quote && p.quote.length})`);
+  assert.ok(
+    typeof p.quote === 'string' && p.quote.length >= 15 && p.quote.length <= 200,
+    `quote 15-200 chars (got ${p.quote && p.quote.length})`,
+  );
   assert.strictEqual(p.verification_status, 'unverified', 'verification_status unverified');
   assert.ok(p.provenance && p.provenance.type === 'inferred', 'provenance inferred');
   assert.ok(p.entity_hint && typeof p.entity_hint === 'object', 'entity_hint present');
   assert.ok(typeof p.entity_hint.name === 'string' && p.entity_hint.name, 'entity_hint.name');
   assert.ok(typeof p.entity_hint.type === 'string' && p.entity_hint.type, 'entity_hint.type');
-  assert.ok(['collaboration', 'person', 'context'].includes(p.entity_hint.scope), `entity_hint.scope valid (got ${p.entity_hint.scope})`);
+  assert.ok(
+    ['collaboration', 'person', 'context'].includes(p.entity_hint.scope),
+    `entity_hint.scope valid (got ${p.entity_hint.scope})`,
+  );
 }
 
 function assertRowShape(row) {
@@ -182,22 +288,32 @@ function assertRowShape(row) {
   assert.strictEqual(row.attested, false, 'attested false');
   assert.ok(row.provenance && row.provenance.type === 'inferred', 'provenance inferred');
   assert.ok(typeof row.quote === 'string' && row.quote.length > 0, 'verbatim quote carried');
-  assert.ok(row.entity && row.entity.name && row.entity.type && row.entity.slug && row.entity.scope, 'entity complete');
+  assert.ok(
+    row.entity && row.entity.name && row.entity.type && row.entity.slug && row.entity.scope,
+    'entity complete',
+  );
   if (validateLedgerRow) {
     const ok = validateLedgerRow(row);
-    assert.ok(ok, `ledger-row schema: ${JSON.stringify((validateLedgerRow.errors || []).map((e) => `${e.instancePath}: ${e.message}`))}`);
+    assert.ok(
+      ok,
+      `ledger-row schema: ${JSON.stringify((validateLedgerRow.errors || []).map((e) => `${e.instancePath}: ${e.message}`))}`,
+    );
   }
 }
 
 // ── loop builder ────────────────────────────────────────────────────────────
 
-function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transport }) {
+function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, _transport }) {
   const passes = {
     agentImprovementPass: passesMod.createAgentImprovementPass({ promptStore }),
     personalLearningPass: passesMod.createPersonalLearningPass({ promptStore }),
     runDistillSubPass: passesMod.runDistillSubPass,
   };
-  if (passesCfg) { passes.extraction = passesCfg.extraction; passes.agentImprovement = passesCfg.agentImprovement; passes.personalLearning = passesCfg.personalLearning; }
+  if (passesCfg) {
+    passes.extraction = passesCfg.extraction;
+    passes.agentImprovement = passesCfg.agentImprovement;
+    passes.personalLearning = passesCfg.personalLearning;
+  }
   return createIngestionLoop({ store, modelLayer, ingestAdapter: adapter, promptStore, passes });
 }
 
@@ -209,22 +325,33 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
   dbsBefore.push(...(await client.db().admin().listDatabases()).databases.map((d) => d.name));
 
   const libDb = client.db(DB_NAME);
-  await libDb.collection('conversations').insertMany([
-    convoDoc(USER_A, 'conv-a-moment'),
-    convoDoc(USER_B, 'conv-b-moment'),
-  ]);
+  await libDb
+    .collection('conversations')
+    .insertMany([convoDoc(USER_A, 'conv-a-moment'), convoDoc(USER_B, 'conv-b-moment')]);
   await libDb.collection('messages').insertMany([
     ...momentConvoMessages('conv-a-moment'),
-    ...momentConvoMessages('conv-b-moment').map((m) => Object.assign({}, m, { conversationId: 'conv-b-moment', messageId: m.messageId.replace('conv-a-moment', 'conv-b-moment') })),
+    ...momentConvoMessages('conv-b-moment').map((m) =>
+      Object.assign({}, m, {
+        conversationId: 'conv-b-moment',
+        messageId: m.messageId.replace('conv-a-moment', 'conv-b-moment'),
+      }),
+    ),
   ]);
 
   const store = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
   await store.init();
-  const promptStore = promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME, adminEditable: true });
+  const promptStore = promptStoreMod.createPromptStore({
+    mongoClient: client,
+    dbName: DB_NAME,
+    adminEditable: true,
+  });
   await promptStore.init();
   const adapter = createIngestAdapter({
-    mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME,
-    convCollection: 'conversations', msgCollection: 'messages',
+    mongoClient: client,
+    dbName: DB_NAME,
+    stateDbName: DB_NAME,
+    convCollection: 'conversations',
+    msgCollection: 'messages',
   });
   await adapter.initState();
 
@@ -239,10 +366,22 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     // MM-104 (D3): extraction AND personalLearning are both effective, so the
     // combined tier replaces the separate extraction+personal calls. Count:
     // combined 1 + moment 2 (two code-detected moments) + baseline 2 + distill 1 = 6.
-    assert.strictEqual(transport.calls.length, 6, `expected 6 transport calls, got ${transport.calls.length}`);
+    assert.strictEqual(
+      transport.calls.length,
+      6,
+      `expected 6 transport calls, got ${transport.calls.length}`,
+    );
     assert.strictEqual(transport.countFor('combined'), 1, 'the combined tier fired once (D3)');
-    assert.strictEqual(transport.countFor('extraction'), 0, 'no separate extraction call when combined is active');
-    assert.strictEqual(transport.countFor('personal'), 0, 'no separate personal call when combined is active');
+    assert.strictEqual(
+      transport.countFor('extraction'),
+      0,
+      'no separate extraction call when combined is active',
+    );
+    assert.strictEqual(
+      transport.countFor('personal'),
+      0,
+      'no separate personal call when combined is active',
+    );
     const rows = await store.listRows(USER_A, {});
     // CORRECT BEHAVIOUR (mirrors the TS port; MM-33): the distill fold now
     // SUCCEEDS (folded 2 -> 1), but the loop persists only res.proposals
@@ -250,7 +389,11 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     // so it is dropped. The 2 moment lessons are folded away (not persisted).
     // Persisted = extraction(1) + personal(1) = 2. The old JS reference
     // produced 4 only because its buggy parser always refused the fold.
-    assert.strictEqual(rows.length, 2, `expected 2 rows, got ${rows.length}: ${rows.map((r) => r.lesson).join(' | ')}`);
+    assert.strictEqual(
+      rows.length,
+      2,
+      `expected 2 rows, got ${rows.length}: ${rows.map((r) => r.lesson).join(' | ')}`,
+    );
     for (const r of rows) assertRowShape(r);
   });
 
@@ -258,12 +401,20 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const aiPass = passesMod.createAgentImprovementPass({ promptStore });
     const turns = await adapter.readConversations({ userId: USER_A, usePointers: false });
     const convTurns = turns.filter((t) => t.conversationId === 'conv-a-moment');
-    const res = await aiPass.run({ userId: USER_A, conversationId: 'conv-a-moment', turns: convTurns, modelLayer });
+    const res = await aiPass.run({
+      userId: USER_A,
+      conversationId: 'conv-a-moment',
+      turns: convTurns,
+      modelLayer,
+    });
     assert.ok(res.proposals.length >= 1, 'at least one proposal');
     for (const p of res.proposals) {
       assertProposalShape(p);
       assert.strictEqual(p.entity_hint.name, 'agent-improvement');
-      assert.ok(['concrete', 'general', 'disputed'].includes(p.entity_hint.subject), `baseline label rides in subject (got ${p.entity_hint.subject})`);
+      assert.ok(
+        ['concrete', 'general', 'disputed'].includes(p.entity_hint.subject),
+        `baseline label rides in subject (got ${p.entity_hint.subject})`,
+      );
     }
   });
 
@@ -271,7 +422,12 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const plPass = passesMod.createPersonalLearningPass({ promptStore });
     const turns = await adapter.readConversations({ userId: USER_A, usePointers: false });
     const convTurns = turns.filter((t) => t.conversationId === 'conv-a-moment');
-    const res = await plPass.run({ userId: USER_A, conversationId: 'conv-a-moment', turns: convTurns, modelLayer });
+    const res = await plPass.run({
+      userId: USER_A,
+      conversationId: 'conv-a-moment',
+      turns: convTurns,
+      modelLayer,
+    });
     assert.strictEqual(res.proposals.length, 1);
     const p = res.proposals[0];
     assertProposalShape(p);
@@ -290,10 +446,21 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     assert.strictEqual(transport.countFor('distill'), 1, 'distill called once');
     const foldReason = (summary.reasons || []).find((r) => r.phase === 'distill');
     assert.ok(foldReason, 'distill reason recorded in the run summary');
-    assert.ok(/folded 2/.test(foldReason.reason), `fold success recorded (got ${foldReason.reason})`);
+    assert.ok(
+      /folded 2/.test(foldReason.reason),
+      `fold success recorded (got ${foldReason.reason})`,
+    );
     const rows = await store.listRows(USER_A, {});
-    const kept = rows.filter((r) => r.lesson.startsWith('When the agent runs tool output, wait') || r.lesson.startsWith('When the user repeats a correction'));
-    assert.strictEqual(kept.length, 0, 'no unfolded input lesson persisted after the successful fold');
+    const kept = rows.filter(
+      (r) =>
+        r.lesson.startsWith('When the agent runs tool output, wait') ||
+        r.lesson.startsWith('When the user repeats a correction'),
+    );
+    assert.strictEqual(
+      kept.length,
+      0,
+      'no unfolded input lesson persisted after the successful fold',
+    );
     const folded = rows.find((r) => r.lesson.includes('and when the user repeats a correction'));
     assert.ok(!folded, 'no folded lesson persisted: the loop drops the folded output');
   });
@@ -329,7 +496,13 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     const t2 = stubTransport();
     const layer2 = createModelLayer({ transport: t2, tiers: ALL_TIERS });
-    const loop2 = buildLoop({ store, modelLayer: layer2, adapter, promptStore, passesCfg: { agentImprovement: false } });
+    const loop2 = buildLoop({
+      store,
+      modelLayer: layer2,
+      adapter,
+      promptStore,
+      passesCfg: { agentImprovement: false },
+    });
     const s = await loop2.runPass({ userIds: [USER_A] });
     assert.strictEqual(s.passes.agentImprovement.enabled, false);
     assert.strictEqual(s.passes.agentImprovement.reason, 'pass-disabled');
@@ -338,23 +511,45 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     assert.strictEqual(t2.countFor('distill'), 0, 'zero distill calls');
     // MM-104 (D3): extraction AND personalLearning are still both effective
     // (only agentImprovement was disabled), so the combined tier carries them.
-    assert.strictEqual(t2.countFor('combined'), 1, 'the combined tier still fired (extraction+personal both effective)');
-    assert.strictEqual(t2.countFor('extraction'), 0, 'no separate extraction call under combined routing');
-    assert.strictEqual(t2.countFor('personal'), 0, 'no separate personal call under combined routing');
+    assert.strictEqual(
+      t2.countFor('combined'),
+      1,
+      'the combined tier still fired (extraction+personal both effective)',
+    );
+    assert.strictEqual(
+      t2.countFor('extraction'),
+      0,
+      'no separate extraction call under combined routing',
+    );
+    assert.strictEqual(
+      t2.countFor('personal'),
+      0,
+      'no separate personal call under combined routing',
+    );
   });
 
   await test('toggle: personalLearning disabled => skipped with reason, zero personal calls', async () => {
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     const t3 = stubTransport();
     const layer3 = createModelLayer({ transport: t3, tiers: ALL_TIERS });
-    const loop3 = buildLoop({ store, modelLayer: layer3, adapter, promptStore, passesCfg: { personalLearning: false } });
+    const loop3 = buildLoop({
+      store,
+      modelLayer: layer3,
+      adapter,
+      promptStore,
+      passesCfg: { personalLearning: false },
+    });
     const s = await loop3.runPass({ userIds: [USER_A] });
     assert.strictEqual(s.passes.personalLearning.enabled, false);
     assert.strictEqual(s.passes.personalLearning.reason, 'pass-disabled');
     assert.strictEqual(t3.countFor('personal'), 0, 'zero personal calls');
     // MM-104 (D3): personalLearning disabled => the combined path does NOT
     // fire (it requires BOTH passes effective); extraction runs alone.
-    assert.strictEqual(t3.countFor('combined'), 0, 'combined does not fire when personalLearning is off');
+    assert.strictEqual(
+      t3.countFor('combined'),
+      0,
+      'combined does not fire when personalLearning is off',
+    );
     assert.ok(t3.countFor('extraction') >= 1, 'extraction still ran alone');
     assert.ok(t3.countFor('moment') >= 1, 'agent-improvement still ran');
   });
@@ -365,7 +560,12 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const USER_C = 'b9-synthetic-c';
     await libDb.collection('conversations').insertOne(convoDoc(USER_C, 'conv-c-moment'));
     await libDb.collection('messages').insertMany(
-      momentConvoMessages('conv-c-moment').map((m) => Object.assign({}, m, { conversationId: 'conv-c-moment', messageId: m.messageId.replace('conv-a-moment', 'conv-c-moment') })),
+      momentConvoMessages('conv-c-moment').map((m) =>
+        Object.assign({}, m, {
+          conversationId: 'conv-c-moment',
+          messageId: m.messageId.replace('conv-a-moment', 'conv-c-moment'),
+        }),
+      ),
     );
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     const t4 = stubTransport();
@@ -376,14 +576,24 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
       runDistillSubPass: passesMod.runDistillSubPass,
     };
     const loop4 = createIngestionLoop({
-      store, modelLayer: layer4, ingestAdapter: adapter, promptStore, passes,
+      store,
+      modelLayer: layer4,
+      ingestAdapter: adapter,
+      promptStore,
+      passes,
       config: { memory: { mm: { ingest: { passes: { extraction: false } } } } },
     });
     const s = await loop4.runPass({ userIds: [USER_C] });
     assert.strictEqual(s.failedRows, 0);
     const rows = await store.listRows(USER_C, {});
-    const extractionRows = rows.filter((r) => r.lesson === 'User requires the build to be verified before a fix is claimed.');
-    assert.strictEqual(extractionRows.length, 0, 'extraction lesson not persisted when the pass is disabled');
+    const extractionRows = rows.filter(
+      (r) => r.lesson === 'User requires the build to be verified before a fix is claimed.',
+    );
+    assert.strictEqual(
+      extractionRows.length,
+      0,
+      'extraction lesson not persisted when the pass is disabled',
+    );
     // CORRECT BEHAVIOUR (mirrors the TS port; MM-33): the agent-improvement
     // pass still RUNS with extraction disabled (moment/baseline/distill
     // calls happen), but with the fixed parser the distill fold succeeds and
@@ -391,8 +601,14 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     // persists. The personal-learning pass is unaffected.
     assert.ok(t4.countFor('moment') >= 1, 'agent-improvement pass still ran (moment calls)');
     assert.ok(t4.countFor('distill') >= 1, 'distill fold ran');
-    assert.ok(!rows.some((r) => r.entity.name === 'agent-improvement'), 'no agent-improvement row persisted: the fold drops the moment rows');
-    assert.ok(rows.some((r) => r.entity.type === 'fact' && r.entity.scope === 'person'), 'personal-learning rows persisted');
+    assert.ok(
+      !rows.some((r) => r.entity.name === 'agent-improvement'),
+      'no agent-improvement row persisted: the fold drops the moment rows',
+    );
+    assert.ok(
+      rows.some((r) => r.entity.type === 'fact' && r.entity.scope === 'person'),
+      'personal-learning rows persisted',
+    );
   });
 
   // ── memoisation ───────────────────────────────────────────────────────────
@@ -408,7 +624,10 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     await loop5.runPass({ userIds: [USER_A] });
     assert.strictEqual(t5.calls.length, afterFirst, 'replay: zero new transport calls');
-    assert.ok(layer5.meter.snapshot().cacheHits >= afterFirst, 'every replayed call served from the memo cache');
+    assert.ok(
+      layer5.meter.snapshot().cacheHits >= afterFirst,
+      'every replayed call served from the memo cache',
+    );
   });
 
   await test('memoisation: a prompt revision (appendRevision) => next run calls the transport again', async () => {
@@ -418,14 +637,23 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const loop6 = buildLoop({ store, modelLayer: layer6, adapter, promptStore });
     await loop6.runPass({ userIds: [USER_A] });
     const afterFirst = t6.calls.length;
-    await promptStore.appendRevision(USER_A, 'personal-learning', 'Synthetic revision: also capture work constraints.', 'admin');
+    await promptStore.appendRevision(
+      USER_A,
+      'personal-learning',
+      'Synthetic revision: also capture work constraints.',
+      'admin',
+    );
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     await loop6.runPass({ userIds: [USER_A] });
     // MM-104 (D6): the combined memo key hashes BOTH slot texts, so a
     // personal-learning revision rotates the combined key and the combined
     // tier is called again (the separate personal tier no longer runs).
     const combinedCalls = t6.calls.filter((c) => c.tier === 'combined').length;
-    assert.strictEqual(combinedCalls, 2, `combined tier called again after the personal-learning prompt edit (got ${combinedCalls})`);
+    assert.strictEqual(
+      combinedCalls,
+      2,
+      `combined tier called again after the personal-learning prompt edit (got ${combinedCalls})`,
+    );
     assert.strictEqual(t6.calls.length, afterFirst + 1, 'only the combined-tier input changed');
   });
 
@@ -437,7 +665,12 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const USER_D = 'b9-synthetic-d';
     await libDb.collection('conversations').insertOne(convoDoc(USER_D, 'conv-d-memo'));
     await libDb.collection('messages').insertMany(
-      momentConvoMessages('conv-d-memo').map((m) => Object.assign({}, m, { conversationId: 'conv-d-memo', messageId: m.messageId.replace('conv-a-moment', 'conv-d-memo') })),
+      momentConvoMessages('conv-d-memo').map((m) =>
+        Object.assign({}, m, {
+          conversationId: 'conv-d-memo',
+          messageId: m.messageId.replace('conv-a-moment', 'conv-d-memo'),
+        }),
+      ),
     );
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
 
@@ -446,7 +679,10 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const t9 = stubTransport();
     const layer9 = createModelLayer({ transport: t9, tiers: ALL_TIERS });
     const loop9 = createIngestionLoop({
-      store, modelLayer: layer9, ingestAdapter: adapter, promptStore,
+      store,
+      modelLayer: layer9,
+      ingestAdapter: adapter,
+      promptStore,
       passes: {
         agentImprovementPass: passesMod.createAgentImprovementPass({ promptStore }),
         personalLearningPass: passesMod.createPersonalLearningPass({ promptStore }),
@@ -478,13 +714,25 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     layer9.meter.resetRun();
     await loop9.runPass({ userIds: [USER_D] });
-    assert.strictEqual(t9.calls.length, callsAfterRun1, `run 2: zero new transport calls, everything from the memo (got ${t9.calls.length - callsAfterRun1} new)`);
+    assert.strictEqual(
+      t9.calls.length,
+      callsAfterRun1,
+      `run 2: zero new transport calls, everything from the memo (got ${t9.calls.length - callsAfterRun1} new)`,
+    );
     const snap9b = layer9.meter.snapshot();
     assert.strictEqual(snap9b.llmCalls, 0, 'run 2: zero LLM calls');
-    assert.ok(snap9b.cacheHits >= callsAfterRun1, `run 2: every call served from the memo (cacheHits=${snap9b.cacheHits} for ${callsAfterRun1} calls)`);
+    assert.ok(
+      snap9b.cacheHits >= callsAfterRun1,
+      `run 2: every call served from the memo (cacheHits=${snap9b.cacheHits} for ${callsAfterRun1} calls)`,
+    );
 
     // The edit: append a revision => promptHash rotates H1 -> H2.
-    await promptStore.appendRevision(USER_D, 'memory-extraction', 'Synthetic revision: also capture project-state corrections.', 'admin');
+    await promptStore.appendRevision(
+      USER_D,
+      'memory-extraction',
+      'Synthetic revision: also capture project-state corrections.',
+      'admin',
+    );
     const h2 = await promptStore.promptHash(USER_D, 'memory-extraction');
     assert.notStrictEqual(h1, h2, 'the revision rotated the prompt hash');
 
@@ -494,7 +742,11 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     layer9.meter.resetRun();
     await loop9.runPass({ userIds: [USER_D] });
     const ext3 = t9.calls.filter((c) => c.tier === 'combined');
-    assert.strictEqual(ext3.length, 2, `combined called again after the prompt edit (got ${ext3.length} calls)`);
+    assert.strictEqual(
+      ext3.length,
+      2,
+      `combined called again after the prompt edit (got ${ext3.length} calls)`,
+    );
     assert.notStrictEqual(ext3[1].key, keyH1, 'the memo key rotated with the prompt hash');
 
     // Negative control: the key material really is (tier + input + hash).
@@ -507,8 +759,16 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const extText = await promptStore.getEffectiveText(USER_D, 'memory-extraction');
     const perText = await promptStore.getEffectiveText(USER_D, 'personal-learning');
     const hCombined = combinedPromptHash(extText, perText);
-    assert.strictEqual(memoKey('combined', shaped, hCombined), ext3[1].key, 'run-3 key equals memoKey(combined, shaped, combinedHash)');
-    assert.notStrictEqual(memoKey('combined', shaped, undefined), keyH1, 'the no-promptHash key is a different construction');
+    assert.strictEqual(
+      memoKey('combined', shaped, hCombined),
+      ext3[1].key,
+      'run-3 key equals memoKey(combined, shaped, combinedHash)',
+    );
+    assert.notStrictEqual(
+      memoKey('combined', shaped, undefined),
+      keyH1,
+      'the no-promptHash key is a different construction',
+    );
   });
 
   // ── user isolation ────────────────────────────────────────────────────────
@@ -531,7 +791,10 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const histB = await promptStore.getHistory(USER_B, 'personal-learning');
     assert.ok(histA.every((h) => h.userId === USER_A));
     assert.ok(histB.every((h) => h.userId === USER_B));
-    assert.ok(!histB.some((h) => h.text === 'Synthetic revision: also capture work constraints.'), 'user B never sees user A revision');
+    assert.ok(
+      !histB.some((h) => h.text === 'Synthetic revision: also capture work constraints.'),
+      'user B never sees user A revision',
+    );
   });
 
   // ── zero-LLM regression ───────────────────────────────────────────────────
@@ -550,8 +813,14 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     // records its own zero-LLM reason. personalLearning is carried by the
     // combined path (D3), which records the zero-LLM reason under pass
     // 'combined' instead of a separate personalLearning reason.
-    assert.ok(s.reasons.some((r) => r.pass === 'agentImprovement'), 'agent-improvement pass recorded a reason');
-    assert.ok(s.reasons.some((r) => r.pass === 'combined'), 'the combined path recorded the zero-LLM reason (personalLearning is carried by it)');
+    assert.ok(
+      s.reasons.some((r) => r.pass === 'agentImprovement'),
+      'agent-improvement pass recorded a reason',
+    );
+    assert.ok(
+      s.reasons.some((r) => r.pass === 'combined'),
+      'the combined path recorded the zero-LLM reason (personalLearning is carried by it)',
+    );
   });
 
   // ── pointers ──────────────────────────────────────────────────────────────
@@ -571,9 +840,16 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     // pass that can still fail alongside combined is agentImprovement. Its
     // failure removes the conversation from processedConvs.
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
-    const badPass = { run: async () => { throw new Error('synthetic pass failure'); } };
+    const badPass = {
+      run: async () => {
+        throw new Error('synthetic pass failure');
+      },
+    };
     const loop8 = createIngestionLoop({
-      store, modelLayer: layer7, ingestAdapter: adapter, promptStore,
+      store,
+      modelLayer: layer7,
+      ingestAdapter: adapter,
+      promptStore,
       passes: {
         agentImprovementPass: badPass,
         personalLearningPass: passesMod.createPersonalLearningPass({ promptStore }),
@@ -581,7 +857,10 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
       },
     });
     const s8 = await loop8.runPass({ userIds: [USER_A] });
-    assert.ok(s8.errors.some((e) => /synthetic pass failure/.test(e.error)), 'pass failure recorded');
+    assert.ok(
+      s8.errors.some((e) => /synthetic pass failure/.test(e.error)),
+      'pass failure recorded',
+    );
     const p8 = await adapter.getPointer(USER_A, 'conv-a-moment');
     assert.strictEqual(p8, null, 'pointer NOT advanced when a pass failed');
   });
@@ -601,4 +880,7 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
 
   console.log(`\n${passed + failed} tests: ${passed} ok, ${failed} failed.`);
   process.exit(failed ? 1 : 0);
-})().catch((e) => { console.error('SUITE ERROR:', e); process.exit(1); });
+})().catch((e) => {
+  console.error('SUITE ERROR:', e);
+  process.exit(1);
+});

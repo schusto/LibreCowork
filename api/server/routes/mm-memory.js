@@ -1,7 +1,7 @@
 const express = (() => {
   try {
     return require('express');
-  } catch (e) {
+  } catch (_e) {
     // No express available (unit tests invoke the handlers directly).
     return { Router: () => ({ get: () => {}, post: () => {} }) };
   }
@@ -28,7 +28,11 @@ const { createExtractionTransport } = require('../mm-memory/product-b/transport'
 const { createIngestionLoop } = require('../mm-memory/product-b/ingest-loop');
 const { startIngestionScheduler } = require('../mm-memory/product-b/scheduler');
 const { createPromptStore } = require('../mm-memory/product-b/prompt-store');
-const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../mm-memory/product-b/ingest-passes');
+const {
+  createAgentImprovementPass,
+  createPersonalLearningPass,
+  runDistillSubPass,
+} = require('../mm-memory/product-b/ingest-passes');
 const { createPassPrefsStore, PASS_KEYS } = require('../mm-memory/product-b/user-pass-prefs');
 
 // MM memory module (opt-in). Enabled via memory.mm.enabled (see
@@ -40,7 +44,7 @@ let tools = null;
 let store = null;
 let coexistence = null;
 let modelLayer = null;
-let ingestAdapter = null;
+let _ingestAdapter = null;
 let ingestLoop = null;
 let schedulerState = null;
 
@@ -60,15 +64,24 @@ function buildModelLayer(mm, appConfig) {
   let model = mm.extractionModel || process.env.MM_EXTRACTION_MODEL;
   if (!baseUrl) {
     try {
-      const first = appConfig.endpoints && Array.isArray(appConfig.endpoints.custom) && appConfig.endpoints.custom[0];
+      const first =
+        appConfig.endpoints &&
+        Array.isArray(appConfig.endpoints.custom) &&
+        appConfig.endpoints.custom[0];
       if (first && first.baseURL) {
         baseUrl = first.baseURL;
         if (first.apiKey) apiKey = first.apiKey;
-        if (!model && Array.isArray(first.models && first.models.default) && first.models.default.length) {
+        if (
+          !model &&
+          Array.isArray(first.models && first.models.default) &&
+          first.models.default.length
+        ) {
           model = first.models.default[0];
         }
       }
-    } catch (_) { /* config shape surprise: stay zero-LLM */ }
+    } catch (_) {
+      /* config shape surprise: stay zero-LLM */
+    }
   }
   if (baseUrl && model) {
     try {
@@ -84,7 +97,7 @@ function buildModelLayer(mm, appConfig) {
       // same tierModel() pattern: unset defaults to extractionModel, so a
       // deployment with a transport but no explicit combinedModel can still
       // call the combined tier.
-      const tierCfg = (mm.tiers && typeof mm.tiers === 'object') ? mm.tiers : {};
+      const tierCfg = mm.tiers && typeof mm.tiers === 'object' ? mm.tiers : {};
       const tierModel = (v) => (typeof v === 'string' && v ? v : model);
       return createModelLayer({
         transport,
@@ -101,7 +114,10 @@ function buildModelLayer(mm, appConfig) {
       // zero-LLM default is untouched: no transport => createModelLayer({})
       // below, every tier disabled.
     } catch (e) {
-      console.error('[mm-memory] extraction transport failed to construct, staying zero-LLM:', e.message);
+      console.error(
+        '[mm-memory] extraction transport failed to construct, staying zero-LLM:',
+        e.message,
+      );
       return createModelLayer({});
     }
   } else {
@@ -135,8 +151,14 @@ function ensureReady(req) {
     // never fires and replays land as duplicate ledger rows. Fire-and-forget
     // like the sibling init() calls below: never fail the request path on an
     // index error, but DO log it. createIndexes is idempotent.
-    store.init().catch((e) =>
-      console.error('[mm-memory] store index init failed (idempotency degraded until indexes exist):', e.message));
+    store
+      .init()
+      .catch((e) =>
+        console.error(
+          '[mm-memory] store index init failed (idempotency degraded until indexes exist):',
+          e.message,
+        ),
+      );
     // MM-68 (BE-14): config-gated semantic leg construction. The embeddings
     // block (memory.mm.embeddings) must be explicitly enabled AND the store
     // must expose a db handle; any failure degrades to keyword-only (the
@@ -147,20 +169,33 @@ function ensureReady(req) {
       const dbHandle = store.db();
       semanticLeg = createSemanticLeg({ db: dbHandle, appConfig });
     } catch (e) {
-      console.error('[mm-memory] semantic leg construction failed, staying keyword-only:', e.message);
+      console.error(
+        '[mm-memory] semantic leg construction failed, staying keyword-only:',
+        e.message,
+      );
     }
     if (semanticLeg) {
-      console.error('[mm-memory] semantic search leg enabled (embeddings: ' +
-        JSON.stringify(semanticLeg.status().embedder || {}) + ')');
+      console.error(
+        '[mm-memory] semantic search leg enabled (embeddings: ' +
+          JSON.stringify(semanticLeg.status().embedder || {}) +
+          ')',
+      );
     }
     // createResolveTools wraps createMcpTools and adds the refile decision
     // (MM-42 / BE-4) with sibling-consistent status mapping.
     // MM-68 follow-up (2026-12-15): the yaml memory.mm.search.legWeights
     // (RRF fusion leg weights; equal is the default policy) thread into fusion.
     const searchConfig = (mm && mm.search) || undefined;
-    tools = createResolveTools(semanticLeg
-      ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder, searchConfig }
-      : { store, searchConfig });
+    tools = createResolveTools(
+      semanticLeg
+        ? {
+            store,
+            vectorSearch: semanticLeg.vectorSearch,
+            embedder: semanticLeg.embedder,
+            searchConfig,
+          }
+        : { store, searchConfig },
+    );
     if (!modelLayer) {
       // MM-94: transport resolution + MM-89 tier wiring moved verbatim into
       // the shared buildModelLayer builder (one implementation, reachable by
@@ -195,13 +230,24 @@ async function ensureCoexistence() {
           // and records checked=false with the reason (fail-open: a probe
           // failure never blocks startup), so GET /state can say WHY the
           // check did not run instead of pretending it was clean.
-          const { MongoClient } = require(require('./product-b/store.js').resolveDriverPath());
+          const { MongoClient } = require(
+            require('../mm-memory/product-b/store').resolveDriverPath(),
+          );
           const uri = process.env.MM_UPSTREAM_PROBE_URI || process.env.MONGO_URI;
-          if (!uri) throw new Error('probe unavailable: no upstream URI configured (MM_UPSTREAM_PROBE_URI / MONGO_URI)');
+          if (!uri)
+            throw new Error(
+              'probe unavailable: no upstream URI configured (MM_UPSTREAM_PROBE_URI / MONGO_URI)',
+            );
           const probeClient = new MongoClient(uri, { serverSelectionTimeoutMS: 2000 });
           await probeClient.connect();
           try {
-            const doc = await probeClient.db().collection('memories').find({}).sort({ updated_at: -1 }).limit(1).toArray();
+            const doc = await probeClient
+              .db()
+              .collection('memories')
+              .find({})
+              .sort({ updated_at: -1 })
+              .limit(1)
+              .toArray();
             return doc.length ? [{ at: new Date(doc[0].updated_at), site: 'mongo:memories' }] : [];
           } finally {
             await probeClient.close();
@@ -285,7 +331,8 @@ router.get('/pages', ...authed, async (req, res) => {
     ensureReady(req);
     const filter = {};
     if (typeof req.query.status === 'string' && req.query.status) filter.status = req.query.status;
-    if (typeof req.query.lifecycle === 'string' && req.query.lifecycle) filter.lifecycle = req.query.lifecycle;
+    if (typeof req.query.lifecycle === 'string' && req.query.lifecycle)
+      filter.lifecycle = req.query.lifecycle;
     const { limit, offset } = parsePaging(req.query);
     const all = await store.listPages(req.user.id, filter);
     const page = all.slice(offset, offset + limit);
@@ -293,10 +340,12 @@ router.get('/pages', ...authed, async (req, res) => {
     // full projection (fields may be absent on legacy pages — absent stays
     // absent, never fabricated; the staleness filter treats it as unknown).
     res.json({
-      pages: page.map((pg) => Object.assign({}, pg, {
-        updated: pg.updated || (pg.front_matter && pg.front_matter.updated) || null,
-        last_used: pg.last_used || (pg.front_matter && pg.front_matter.last_used) || null,
-      })),
+      pages: page.map((pg) =>
+        Object.assign({}, pg, {
+          updated: pg.updated || (pg.front_matter && pg.front_matter.updated) || null,
+          last_used: pg.last_used || (pg.front_matter && pg.front_matter.last_used) || null,
+        }),
+      ),
       total: all.length,
     });
   } catch (e) {
@@ -404,7 +453,13 @@ router.get('/pages/:slug/aliases', ...authed, async (req, res) => {
       canonical,
       isAlias: canonical !== slug,
       aliasOf: canonical !== slug ? canonical : undefined,
-      rows: touching.map((r) => ({ kind: r.kind, date: r.date, old: r.old, new: r.new, why: r.why })),
+      rows: touching.map((r) => ({
+        kind: r.kind,
+        date: r.date,
+        old: r.old,
+        new: r.new,
+        why: r.why,
+      })),
     });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -440,8 +495,10 @@ router.post('/pages/:slug/alias-revoke', ...authed, async (req, res) => {
     // appends nothing new (store.appendRow dedupes on (userId, id)).
     const [lo, hi] = slug < canonical ? [slug, canonical] : [canonical, slug];
     const today = new Date().toISOString().slice(0, 10);
-    const why = typeof req.body && typeof req.body.why === 'string' && req.body.why.trim()
-      ? req.body.why.trim().slice(0, 200) : 'manual revoke via review UI';
+    const why =
+      req.body && typeof req.body.why === 'string' && req.body.why.trim()
+        ? req.body.why.trim().slice(0, 200)
+        : 'manual revoke via review UI';
     const row = {
       id: aliasRowId('alias_revoke', lo, hi),
       kind: 'alias_revoke',
@@ -451,7 +508,17 @@ router.post('/pages/:slug/alias-revoke', ...authed, async (req, res) => {
       why,
     };
     const appended = await store.appendRow(req.user.id, row);
-    res.json({ slug, revoked: true, row: { kind: appended.kind, date: appended.date, old: appended.old, new: appended.new, why: appended.why } });
+    res.json({
+      slug,
+      revoked: true,
+      row: {
+        kind: appended.kind,
+        date: appended.date,
+        old: appended.old,
+        new: appended.new,
+        why: appended.why,
+      },
+    });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
@@ -482,28 +549,32 @@ router.get('/state', ...authed, async (req, res) => {
 // same ingestion stack as the route (one implementation, reachable — MM-87
 // lesson). Takes the pieces as arguments; touches no module state except the
 // fire-and-forget init logs (identical to the route's behaviour).
-function buildIngestionStack({ mmCfg, store, modelLayer, appConfig }) {
+function buildIngestionStack({ mmCfg, store, modelLayer, _appConfig }) {
   const { createIngestAdapter } = require('../mm-memory/product-b/ingest');
-  const conn = (mmCfg && mmCfg.connectionString) || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
+  const conn =
+    (mmCfg && mmCfg.connectionString) || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
   const ingestAdapter = createIngestAdapter({
     connectionString: conn,
     dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
     stateDbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
   });
-  ingestAdapter.initState().catch((e) =>
-    console.error('[mm-memory] ingest pointer index init failed:', e.message));
+  ingestAdapter
+    .initState()
+    .catch((e) => console.error('[mm-memory] ingest pointer index init failed:', e.message));
   // MM-39 (BE-2): the two new passes need the per-user prompt store (prompt
   // slots + prompt hashes). Same connection discipline as the prompt-store
   // routes; the loop reads the per-pass toggles from memory.mm.ingest.passes.
   const promptsCfg = (mmCfg && mmCfg.prompts) || {};
   const ingestionPromptStore = createPromptStore({
-    connectionString: (mmCfg && mmCfg.connectionString) || process.env.MM_MONGO_URI || process.env.MONGO_URI,
+    connectionString:
+      (mmCfg && mmCfg.connectionString) || process.env.MM_MONGO_URI || process.env.MONGO_URI,
     dbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
     adminEditable: promptsCfg.adminEditable === true,
     config: promptsCfg, // BE-6: memory.mm.prompts.defaults override the seeded texts
   });
-  ingestionPromptStore.init().catch((e) =>
-    console.error('[mm-memory] prompt store init failed:', e.message));
+  ingestionPromptStore
+    .init()
+    .catch((e) => console.error('[mm-memory] prompt store init failed:', e.message));
   // MM-48: per-user pass preferences. The loop consults the effective state
   // (ceiling AND user pref) per user; same connection discipline as the
   // prompt store. Without a prefs store the loop keeps the MM-39 behaviour.
@@ -517,7 +588,9 @@ function buildIngestionStack({ mmCfg, store, modelLayer, appConfig }) {
     config: mmCfg || {},
   });
   const loop = createIngestionLoop({
-    store, modelLayer, ingestAdapter,
+    store,
+    modelLayer,
+    ingestAdapter,
     config: { memory: { mm: mmCfg || {} } },
     promptStore: ingestionPromptStore,
     passPrefs: passPrefsStore,
@@ -537,7 +610,7 @@ function ensureIngestion(mmCfg) {
   // MM-94: the stack construction moved verbatim into buildIngestionStack;
   // the module-level ingestAdapter/ingestLoop are cached here as before.
   const stack = buildIngestionStack({ mmCfg, store, modelLayer });
-  ingestAdapter = stack.ingestAdapter;
+  _ingestAdapter = stack.ingestAdapter;
   ingestLoop = stack.loop;
 
   // Nightly schedule: in-process timer, started once per process.
@@ -548,7 +621,9 @@ function ensureIngestion(mmCfg) {
       log: (m) => console.log(m),
     });
     if (schedulerState.started) {
-      console.log(`[mm-memory] nightly ingestion scheduled every ${schedulerState.intervalHours}h (in-container)`);
+      console.log(
+        `[mm-memory] nightly ingestion scheduled every ${schedulerState.intervalHours}h (in-container)`,
+      );
     }
   }
   return ingestLoop;
@@ -558,7 +633,9 @@ router.post('/ingest/run', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     const mm = req.config && req.config.memory && req.config.memory.mm;
-    const isAdmin = !!(req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN')));
+    const isAdmin = !!(
+      req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN'))
+    );
     const allUsers = !!(mm && mm.ingest && mm.ingest.allUsersOnRun) && isAdmin;
     const loop = ensureIngestion(mm || {});
     const summary = await loop.runPass(allUsers ? {} : { userId: req.user.id });
@@ -584,7 +661,6 @@ router.get('/digest', ...authed, async (req, res) => {
   }
 });
 
-
 // ── cost meter + backfill estimate (card B7) ─────────────────────────────────
 // Meter: calls per run, tokens per phase, per user. Visible per run.
 // Backfill: opt-in with disclosed estimate. Refuses to start without explicit
@@ -596,7 +672,9 @@ router.get('/cost', ...authed, async (req, res) => {
     // Admin-only: the meter snapshot is GLOBAL (byUser buckets for every
     // user). Exposing it to any authenticated user leaks cross-user token
     // spend. Same gate as /rebuild and /ingest/run.
-    const isAdmin = !!(req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN')));
+    const isAdmin = !!(
+      req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN'))
+    );
     if (!isAdmin) {
       return res.status(403).json({ error: 'cost meter is admin-only' });
     }
@@ -629,7 +707,9 @@ router.get('/cost/overview', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     // Same isAdmin predicate as MM-91's /cost gate and /rebuild.
-    const isAdmin = !!(req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN')));
+    const isAdmin = !!(
+      req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN'))
+    );
     if (!isAdmin) {
       return res.status(403).json({ error: 'cost overview is admin-only' });
     }
@@ -637,7 +717,7 @@ router.get('/cost/overview', ...authed, async (req, res) => {
     const { createCostAggregator, rebuildMoney } = require('../mm-memory/product-b/cost-events');
     const { TYPICAL_TOKENS } = require('../mm-memory/product-b/rebuild');
     const costCfg = (mm && mm.cost) || {};
-    const prices = (costCfg.prices && typeof costCfg.prices === 'object') ? costCfg.prices : {};
+    const prices = costCfg.prices && typeof costCfg.prices === 'object' ? costCfg.prices : {};
     const agg = createCostAggregator({ store, prices });
 
     // Rebuild projection: the SAME estimate path as POST /rebuild
@@ -648,14 +728,24 @@ router.get('/cost/overview', ...authed, async (req, res) => {
       const runner = ensureRebuild(req);
       const userIds = await runner.listUserIds();
       const plans = [];
-      for (const uid of userIds) plans.push((await runner.estimate({ userId: uid, scope: 'user' })).plan);
-      const totals = plans.reduce((acc, p) => ({
-        conversations: acc.conversations + p.conversations,
-        estimated_new_calls: acc.estimated_new_calls + p.estimated_new_calls,
-        estimated_input_tokens: acc.estimated_input_tokens + p.estimated_tokens.input,
-        estimated_output_tokens: acc.estimated_output_tokens + p.estimated_tokens.output,
-        estimated_total_tokens: acc.estimated_total_tokens + p.estimated_tokens.total,
-      }), { conversations: 0, estimated_new_calls: 0, estimated_input_tokens: 0, estimated_output_tokens: 0, estimated_total_tokens: 0 });
+      for (const uid of userIds)
+        plans.push((await runner.estimate({ userId: uid, scope: 'user' })).plan);
+      const totals = plans.reduce(
+        (acc, p) => ({
+          conversations: acc.conversations + p.conversations,
+          estimated_new_calls: acc.estimated_new_calls + p.estimated_new_calls,
+          estimated_input_tokens: acc.estimated_input_tokens + p.estimated_tokens.input,
+          estimated_output_tokens: acc.estimated_output_tokens + p.estimated_tokens.output,
+          estimated_total_tokens: acc.estimated_total_tokens + p.estimated_tokens.total,
+        }),
+        {
+          conversations: 0,
+          estimated_new_calls: 0,
+          estimated_input_tokens: 0,
+          estimated_output_tokens: 0,
+          estimated_total_tokens: 0,
+        },
+      );
       rebuildProjection = {
         scope: 'all',
         users: plans.length,
@@ -798,7 +888,11 @@ function ensureRebuild(req) {
     dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
     stateDbName: dbName,
   });
-  const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../mm-memory/product-b/ingest-passes');
+  const {
+    createAgentImprovementPass,
+    createPersonalLearningPass,
+    runDistillSubPass,
+  } = require('../mm-memory/product-b/ingest-passes');
   // MM-65 follow-up (2026-12-15, rebuild gap): the graph-pass toggles
   // ride the same config surface as the nightly (memory.mm.ingest.passes), so
   // a rebuild honours linkGrowth/aliasMerge exactly as the loop does.
@@ -824,7 +918,9 @@ router.post('/rebuild', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     // Admin-only, exactly the /ingest/run pattern.
-    const isAdmin = !!(req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN')));
+    const isAdmin = !!(
+      req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN'))
+    );
     if (!isAdmin) {
       return res.status(403).json({ error: 'rebuild is admin-only' });
     }
@@ -846,13 +942,22 @@ router.post('/rebuild', ...authed, async (req, res) => {
       // Read-only: no model call, no write, no pointer movement.
       const plans = [];
       for (const uid of userIds) plans.push(await runner.estimate({ userId: uid, scope }));
-      const totals = plans.reduce((acc, p) => ({
-        conversations: acc.conversations + p.plan.conversations,
-        estimated_new_calls: acc.estimated_new_calls + p.plan.estimated_new_calls,
-        estimated_input_tokens: acc.estimated_input_tokens + p.plan.estimated_tokens.input,
-        estimated_output_tokens: acc.estimated_output_tokens + p.plan.estimated_tokens.output,
-        estimated_total_tokens: acc.estimated_total_tokens + p.plan.estimated_tokens.total,
-      }), { conversations: 0, estimated_new_calls: 0, estimated_input_tokens: 0, estimated_output_tokens: 0, estimated_total_tokens: 0 });
+      const totals = plans.reduce(
+        (acc, p) => ({
+          conversations: acc.conversations + p.plan.conversations,
+          estimated_new_calls: acc.estimated_new_calls + p.plan.estimated_new_calls,
+          estimated_input_tokens: acc.estimated_input_tokens + p.plan.estimated_tokens.input,
+          estimated_output_tokens: acc.estimated_output_tokens + p.plan.estimated_tokens.output,
+          estimated_total_tokens: acc.estimated_total_tokens + p.plan.estimated_tokens.total,
+        }),
+        {
+          conversations: 0,
+          estimated_new_calls: 0,
+          estimated_input_tokens: 0,
+          estimated_output_tokens: 0,
+          estimated_total_tokens: 0,
+        },
+      );
       return res.json({
         mode: 'estimate',
         scope,
@@ -903,7 +1008,8 @@ router.get('/config', ...authed, async (req, res) => {
       agentImprovement: ingestCfg.agentImprovement !== false,
       personalLearning: ingestCfg.personalLearning !== false,
     };
-    const defaultsCfg = (mm.prompts && typeof mm.prompts.defaults === 'object' && mm.prompts.defaults) || {};
+    const defaultsCfg =
+      (mm.prompts && typeof mm.prompts.defaults === 'object' && mm.prompts.defaults) || {};
     const defaultsProvenance = {};
     for (const slot of ['memory-extraction', 'agent-improvement', 'personal-learning']) {
       const override = defaultsCfg[slot];
@@ -951,7 +1057,8 @@ function ensurePassPrefsStore(req) {
 // GET /config (only an explicit false disables a pass).
 function ceilingOf(req) {
   const mm = req.config && req.config.memory && req.config.memory.mm;
-  const ingestCfg = (mm && mm.ingest && typeof mm.ingest.passes === 'object' && mm.ingest.passes) || {};
+  const ingestCfg =
+    (mm && mm.ingest && typeof mm.ingest.passes === 'object' && mm.ingest.passes) || {};
   const ceil = {};
   for (const k of PASS_KEYS) ceil[k] = ingestCfg[k] !== false;
   return ceil;
@@ -1068,7 +1175,10 @@ router.get('/prompts/:slot', ...authed, async (req, res) => {
   try {
     const ps = ensurePromptStore(req);
     const slot = promptSlotOf(req);
-    if (!slot) { res.status(400).json({ error: 'slot is required' }); return; }
+    if (!slot) {
+      res.status(400).json({ error: 'slot is required' });
+      return;
+    }
     const current = await ps.getCurrentPrompt(req.user.id, slot);
     res.json({ prompt: current, overridable: ps.adminEditable === true });
   } catch (e) {
@@ -1080,7 +1190,10 @@ router.get('/prompts/:slot/history', ...authed, async (req, res) => {
   try {
     const ps = ensurePromptStore(req);
     const slot = promptSlotOf(req);
-    if (!slot) { res.status(400).json({ error: 'slot is required' }); return; }
+    if (!slot) {
+      res.status(400).json({ error: 'slot is required' });
+      return;
+    }
     const history = await ps.getHistory(req.user.id, slot);
     res.json({ slot, history });
   } catch (e) {
@@ -1092,7 +1205,10 @@ router.post('/prompts/:slot', ...authed, async (req, res) => {
   try {
     const ps = ensurePromptStore(req);
     const slot = promptSlotOf(req);
-    if (!slot) { res.status(400).json({ error: 'slot is required' }); return; }
+    if (!slot) {
+      res.status(400).json({ error: 'slot is required' });
+      return;
+    }
     const text = req.body && req.body.text;
     if (typeof text !== 'string' || text.trim().length === 0) {
       return res.status(400).json({ error: 'body param text is required (non-empty string)' });
@@ -1100,7 +1216,8 @@ router.post('/prompts/:slot', ...authed, async (req, res) => {
     // Read-only deployments reject before the store's own guard, with a 403.
     if (ps.adminEditable !== true) {
       return res.status(403).json({
-        error: 'prompt revisions are not editable in this deployment (memory.mm.prompts.adminEditable is false)',
+        error:
+          'prompt revisions are not editable in this deployment (memory.mm.prompts.adminEditable is false)',
       });
     }
     const revision = await ps.appendRevision(req.user.id, slot, text, 'user');

@@ -434,6 +434,6 @@ describe('buildSandboxImageReaderCode', () => {
     expect(code.startsWith("python3 -c '")).toBe(true);
     expect(code).not.toContain('<<');
     expect(code.split("'").length - 1).toBe(2);
-    expect(code.trimEnd().endsWith("'"));
+    expect(code.trimEnd().endsWith("'")).toBe(true);
   });
 });

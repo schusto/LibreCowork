@@ -52,25 +52,36 @@ Module._resolveFilename = function (request, ...rest) {
 };
 function fakeExpress() {
   // Express signature: router.get(path, ...middleware, handler).
-  const router = { routes: [], get: (...a) => router.routes.push(a), post: (...a) => router.routes.push(a) };
+  const router = {
+    routes: [],
+    get: (...a) => router.routes.push(a),
+    post: (...a) => router.routes.push(a),
+  };
   const app = { use: () => app };
   app.Router = () => router;
   return app;
 }
-function fakeRequireJwtAuth(req, res, next) { next(); }
+function fakeRequireJwtAuth(req, res, next) {
+  next();
+}
 stubModule('express', fakeExpress());
-const MIDDLEWARE_STUB = { requireJwtAuth: fakeRequireJwtAuth, configMiddleware: fakeRequireJwtAuth };
+const MIDDLEWARE_STUB = {
+  requireJwtAuth: fakeRequireJwtAuth,
+  configMiddleware: fakeRequireJwtAuth,
+};
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
 // Layout-aware route resolution (same candidates as test-browse-routes.js).
 const ROUTE_CANDIDATES = [
-  path.resolve(MM_DIR, '..', 'routes', 'mm-memory.js'),          // base layout
+  path.resolve(MM_DIR, '..', 'routes', 'mm-memory.js'), // base layout
   path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js'),
 ];
 const ROUTE_FILE = ROUTE_CANDIDATES.find((p) => fs.existsSync(p));
 if (!ROUTE_FILE) {
-  console.log('SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes). Run from base/ to execute.');
+  console.log(
+    'SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes). Run from base/ to execute.',
+  );
   process.exit(0);
 }
 const routeMod = require(ROUTE_FILE);
@@ -90,22 +101,42 @@ for (const entry of router.routes || []) {
   if (String(fn).includes('req.body')) handlers[routePath].post = fn;
   else if (!handlers[routePath].get) handlers[routePath].get = fn;
 }
-function getHandler(routePath) { return handlers[routePath] ? handlers[routePath].get : null; }
-function postHandler(routePath) { return handlers[routePath] ? handlers[routePath].post : null; }
+function getHandler(routePath) {
+  return handlers[routePath] ? handlers[routePath].get : null;
+}
+function postHandler(routePath) {
+  return handlers[routePath] ? handlers[routePath].post : null;
+}
 
 // ── tiny test harness (same shape as the other suites) ───────────────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg || ('values differ: ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b))); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(
+    a,
+    b,
+    msg || 'values differ: ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b),
+  );
+}
 function makeRes() {
   const res = {
     statusCode: 200,
     body: null,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      return res;
+    },
   };
   return res;
 }
@@ -126,13 +157,16 @@ async function call(handler, req, opts) {
     body.slot = o.params.slot;
     if (o.query === undefined) o.query = Object.assign({}, o.query, { slot: o.params.slot });
   }
-  await handler({
-    config: o.config || configRO,
-    user: { id: o.userId || 'user-a' },
-    body,
-    query: o.query || {},
-    params: o.params || {},
-  }, res);
+  await handler(
+    {
+      config: o.config || configRO,
+      user: { id: o.userId || 'user-a' },
+      body,
+      query: o.query || {},
+      params: o.params || {},
+    },
+    res,
+  );
   return res;
 }
 
@@ -141,7 +175,11 @@ async function call(handler, req, opts) {
 let client, db;
 let dbsBefore = [];
 const configRO = { memory: { mm: { enabled: true, dbName: DB_NAME, connectionString: URI } } };
-const configRW = { memory: { mm: { enabled: true, dbName: DB_NAME, connectionString: URI, prompts: { adminEditable: true } } } };
+const configRW = {
+  memory: {
+    mm: { enabled: true, dbName: DB_NAME, connectionString: URI, prompts: { adminEditable: true } },
+  },
+};
 
 test('connect to live Mongo, record db list BEFORE', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -159,7 +197,10 @@ test('the four prompt handlers are registered on the router', () => {
   ok(getHandler('/prompts/:slot/history'), 'GET /prompts/:slot/history handler exists');
   ok(postHandler('/prompts/:slot'), 'POST /prompts/:slot handler exists');
   const entries = (router.routes || []).filter((e) => e[0] === '/prompts/:slot');
-  ok(entries.length === 2, 'GET and POST /prompts/:slot each registered once (found ' + entries.length + ')');
+  ok(
+    entries.length === 2,
+    'GET and POST /prompts/:slot each registered once (found ' + entries.length + ')',
+  );
 });
 // ── read-only mode (default config) ─────────────────────────────────────────
 
@@ -168,8 +209,7 @@ test('GET /prompts: every slot with the default effective text, overridable=fals
   eq(res.statusCode, 200);
   eq(res.body.overridable, false, 'read-only deployment reports overridable=false');
   // MM-90: the slot list comes from admin-defaults SLOTS (link-judge added).
-  eq(res.body.prompts.map((p) => p.slot).sort(),
-    [...defaultsMod.SLOTS].sort());
+  eq(res.body.prompts.map((p) => p.slot).sort(), [...defaultsMod.SLOTS].sort());
   for (const p of res.body.prompts) {
     eq(p.text, defaultsMod.ADMIN_DEFAULT_PROMPTS[p.slot], 'effective text is the generic default');
     eq(p.source, 'default');
@@ -177,75 +217,145 @@ test('GET /prompts: every slot with the default effective text, overridable=fals
 });
 
 test('GET /prompts/:slot: current effective prompt; unknown slot -> 400', async () => {
-  const res = await call(getHandler('/prompts/:slot'), {}, {
-    userId: 'user-a', config: configRO, params: { slot: 'memory-extraction' },
-  });
+  const res = await call(
+    getHandler('/prompts/:slot'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRO,
+      params: { slot: 'memory-extraction' },
+    },
+  );
   eq(res.statusCode, 200);
   eq(res.body.prompt.slot, 'memory-extraction');
   eq(res.body.prompt.text, defaultsMod.ADMIN_DEFAULT_PROMPTS['memory-extraction']);
-  const bad = await call(getHandler('/prompts/:slot'), {}, {
-    userId: 'user-a', config: configRO, params: { slot: 'no-such-slot' },
-  });
+  const bad = await call(
+    getHandler('/prompts/:slot'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRO,
+      params: { slot: 'no-such-slot' },
+    },
+  );
   eq(bad.statusCode, 400, 'unknown slot -> 400');
 });
 
 test('GET /prompts/:slot/history: seed revision present', async () => {
-  const res = await call(getHandler('/prompts/:slot/history'), {}, {
-    userId: 'user-a', config: configRO, params: { slot: 'memory-extraction' },
-  });
+  const res = await call(
+    getHandler('/prompts/:slot/history'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRO,
+      params: { slot: 'memory-extraction' },
+    },
+  );
   eq(res.statusCode, 200);
   eq(res.body.slot, 'memory-extraction');
   ok(res.body.history.length >= 1, 'history has at least the seed revision');
   eq(res.body.history[0].createdBy, 'seed');
-  ok(res.body.history.every((h) => h.userId === 'user-a'), 'history carries only this user rows');
+  ok(
+    res.body.history.every((h) => h.userId === 'user-a'),
+    'history carries only this user rows',
+  );
 });
 
 test('POST /prompts/:slot: 403 when adminEditable=false', async () => {
-  const res = await call(postHandler('/prompts/:slot'), {}, {
-    userId: 'user-a', config: configRO, params: { slot: 'memory-extraction' },
-    body: { text: 'Override attempt.' },
-  });
+  const res = await call(
+    postHandler('/prompts/:slot'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRO,
+      params: { slot: 'memory-extraction' },
+      body: { text: 'Override attempt.' },
+    },
+  );
   eq(res.statusCode, 403, 'read-only deployment rejects writes with 403');
-  const hist = await call(getHandler('/prompts/:slot/history'), {}, {
-    userId: 'user-a', config: configRO, params: { slot: 'memory-extraction' },
-  });
-  ok(hist.body.history.every((h) => h.text !== 'Override attempt.'), 'nothing was stored');
+  const hist = await call(
+    getHandler('/prompts/:slot/history'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRO,
+      params: { slot: 'memory-extraction' },
+    },
+  );
+  ok(
+    hist.body.history.every((h) => h.text !== 'Override attempt.'),
+    'nothing was stored',
+  );
 });
 
 // ── editable mode (fresh require: the route module caches the store) ────────
 
-const rwHandlers = handlers; // the route module keys its store cache by config
+const _rwHandlers = handlers; // the route module keys its store cache by config
 test('editable config: POST appends a revision (createdBy=user); GET reflects it', async () => {
-  const post = await call(postHandler('/prompts/:slot'), {}, {
-    userId: 'user-a', config: configRW, params: { slot: 'memory-extraction' },
-    body: { text: 'Synthetic editable prompt text.' },
-  });
+  const post = await call(
+    postHandler('/prompts/:slot'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRW,
+      params: { slot: 'memory-extraction' },
+      body: { text: 'Synthetic editable prompt text.' },
+    },
+  );
   eq(post.statusCode, 200, 'editable deployment accepts the write');
   eq(post.body.revision.createdBy, 'user', 'route writes attribute the revision to the user');
   eq(post.body.revision.text, 'Synthetic editable prompt text.');
-  const get = await call(getHandler('/prompts/:slot'), {}, {
-    userId: 'user-a', config: configRW, params: { slot: 'memory-extraction' },
-  });
+  const get = await call(
+    getHandler('/prompts/:slot'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRW,
+      params: { slot: 'memory-extraction' },
+    },
+  );
   eq(get.statusCode, 200);
   eq(get.body.overridable, true, 'editable deployment reports overridable=true');
   eq(get.body.prompt.text, 'Synthetic editable prompt text.', 'current reflects the new revision');
   eq(get.body.prompt.source, 'revision');
-  const hist = await call(getHandler('/prompts/:slot/history'), {}, {
-    userId: 'user-a', config: configRW, params: { slot: 'memory-extraction' },
-  });
+  const hist = await call(
+    getHandler('/prompts/:slot/history'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRW,
+      params: { slot: 'memory-extraction' },
+    },
+  );
   eq(hist.body.history.length, 2, 'seed + one revision');
   // isolation through the route surface: user B still sees the default
-  const bGet = await call(getHandler('/prompts/:slot'), {}, {
-    userId: 'user-b', config: configRW, params: { slot: 'memory-extraction' },
-  });
-  eq(bGet.body.prompt.text, defaultsMod.ADMIN_DEFAULT_PROMPTS['memory-extraction'],
-    'user B never sees user A revision');
+  const bGet = await call(
+    getHandler('/prompts/:slot'),
+    {},
+    {
+      userId: 'user-b',
+      config: configRW,
+      params: { slot: 'memory-extraction' },
+    },
+  );
+  eq(
+    bGet.body.prompt.text,
+    defaultsMod.ADMIN_DEFAULT_PROMPTS['memory-extraction'],
+    'user B never sees user A revision',
+  );
 });
 
 test('POST /prompts/:slot: missing text -> 400', async () => {
-  const res = await call(postHandler('/prompts/:slot'), {}, {
-    userId: 'user-a', config: configRW, params: { slot: 'memory-extraction' }, body: {},
-  });
+  const res = await call(
+    postHandler('/prompts/:slot'),
+    {},
+    {
+      userId: 'user-a',
+      config: configRW,
+      params: { slot: 'memory-extraction' },
+      body: {},
+    },
+  );
   eq(res.statusCode, 400, 'empty body text -> 400');
 });
 
@@ -255,7 +365,11 @@ test('teardown: drop mm_b8_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b8_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

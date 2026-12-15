@@ -33,18 +33,32 @@ const DB_GUARD = /^mm_b48_prefs/;
 assert(DB_GUARD.test(DB_NAME), 'test db name must match the isolation guard');
 
 const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
-const KEYS = ['extraction', 'agentImprovement', 'personalLearning'];
+const _KEYS = ['extraction', 'agentImprovement', 'personalLearning'];
 
 // ── tiny test harness (same shape as product-b/tests) ───────────────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg || ('values differ: ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b))); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(
+    a,
+    b,
+    msg || 'values differ: ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b),
+  );
+}
 async function throwsAsync(promise, label) {
   let threw = null;
-  try { await promise; } catch (e) { threw = e; }
+  try {
+    await promise;
+  } catch (e) {
+    threw = e;
+  }
   ok(threw, `expected a throw: ${label}`);
   return threw;
 }
@@ -76,33 +90,76 @@ test('connect to live Mongo and record db list BEFORE', async () => {
 // ── pure functions: effective-state semantics ───────────────────────────────
 
 test('ceilingFromConfig: only an explicit false disables a pass (default true)', () => {
-  eq(prefsMod.ceilingFromConfig(undefined), { extraction: true, agentImprovement: true, personalLearning: true });
-  eq(prefsMod.ceilingFromConfig({}), { extraction: true, agentImprovement: true, personalLearning: true });
-  eq(prefsMod.ceilingFromConfig({ extraction: false }), { extraction: false, agentImprovement: true, personalLearning: true });
-  eq(prefsMod.ceilingFromConfig({ agentImprovement: true }), { extraction: true, agentImprovement: true, personalLearning: true });
+  eq(prefsMod.ceilingFromConfig(undefined), {
+    extraction: true,
+    agentImprovement: true,
+    personalLearning: true,
+  });
+  eq(prefsMod.ceilingFromConfig({}), {
+    extraction: true,
+    agentImprovement: true,
+    personalLearning: true,
+  });
+  eq(prefsMod.ceilingFromConfig({ extraction: false }), {
+    extraction: false,
+    agentImprovement: true,
+    personalLearning: true,
+  });
+  eq(prefsMod.ceilingFromConfig({ agentImprovement: true }), {
+    extraction: true,
+    agentImprovement: true,
+    personalLearning: true,
+  });
 });
 
 test('effective: no user doc -> ceiling values (lazy seed)', () => {
-  eq(prefsMod.effective({}, null), { extraction: true, agentImprovement: true, personalLearning: true });
-  eq(prefsMod.effective({ extraction: false }, null), { extraction: false, agentImprovement: true, personalLearning: true });
-  eq(prefsMod.effective({}, { userId: 'x' }), { extraction: true, agentImprovement: true, personalLearning: true },
-    'a doc without passes falls back to the ceiling');
+  eq(prefsMod.effective({}, null), {
+    extraction: true,
+    agentImprovement: true,
+    personalLearning: true,
+  });
+  eq(prefsMod.effective({ extraction: false }, null), {
+    extraction: false,
+    agentImprovement: true,
+    personalLearning: true,
+  });
+  eq(
+    prefsMod.effective({}, { userId: 'x' }),
+    { extraction: true, agentImprovement: true, personalLearning: true },
+    'a doc without passes falls back to the ceiling',
+  );
 });
 
 test('effective: config-disabled pass is ALWAYS false, whatever the user doc says', () => {
-  eq(prefsMod.effective({ extraction: false }, { passes: { extraction: true, agentImprovement: true, personalLearning: true } }),
+  eq(
+    prefsMod.effective(
+      { extraction: false },
+      { passes: { extraction: true, agentImprovement: true, personalLearning: true } },
+    ),
     { extraction: false, agentImprovement: true, personalLearning: true },
-    'ceiling overrides the user choice');
-  eq(prefsMod.effective({ personalLearning: false }, { passes: { extraction: false, personalLearning: true } }),
+    'ceiling overrides the user choice',
+  );
+  eq(
+    prefsMod.effective(
+      { personalLearning: false },
+      { passes: { extraction: false, personalLearning: true } },
+    ),
     { extraction: false, agentImprovement: true, personalLearning: false },
-    'the second case caps personalLearning; the user doc extraction:false still applies');
+    'the second case caps personalLearning; the user doc extraction:false still applies',
+  );
 });
 
 test('effective: config-enabled pass follows the user boolean (opt-out and opt-in)', () => {
-  eq(prefsMod.effective({}, { passes: { extraction: false } }),
-    { extraction: false, agentImprovement: true, personalLearning: true }, 'user opts out');
-  eq(prefsMod.effective({ agentImprovement: false }, { passes: { agentImprovement: false } }),
-    { extraction: true, agentImprovement: false, personalLearning: true }, 'user opt-out under an enabled ceiling stays false');
+  eq(
+    prefsMod.effective({}, { passes: { extraction: false } }),
+    { extraction: false, agentImprovement: true, personalLearning: true },
+    'user opts out',
+  );
+  eq(
+    prefsMod.effective({ agentImprovement: false }, { passes: { agentImprovement: false } }),
+    { extraction: true, agentImprovement: false, personalLearning: true },
+    'user opt-out under an enabled ceiling stays false',
+  );
 });
 
 test('effective-state purity: same inputs -> same output, inputs not mutated', () => {
@@ -121,11 +178,20 @@ test('effective-state purity: same inputs -> same output, inputs not mutated', (
 });
 
 test('clampToCeiling: booleans only, unknown keys dropped, disabled passes forced off', () => {
-  const r = prefsMod.clampToCeiling({ agentImprovement: false }, {
-    extraction: true, agentImprovement: true, hacker: true, personalLearning: 'yes',
-  });
-  eq(r.passes, { extraction: true, agentImprovement: false, personalLearning: true },
-    'hacker dropped, non-boolean falls to the ceiling, disabled pass forced off');
+  const r = prefsMod.clampToCeiling(
+    { agentImprovement: false },
+    {
+      extraction: true,
+      agentImprovement: true,
+      hacker: true,
+      personalLearning: 'yes',
+    },
+  );
+  eq(
+    r.passes,
+    { extraction: true, agentImprovement: false, personalLearning: true },
+    'hacker dropped, non-boolean falls to the ceiling, disabled pass forced off',
+  );
   eq(r.clamped, ['agentImprovement'], 'clamped names the forced-off passes');
   const none = prefsMod.clampToCeiling({}, { extraction: false });
   eq(none.clamped, [], 'nothing clamped when the ceiling allows the request');
@@ -135,14 +201,23 @@ test('clampToCeiling: booleans only, unknown keys dropped, disabled passes force
 // ── store: lazy seed + isolation ────────────────────────────────────────────
 
 test('lazy seed: constructing and init writes NOTHING; a read of a doc-less user writes nothing', async () => {
-  eq(await db.collection('mm_user_pass_prefs').countDocuments({}), 0,
-    'collection empty before any write (enabling the module wrote nothing up front)');
+  eq(
+    await db.collection('mm_user_pass_prefs').countDocuments({}),
+    0,
+    'collection empty before any write (enabling the module wrote nothing up front)',
+  );
   const out = await store.getEffective('lazy-user');
   eq(out.ceiling, { extraction: true, agentImprovement: true, personalLearning: true });
-  eq(out.user, { extraction: true, agentImprovement: true, personalLearning: true },
-    'doc-less user gets the ceiling as effective state');
-  eq(await db.collection('mm_user_pass_prefs').countDocuments({}), 0,
-    'a read never writes (the seed is lazy: values come from the ceiling, not from a doc)');
+  eq(
+    out.user,
+    { extraction: true, agentImprovement: true, personalLearning: true },
+    'doc-less user gets the ceiling as effective state',
+  );
+  eq(
+    await db.collection('mm_user_pass_prefs').countDocuments({}),
+    0,
+    'a read never writes (the seed is lazy: values come from the ceiling, not from a doc)',
+  );
 });
 
 test('isolation: user A preference never affects user B', async () => {
@@ -150,8 +225,11 @@ test('isolation: user A preference never affects user B', async () => {
   const a = await store.getEffective('user-a');
   eq(a.user, { extraction: false, agentImprovement: true, personalLearning: true });
   const b = await store.getEffective('user-b');
-  eq(b.user, { extraction: true, agentImprovement: true, personalLearning: true },
-    'user B still sees the ceiling, not A preference');
+  eq(
+    b.user,
+    { extraction: true, agentImprovement: true, personalLearning: true },
+    'user B still sees the ceiling, not A preference',
+  );
   const docA = await db.collection('mm_user_pass_prefs').findOne({ userId: 'user-a' });
   const docB = await db.collection('mm_user_pass_prefs').findOne({ userId: 'user-b' });
   eq(docB, null, 'B has no doc at all (nothing was written for B)');
@@ -162,12 +240,21 @@ test('last-write-wins: a second write replaces the first (no revisions)', async 
   await store.setPasses('lww-user', { extraction: false, personalLearning: false });
   await store.setPasses('lww-user', { extraction: true });
   const out = await store.getEffective('lww-user');
-  eq(out.user, { extraction: true, agentImprovement: true, personalLearning: true },
-    'the latest write wins entirely');
-  eq(await db.collection('mm_user_pass_prefs').countDocuments({ userId: 'lww-user' }), 1,
-    'exactly one doc: no revision trail');
+  eq(
+    out.user,
+    { extraction: true, agentImprovement: true, personalLearning: true },
+    'the latest write wins entirely',
+  );
+  eq(
+    await db.collection('mm_user_pass_prefs').countDocuments({ userId: 'lww-user' }),
+    1,
+    'exactly one doc: no revision trail',
+  );
   const doc = await db.collection('mm_user_pass_prefs').findOne({ userId: 'lww-user' });
-  ok(typeof doc.updatedAt === 'string' && !Number.isNaN(Date.parse(doc.updatedAt)), 'updatedAt stamped');
+  ok(
+    typeof doc.updatedAt === 'string' && !Number.isNaN(Date.parse(doc.updatedAt)),
+    'updatedAt stamped',
+  );
 });
 
 test('ceiling store: a config-disabled pass stays false even when the user doc says true', async () => {
@@ -176,14 +263,21 @@ test('ceiling store: a config-disabled pass stays false even when the user doc s
   await cappedStore.setPasses('capped-user', { extraction: true, personalLearning: false });
   const out = await cappedStore.getEffective('capped-user');
   eq(out.ceiling, { extraction: false, agentImprovement: true, personalLearning: true });
-  eq(out.user, { extraction: false, agentImprovement: true, personalLearning: false },
-    'the clamp stored extraction=false and the requested personalLearning=false');
+  eq(
+    out.user,
+    { extraction: false, agentImprovement: true, personalLearning: false },
+    'the clamp stored extraction=false and the requested personalLearning=false',
+  );
   // hostile doc: extraction true in the db anyway
-  await db.collection('mm_user_pass_prefs').updateOne(
-    { userId: 'capped-user' }, { $set: { 'passes.extraction': true } });
+  await db
+    .collection('mm_user_pass_prefs')
+    .updateOne({ userId: 'capped-user' }, { $set: { 'passes.extraction': true } });
   const out2 = await cappedStore.getEffective('capped-user');
-  eq(out2.user.extraction, false,
-    'effective() forces a config-disabled pass off even against a stored true');
+  eq(
+    out2.user.extraction,
+    false,
+    'effective() forces a config-disabled pass off even against a stored true',
+  );
   // and the unconstrained store sees the same doc as extraction:true
   const out3 = await store.getEffective('capped-user');
   eq(out3.user.extraction, true, 'the ceiling is per-store config, not per-doc');
@@ -194,7 +288,12 @@ test('ceiling store: a config-disabled pass stays false even when the user doc s
 test('wrapPass: a pass runs only when the effective state allows it for that user', async () => {
   await store.setPasses('wrap-user', { personalLearning: false });
   let runs = 0;
-  const fakePass = { async run() { runs++; return { proposals: [], reasons: [] }; } };
+  const fakePass = {
+    async run() {
+      runs++;
+      return { proposals: [], reasons: [] };
+    },
+  };
   const wrapped = store.wrapPass(fakePass, 'wrap-user');
   const r1 = await wrapped.run({ userId: 'wrap-user', passKey: 'personalLearning' });
   eq(runs, 0, 'disabled pass never ran');
@@ -203,7 +302,7 @@ test('wrapPass: a pass runs only when the effective state allows it for that use
   const r2 = await wrapped.run({ userId: 'wrap-user', passKey: 'extraction' });
   eq(runs, 1, 'enabled pass ran');
   eq(r2.skipped, undefined);
-  const r3 = await wrapped.run({ userId: 'other-user', passKey: 'personalLearning' });
+  const _r3 = await wrapped.run({ userId: 'other-user', passKey: 'personalLearning' });
   eq(runs, 2, 'a doc-less user keeps the ceiling: pass ran');
   // capped store: config-disabled even for a doc-less user
   const wrapped2 = cappedStore.wrapPass(fakePass, 'x');
@@ -220,17 +319,27 @@ test('userId mandatory on every public method; dbName required', async () => {
   await throwsAsync(store.getEffective(undefined), 'getEffective no userId');
   await throwsAsync(store.setPasses(null, {}), 'setPasses no userId');
   let threw = false;
-  try { prefsMod.createPassPrefsStore({ mongoClient: client }); } catch (_) { threw = true; }
+  try {
+    prefsMod.createPassPrefsStore({ mongoClient: client });
+  } catch (_) {
+    threw = true;
+  }
   ok(threw, 'dbName is required');
   threw = false;
-  try { store.wrapPass({}, 'x'); } catch (_) { threw = true; }
+  try {
+    store.wrapPass({}, 'x');
+  } catch (_) {
+    threw = true;
+  }
   ok(threw, 'wrapPass requires a pass with run()');
 });
 
 test('indexes exist after init: unique (userId)', async () => {
   const idx = await db.collection('mm_user_pass_prefs').indexes();
-  ok(idx.some((i) => i.unique === true && JSON.stringify(i.key) === JSON.stringify({ userId: 1 })),
-    'unique (userId) index present');
+  ok(
+    idx.some((i) => i.unique === true && JSON.stringify(i.key) === JSON.stringify({ userId: 1 })),
+    'unique (userId) index present',
+  );
 });
 
 // ── teardown ─────────────────────────────────────────────────────────────────

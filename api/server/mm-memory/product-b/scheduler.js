@@ -15,24 +15,29 @@ let timer = null;
 function startIngestionScheduler({ appConfig, runPass, log }) {
   if (timer) return { started: false, reason: 'scheduler already running' };
   const mm = appConfig && appConfig.memory && appConfig.memory.mm;
-  if (!mm || mm.enabled !== true) return { started: false, reason: 'memory.mm.enabled is not true' };
-  const ingestCfg = (mm.ingest && typeof mm.ingest === 'object') ? mm.ingest : {};
-  if (ingestCfg.enabled === false) return { started: false, reason: 'memory.mm.ingest.enabled is false' };
+  if (!mm || mm.enabled !== true)
+    return { started: false, reason: 'memory.mm.enabled is not true' };
+  const ingestCfg = mm.ingest && typeof mm.ingest === 'object' ? mm.ingest : {};
+  if (ingestCfg.enabled === false)
+    return { started: false, reason: 'memory.mm.ingest.enabled is false' };
 
   const raw = ingestCfg.intervalHours;
-  const hours = (Number.isFinite(raw) && raw > 0) ? raw : 24;
+  const hours = Number.isFinite(raw) && raw > 0 ? raw : 24;
 
   const tick = async () => {
     const started = Date.now();
     try {
       const result = await runPass({}); // no userId/userIds: every user with conversations
-      const msg = `[mm-ingest] scheduled pass done in ${Date.now() - started}ms: ` +
+      const msg =
+        `[mm-ingest] scheduled pass done in ${Date.now() - started}ms: ` +
         `users=${result.users.length} proposals=${result.proposals} persisted=${result.persisted} ` +
         `failedRows=${result.failedRows} pointers=${result.conversationsProcessed}`;
-      if (typeof log === 'function') log(msg); else console.log(msg);
+      if (typeof log === 'function') log(msg);
+      else console.log(msg);
     } catch (e) {
       const msg = `[mm-ingest] scheduled pass failed: ${e && e.message}`;
-      if (typeof log === 'function') log(msg); else console.error(msg);
+      if (typeof log === 'function') log(msg);
+      else console.error(msg);
     }
   };
 
@@ -42,7 +47,10 @@ function startIngestionScheduler({ appConfig, runPass, log }) {
 }
 
 function stopIngestionScheduler() {
-  if (timer) { clearInterval(timer); timer = null; }
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
   return { stopped: true };
 }
 

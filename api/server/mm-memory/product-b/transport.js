@@ -30,7 +30,11 @@ function createExtractionTransport(opts = {}) {
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
     if (start === -1 || end <= start) return null;
-    try { return JSON.parse(text.slice(start, end + 1)); } catch (_) { return null; }
+    try {
+      return JSON.parse(text.slice(start, end + 1));
+    } catch (_) {
+      return null;
+    }
   }
 
   // MM-98 normalization, extracted verbatim so the old `proposals` path and
@@ -40,12 +44,17 @@ function createExtractionTransport(opts = {}) {
   //   - malformed items (no usable text) are dropped, good ones kept.
   function normalizeItems(items) {
     return items
-      .filter((p) => p && typeof p === 'object'
-        && ((typeof p.lesson === 'string' && p.lesson.trim())
-          || (typeof p.statement === 'string' && p.statement.trim())))
+      .filter(
+        (p) =>
+          p &&
+          typeof p === 'object' &&
+          ((typeof p.lesson === 'string' && p.lesson.trim()) ||
+            (typeof p.statement === 'string' && p.statement.trim())),
+      )
       .map((p) => {
         const out = {
-          lesson: (typeof p.lesson === 'string' && p.lesson.trim()) ? p.lesson.trim() : p.statement.trim(),
+          lesson:
+            typeof p.lesson === 'string' && p.lesson.trim() ? p.lesson.trim() : p.statement.trim(),
           verification_status: 'unverified',
         };
         if (typeof p.quote === 'string' && p.quote) out.quote = p.quote;
@@ -83,9 +92,8 @@ function createExtractionTransport(opts = {}) {
     // combined-prompt.js buildCombinedMessages (two prompt texts + envelope
     // spec + cleaned transcript). Without req.messages the request body is
     // byte-identical to before: extraction-prompt buildMessages(req.input).
-    const messages = Array.isArray(req.messages) && req.messages.length
-      ? req.messages
-      : buildMessages(req.input);
+    const messages =
+      Array.isArray(req.messages) && req.messages.length ? req.messages : buildMessages(req.input);
 
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -111,20 +119,29 @@ function createExtractionTransport(opts = {}) {
     }
 
     let body;
-    try { body = await res.json(); } catch (_) { return disabled('endpoint returned non-JSON body'); }
+    try {
+      body = await res.json();
+    } catch (_) {
+      return disabled('endpoint returned non-JSON body');
+    }
 
     const choice = body && body.choices && body.choices[0];
-    const content = (choice && choice.message && typeof choice.message.content === 'string')
-      ? choice.message.content : '';
+    const content =
+      choice && choice.message && typeof choice.message.content === 'string'
+        ? choice.message.content
+        : '';
     const parsed = extractJson(content);
 
     // usage: provider reports prompt/completion tokens; the cost meter reads
     // input_tokens/output_tokens (core/model.js createMeter.record).
-    const u = (body && typeof body.usage === 'object' && body.usage) ? body.usage : {};
+    const u = body && typeof body.usage === 'object' && body.usage ? body.usage : {};
     const usage = {};
     const it = Number(u.prompt_tokens != null ? u.prompt_tokens : u.input_tokens) || 0;
     const ot = Number(u.completion_tokens != null ? u.completion_tokens : u.output_tokens) || 0;
-    if (it || ot) { usage.input_tokens = it; usage.output_tokens = ot; }
+    if (it || ot) {
+      usage.input_tokens = it;
+      usage.output_tokens = ot;
+    }
 
     // ── NEW PATH (MM-104): combined envelope {"extraction": [...], "personal": [...]}
     // Detection: `proposals` absent AND at least one section key present.
@@ -141,9 +158,12 @@ function createExtractionTransport(opts = {}) {
     // old path (normalizeItems: lesson OR statement, additive passthrough).
     // Routing of the two sections to their consumers is Step 3's job; this
     // transport stays additive and does not touch ingest-loop/ingest-passes.
-    if ((!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.proposals))
-      && parsed && typeof parsed === 'object'
-      && (Array.isArray(parsed.extraction) || Array.isArray(parsed.personal))) {
+    if (
+      (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.proposals)) &&
+      parsed &&
+      typeof parsed === 'object' &&
+      (Array.isArray(parsed.extraction) || Array.isArray(parsed.personal))
+    ) {
       return {
         verdict: {
           verdict: 'ok',

@@ -67,14 +67,23 @@ Module._resolveFilename = function (request, ...rest) {
   return origResolve.call(this, request, ...rest);
 };
 function fakeExpress() {
-  const router = { routes: [], get: (...a) => router.routes.push(a), post: (...a) => router.routes.push(a) };
+  const router = {
+    routes: [],
+    get: (...a) => router.routes.push(a),
+    post: (...a) => router.routes.push(a),
+  };
   const app = { use: () => app };
   app.Router = () => router;
   return app;
 }
-function fakeRequireJwtAuth(req, res, next) { next(); }
+function fakeRequireJwtAuth(req, res, next) {
+  next();
+}
 stubModule('express', fakeExpress());
-const MIDDLEWARE_STUB = { requireJwtAuth: fakeRequireJwtAuth, configMiddleware: fakeRequireJwtAuth };
+const MIDDLEWARE_STUB = {
+  requireJwtAuth: fakeRequireJwtAuth,
+  configMiddleware: fakeRequireJwtAuth,
+};
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
@@ -99,29 +108,43 @@ for (const entry of router.routes || []) {
 // ── fixtures (synthetic, contract-shaped) ───────────────────────────────────
 
 function lessonRow(over) {
-  return Object.assign({
-    id: 'e65a00000065',
-    conv: 'conv-2026-0065',
-    date: '2026-12-15',
-    entity: { name: 'Alpha Team', type: 'project', slug: 'alpha-team', scope: 'collaboration', keywords: ['planning'] },
-    lesson: 'Alpha team prefers short planning sessions.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'confirmed',
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'e65a00000065',
+      conv: 'conv-2026-0065',
+      date: '2026-12-15',
+      entity: {
+        name: 'Alpha Team',
+        type: 'project',
+        slug: 'alpha-team',
+        scope: 'collaboration',
+        keywords: ['planning'],
+      },
+      lesson: 'Alpha team prefers short planning sessions.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'confirmed',
+    },
+    over || {},
+  );
 }
 
 function page(over) {
-  return Object.assign({
-    slug: 'alpha-team',
-    name: 'Alpha Team',
-    scope: 'collaboration',
-    status: 'active',
-    facts: [{ text: 'Alpha team prefers short planning sessions.', provenance: { type: 'inferred' } }],
-    see_also: [],
-    sources: 1,
-    fact_count: 1,
-    front_matter: { title: 'Alpha Team', scope: 'collaboration', links: [] },
-  }, over || {});
+  return Object.assign(
+    {
+      slug: 'alpha-team',
+      name: 'Alpha Team',
+      scope: 'collaboration',
+      status: 'active',
+      facts: [
+        { text: 'Alpha team prefers short planning sessions.', provenance: { type: 'inferred' } },
+      ],
+      see_also: [],
+      sources: 1,
+      fact_count: 1,
+      front_matter: { title: 'Alpha Team', scope: 'collaboration', links: [] },
+    },
+    over || {},
+  );
 }
 
 const U1 = 'aaaaaaaaaaaaaaaa';
@@ -131,9 +154,15 @@ const U2 = 'bbbbbbbbbbbbbbbb';
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── minimal req/res ─────────────────────────────────────────────────────────
 
@@ -142,8 +171,14 @@ function makeRes() {
   const res = {
     statusCode: 200,
     body: null,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      return res;
+    },
   };
   return res;
 }
@@ -170,9 +205,32 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
 
 test('buildSeeAlso: link + cooccur rows project bidirectionally, sorted by type then to', () => {
   const rows = [
-    { id: 'e65a00000001', kind: 'link', a: 'alpha-team', b: 'beta-project', an: 'Alpha Team', bn: 'Beta Project', why: 'token-overlap: planning', date: '2026-12-15' },
-    { id: 'e65a00000002', kind: 'cooccur', a: 'alpha-team', b: 'gamma-notes', conv: 'conv-2026-0066', n: 3 },
-    { id: 'e65a00000003', kind: 'cooccur', a: 'beta-project', b: 'gamma-notes', conv: 'conv-2026-0067', n: 1 },
+    {
+      id: 'e65a00000001',
+      kind: 'link',
+      a: 'alpha-team',
+      b: 'beta-project',
+      an: 'Alpha Team',
+      bn: 'Beta Project',
+      why: 'token-overlap: planning',
+      date: '2026-12-15',
+    },
+    {
+      id: 'e65a00000002',
+      kind: 'cooccur',
+      a: 'alpha-team',
+      b: 'gamma-notes',
+      conv: 'conv-2026-0066',
+      n: 3,
+    },
+    {
+      id: 'e65a00000003',
+      kind: 'cooccur',
+      a: 'beta-project',
+      b: 'gamma-notes',
+      conv: 'conv-2026-0067',
+      n: 1,
+    },
   ];
   const map = seeAlsoMod.buildSeeAlso(rows);
   const alpha = map['alpha-team'];
@@ -180,37 +238,116 @@ test('buildSeeAlso: link + cooccur rows project bidirectionally, sorted by type 
   const gamma = map['gamma-notes'];
   ok(alpha && beta && gamma, 'every touched slug has an entry');
   // alpha-team: cooccur(gamma-notes) sorts before related(beta-project).
-  eq(alpha.map((e) => `${e.type}:${e.to}`), ['cooccur:gamma-notes', 'related:beta-project'],
-    'alpha-team edges sorted by type then to');
+  eq(
+    alpha.map((e) => `${e.type}:${e.to}`),
+    ['cooccur:gamma-notes', 'related:beta-project'],
+    'alpha-team edges sorted by type then to',
+  );
   // Bidirectional: beta-project carries the edge back to alpha-team.
-  ok(beta.some((e) => e.type === 'related' && e.to === 'alpha-team'), 'beta-project carries the reverse related edge');
-  ok(gamma.some((e) => e.type === 'cooccur' && e.to === 'alpha-team' && /3/.test(e.why)),
-    'gamma-notes carries the cooccur edge with the count in why');
+  ok(
+    beta.some((e) => e.type === 'related' && e.to === 'alpha-team'),
+    'beta-project carries the reverse related edge',
+  );
+  ok(
+    gamma.some((e) => e.type === 'cooccur' && e.to === 'alpha-team' && /3/.test(e.why)),
+    'gamma-notes carries the cooccur edge with the count in why',
+  );
 });
 
 test('buildSeeAlso: link_reject excludes the pair; link_invalidate excludes the edge', () => {
   const rows = [
-    { id: 'e65a00000004', kind: 'link', a: 'alpha-team', b: 'beta-project', why: 'token-overlap: planning', date: '2026-12-15' },
-    { id: 'e65a00000005', kind: 'link', a: 'alpha-team', b: 'gamma-notes', why: 'token-overlap: notes', date: '2026-12-15' },
-    { id: 'e65a00000006', kind: 'link_reject', a: 'beta-project', b: 'delta-ops', date: '2026-12-14' },
-    { id: 'e65a00000007', kind: 'link', a: 'delta-ops', b: 'epsilon-notes', why: 'token-overlap: notes', date: '2026-12-13' },
-    { id: 'e65a00000008', kind: 'link_invalidate', a: 'delta-ops', b: 'epsilon-notes', fact_id: 'e65a00000009', date: '2026-12-14' },
+    {
+      id: 'e65a00000004',
+      kind: 'link',
+      a: 'alpha-team',
+      b: 'beta-project',
+      why: 'token-overlap: planning',
+      date: '2026-12-15',
+    },
+    {
+      id: 'e65a00000005',
+      kind: 'link',
+      a: 'alpha-team',
+      b: 'gamma-notes',
+      why: 'token-overlap: notes',
+      date: '2026-12-15',
+    },
+    {
+      id: 'e65a00000006',
+      kind: 'link_reject',
+      a: 'beta-project',
+      b: 'delta-ops',
+      date: '2026-12-14',
+    },
+    {
+      id: 'e65a00000007',
+      kind: 'link',
+      a: 'delta-ops',
+      b: 'epsilon-notes',
+      why: 'token-overlap: notes',
+      date: '2026-12-13',
+    },
+    {
+      id: 'e65a00000008',
+      kind: 'link_invalidate',
+      a: 'delta-ops',
+      b: 'epsilon-notes',
+      fact_id: 'e65a00000009',
+      date: '2026-12-14',
+    },
   ];
   const map = seeAlsoMod.buildSeeAlso(rows);
   const delta = map['delta-ops'] || [];
   ok(!delta.some((e) => e.to === 'beta-project'), 'link_reject pair never projects');
-  ok(!(map['beta-project'] || []).some((e) => e.to === 'delta-ops'), 'link_reject pair never projects (reverse side)');
+  ok(
+    !(map['beta-project'] || []).some((e) => e.to === 'delta-ops'),
+    'link_reject pair never projects (reverse side)',
+  );
   ok(!delta.some((e) => e.to === 'epsilon-notes'), 'link_invalidate edge is excluded');
-  ok(!(map['epsilon-notes'] || []).some((e) => e.to === 'delta-ops'), 'link_invalidate edge excluded (reverse side)');
-  ok((map['alpha-team'] || []).some((e) => e.to === 'beta-project'), 'non-rejected pairs still project');
+  ok(
+    !(map['epsilon-notes'] || []).some((e) => e.to === 'delta-ops'),
+    'link_invalidate edge excluded (reverse side)',
+  );
+  ok(
+    (map['alpha-team'] || []).some((e) => e.to === 'beta-project'),
+    'non-rejected pairs still project',
+  );
 });
 
 test('buildSeeAlso: deterministic — same ledger twice yields byte-identical JSON', () => {
   const rows = [
-    { id: 'e65a0000000b', kind: 'link', a: 'beta-project', b: 'alpha-team', why: 'token-overlap: planning', date: '2026-12-15' },
-    { id: 'e65a0000000c', kind: 'cooccur', a: 'gamma-notes', b: 'alpha-team', conv: 'conv-2026-0068', n: 2 },
-    { id: 'e65a0000000d', kind: 'cooccur', a: 'alpha-team', b: 'beta-project', conv: 'conv-2026-0069', n: 1 },
-    { id: 'e65a0000000e', kind: 'link', a: 'alpha-team', b: 'beta-project', why: 'token-overlap: planning', date: '2026-12-15' },
+    {
+      id: 'e65a0000000b',
+      kind: 'link',
+      a: 'beta-project',
+      b: 'alpha-team',
+      why: 'token-overlap: planning',
+      date: '2026-12-15',
+    },
+    {
+      id: 'e65a0000000c',
+      kind: 'cooccur',
+      a: 'gamma-notes',
+      b: 'alpha-team',
+      conv: 'conv-2026-0068',
+      n: 2,
+    },
+    {
+      id: 'e65a0000000d',
+      kind: 'cooccur',
+      a: 'alpha-team',
+      b: 'beta-project',
+      conv: 'conv-2026-0069',
+      n: 1,
+    },
+    {
+      id: 'e65a0000000e',
+      kind: 'link',
+      a: 'alpha-team',
+      b: 'beta-project',
+      why: 'token-overlap: planning',
+      date: '2026-12-15',
+    },
   ];
   const a = JSON.stringify(seeAlsoMod.buildSeeAlso(rows));
   const b = JSON.stringify(seeAlsoMod.buildSeeAlso(rows.slice().reverse()));
@@ -220,24 +357,65 @@ test('buildSeeAlso: deterministic — same ledger twice yields byte-identical JS
 test('republishPage REBUILDS see_also from the ledger; explicit entries survive', async () => {
   await s.appendRow(U1, lessonRow());
   await s.upsertPage(U1, page());
-  await s.appendRow(U1, lessonRow({
-    id: 'e65a0000000f', conv: 'conv-2026-0070',
-    entity: { name: 'Beta Project', type: 'project', slug: 'beta-project', scope: 'collaboration', keywords: ['planning'] },
-    lesson: 'Beta project runs weekly planning.',
-  }));
-  await s.upsertPage(U1, page({
-    slug: 'beta-project', name: 'Beta Project',
-    facts: [{ text: 'Beta project runs weekly planning.', provenance: { type: 'inferred' } }],
-    front_matter: { title: 'Beta Project', scope: 'collaboration', links: [] },
-  }));
+  await s.appendRow(
+    U1,
+    lessonRow({
+      id: 'e65a0000000f',
+      conv: 'conv-2026-0070',
+      entity: {
+        name: 'Beta Project',
+        type: 'project',
+        slug: 'beta-project',
+        scope: 'collaboration',
+        keywords: ['planning'],
+      },
+      lesson: 'Beta project runs weekly planning.',
+    }),
+  );
+  await s.upsertPage(
+    U1,
+    page({
+      slug: 'beta-project',
+      name: 'Beta Project',
+      facts: [{ text: 'Beta project runs weekly planning.', provenance: { type: 'inferred' } }],
+      front_matter: { title: 'Beta Project', scope: 'collaboration', links: [] },
+    }),
+  );
   // A link row + an explicit wiki-parsed entry on alpha-team.
   // (contract v1: id ^[a-f0-9]{6,32}$ — fixtures use hex-only ids.)
-  await s.appendRow(U1, { id: 'e65a000000a0', kind: 'link', a: 'alpha-team', b: 'beta-project', an: 'Alpha Team', bn: 'Beta Project', why: 'token-overlap: planning', date: '2026-12-15' });
-  await s.upsertPage(U1, page({ see_also: [{ type: 'related', to: 'hand-written-page', why: 'explicit wiki entry' }] }));
+  await s.appendRow(U1, {
+    id: 'e65a000000a0',
+    kind: 'link',
+    a: 'alpha-team',
+    b: 'beta-project',
+    an: 'Alpha Team',
+    bn: 'Beta Project',
+    why: 'token-overlap: planning',
+    date: '2026-12-15',
+  });
+  await s.upsertPage(
+    U1,
+    page({ see_also: [{ type: 'related', to: 'hand-written-page', why: 'explicit wiki entry' }] }),
+  );
 
   // Republish alpha-team through a resolve-driven republish: confirm a row.
-  await s.appendRow(U1, lessonRow({ id: 'e65a00000011', lifecycle: 'assumption', lesson: 'Alpha team republish trigger fact.' }));
-  await s.appendRow(U1, lessonRow({ id: 'e65a00000012', conv: 'conv-2026-0071', lifecycle: 'assumption', lesson: 'Alpha team republish trigger fact.' }));
+  await s.appendRow(
+    U1,
+    lessonRow({
+      id: 'e65a00000011',
+      lifecycle: 'assumption',
+      lesson: 'Alpha team republish trigger fact.',
+    }),
+  );
+  await s.appendRow(
+    U1,
+    lessonRow({
+      id: 'e65a00000012',
+      conv: 'conv-2026-0071',
+      lifecycle: 'assumption',
+      lesson: 'Alpha team republish trigger fact.',
+    }),
+  );
   let res;
   try {
     res = await tools.resolve_assumption({ userId: U1, id: 'e65a00000011', decision: 'confirm' });
@@ -248,7 +426,10 @@ test('republishPage REBUILDS see_also from the ledger; explicit entries survive'
 
   const after = await s.getPage(U1, { slug: 'alpha-team' });
   const types = after.see_also.map((e) => `${e.type}:${e.to}`);
-  ok(types.includes('related:beta-project'), `ledger-derived edge projected: ${JSON.stringify(types)}`);
+  ok(
+    types.includes('related:beta-project'),
+    `ledger-derived edge projected: ${JSON.stringify(types)}`,
+  );
   ok(types.includes('related:hand-written-page'), 'explicit wiki-parsed entry not clobbered');
 });
 
@@ -257,13 +438,26 @@ test('republishPage REBUILDS see_also from the ledger; explicit entries survive'
 test('growth: cooccur pass emits deterministic rows (id = md5 cooccur|a|b|conv)', async () => {
   // Two lesson rows in one conversation touching two pages -> one cooccur row.
   await s.appendRow(U1, lessonRow({ id: 'e65a00000013', conv: 'conv-2026-0072' }));
-  await s.appendRow(U1, lessonRow({
-    id: 'e65a00000014', conv: 'conv-2026-0072',
-    entity: { name: 'Gamma Notes', type: 'project', slug: 'gamma-notes', scope: 'collaboration', keywords: ['notes'] },
-    lesson: 'Gamma notes capture decisions.',
-  }));
+  await s.appendRow(
+    U1,
+    lessonRow({
+      id: 'e65a00000014',
+      conv: 'conv-2026-0072',
+      entity: {
+        name: 'Gamma Notes',
+        type: 'project',
+        slug: 'gamma-notes',
+        scope: 'collaboration',
+        keywords: ['notes'],
+      },
+      lesson: 'Gamma notes capture decisions.',
+    }),
+  );
   const { createHash } = require('crypto');
-  const wantId = createHash('md5').update('cooccur|alpha-team|gamma-notes|conv-2026-0072').digest('hex').slice(0, 12);
+  const wantId = createHash('md5')
+    .update('cooccur|alpha-team|gamma-notes|conv-2026-0072')
+    .digest('hex')
+    .slice(0, 12);
   const g = linkGrowth.createLinkGrowth({ store: s });
   const first = await g.runPass({ userId: U1 });
   ok(first.cooccur.appended >= 1, `cooccur pass appended rows: ${JSON.stringify(first)}`);
@@ -284,21 +478,47 @@ test('growth: cooccur pass emits deterministic rows (id = md5 cooccur|a|b|conv)'
 
 test('growth: token-overlap link pass respects link_reject and existing links', async () => {
   // A page whose keywords overlap alpha-team's by >= 2 significant tokens.
-  await s.appendRow(U1, lessonRow({
-    id: 'e65a00000015',
-    entity: { name: 'Delta Ops', type: 'project', slug: 'delta-ops', scope: 'collaboration', keywords: ['planning', 'sessions', 'gamma'] },
-    lesson: 'Delta ops reviews planning sessions weekly.',
-  }));
+  await s.appendRow(
+    U1,
+    lessonRow({
+      id: 'e65a00000015',
+      entity: {
+        name: 'Delta Ops',
+        type: 'project',
+        slug: 'delta-ops',
+        scope: 'collaboration',
+        keywords: ['planning', 'sessions', 'gamma'],
+      },
+      lesson: 'Delta ops reviews planning sessions weekly.',
+    }),
+  );
   // A rejected pair must never be re-proposed, even with overlapping tokens.
-  await s.appendRow(U1, { id: 'e65a000000a6', kind: 'link_reject', a: 'alpha-team', b: 'delta-ops', date: '2026-12-14' });
+  await s.appendRow(U1, {
+    id: 'e65a000000a6',
+    kind: 'link_reject',
+    a: 'alpha-team',
+    b: 'delta-ops',
+    date: '2026-12-14',
+  });
   // An existing link is not re-emitted as new.
-  await s.appendRow(U1, { id: 'e65a000000a7', kind: 'link', a: 'alpha-team', b: 'beta-project', an: 'Alpha Team', bn: 'Beta Project', why: 'token-overlap: planning', date: '2026-12-15' });
+  await s.appendRow(U1, {
+    id: 'e65a000000a7',
+    kind: 'link',
+    a: 'alpha-team',
+    b: 'beta-project',
+    an: 'Alpha Team',
+    bn: 'Beta Project',
+    why: 'token-overlap: planning',
+    date: '2026-12-15',
+  });
 
   const g = linkGrowth.createLinkGrowth({ store: s });
-  const out = await g.runPass({ userId: U1 });
+  const _out = await g.runPass({ userId: U1 });
   const links = await s.listRows(U1, { kind: 'link' });
-  ok(!links.some((r) => [r.a, r.b].includes('delta-ops') && [r.a, r.b].includes('alpha-team')),
-    'rejected pair never re-proposed by the link pass');
+  ok(
+    !links.some((r) => [r.a, r.b].includes('delta-ops') && [r.a, r.b].includes('alpha-team')),
+    'rejected pair never re-proposed by the link pass',
+  );
   const newLinks = links.filter((r) => r.id !== 'e65a000000a7');
   for (const r of newLinks) {
     ok(/^token-overlap: /.test(r.why || ''), `link why carries the deterministic reason: ${r.why}`);
@@ -312,7 +532,12 @@ test('growth: token-overlap link pass respects link_reject and existing links', 
 test('growth: LLM pass is inert unless MM_LINK_LLM_PASS=1 (default off, no model)', async () => {
   ok(!process.env.MM_LINK_LLM_PASS, 'test runs with the toggle unset');
   const calls = [];
-  const fakeModelLayer = { complete: async (...args) => { calls.push(args); return '[]'; } };
+  const fakeModelLayer = {
+    complete: async (...args) => {
+      calls.push(args);
+      return '[]';
+    },
+  };
   const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: fakeModelLayer });
   const out = await g.runPass({ userId: U1 });
   eq(calls.length, 0, 'default off: zero model calls');
@@ -323,7 +548,10 @@ test('growth: LLM pass is inert unless MM_LINK_LLM_PASS=1 (default off, no model
   try {
     const g2 = linkGrowth.createLinkGrowth({ store: s });
     const out2 = await g2.runPass({ userId: U1 });
-    ok(out2 && typeof out2.link === 'object', 'toggle on without a model layer degrades, does not throw');
+    ok(
+      out2 && typeof out2.link === 'object',
+      'toggle on without a model layer degrades, does not throw',
+    );
   } finally {
     if (prev === undefined) delete process.env.MM_LINK_LLM_PASS;
     else process.env.MM_LINK_LLM_PASS = prev;
@@ -341,15 +569,21 @@ test('nightly wiring: link-growth runs in runPass only when enabled (default off
   // Default: no passes config -> the growth pass is DISABLED, summary says so.
   const loopOff = createIngestionLoop({ store: s, ingestAdapter: fakeAdapter, config });
   const sumOff = await loopOff.runPass({ userId: U1 });
-  ok(sumOff.linkGrowth && sumOff.linkGrowth.enabled === false,
-    `default off: summary reports the disabled pass, got ${JSON.stringify(sumOff.linkGrowth)}`);
+  ok(
+    sumOff.linkGrowth && sumOff.linkGrowth.enabled === false,
+    `default off: summary reports the disabled pass, got ${JSON.stringify(sumOff.linkGrowth)}`,
+  );
   // Enabled via config ceiling: the growth pass runs (idempotent: appends 0
   // new rows because the earlier tests already grew this ledger).
-  const cfgOn = { memory: { mm: { enabled: true, dbName: DB_NAME, ingest: { passes: { linkGrowth: true } } } } };
+  const cfgOn = {
+    memory: { mm: { enabled: true, dbName: DB_NAME, ingest: { passes: { linkGrowth: true } } } },
+  };
   const loopOn = createIngestionLoop({ store: s, ingestAdapter: fakeAdapter, config: cfgOn });
   const sumOn = await loopOn.runPass({ userId: U1 });
-  ok(Array.isArray(sumOn.linkGrowth) && sumOn.linkGrowth.length === 1,
-    `enabled: per-user growth results present, got ${JSON.stringify(sumOn.linkGrowth)}`);
+  ok(
+    Array.isArray(sumOn.linkGrowth) && sumOn.linkGrowth.length === 1,
+    `enabled: per-user growth results present, got ${JSON.stringify(sumOn.linkGrowth)}`,
+  );
   eq(sumOn.linkGrowth[0].userId, U1);
   ok(sumOn.linkGrowth[0].cooccur && sumOn.linkGrowth[0].link, 'cooccur + link summaries reported');
 });
@@ -359,37 +593,86 @@ test('nightly wiring: link-growth runs in runPass only when enabled (default off
 test('traversal: a search hit carries `related` from related/cooccur edges', async () => {
   // Ensure the graph exists: republish alpha-team so its projection carries
   // the ledger-derived edges.
-  await s.appendRow(U1, lessonRow({ id: 'e65a00000018', lifecycle: 'assumption', lesson: 'Alpha traversal trigger fact.' }));
-  await s.appendRow(U1, lessonRow({ id: 'e65a00000019', conv: 'conv-2026-0073', lifecycle: 'assumption', lesson: 'Alpha traversal trigger fact.' }));
+  await s.appendRow(
+    U1,
+    lessonRow({
+      id: 'e65a00000018',
+      lifecycle: 'assumption',
+      lesson: 'Alpha traversal trigger fact.',
+    }),
+  );
+  await s.appendRow(
+    U1,
+    lessonRow({
+      id: 'e65a00000019',
+      conv: 'conv-2026-0073',
+      lifecycle: 'assumption',
+      lesson: 'Alpha traversal trigger fact.',
+    }),
+  );
   await tools.resolve_assumption({ userId: U1, id: 'e65a00000018', decision: 'confirm' });
 
   const result = await tools.search_work_graph({ query: 'planning sessions', userId: U1 });
   const hit = result.hits.find((h) => h.slug === 'alpha-team');
   ok(hit, `alpha-team surfaces for the query: ${JSON.stringify(result.hits.map((h) => h.slug))}`);
-  ok(Array.isArray(hit.related) && hit.related.length >= 1,
-    `hit carries related edges: ${JSON.stringify(hit.related)}`);
-  ok(hit.related.some((e) => (e.to || e.slug) === 'beta-project' && e.type === 'related'),
-    'the related edge names the connected page, got: ' + JSON.stringify(hit.related));
+  ok(
+    Array.isArray(hit.related) && hit.related.length >= 1,
+    `hit carries related edges: ${JSON.stringify(hit.related)}`,
+  );
+  ok(
+    hit.related.some((e) => (e.to || e.slug) === 'beta-project' && e.type === 'related'),
+    'the related edge names the connected page, got: ' + JSON.stringify(hit.related),
+  );
 });
 
 test('traversal: hybridSearch accepts injected relatedEdges; RRF fusion intact', async () => {
   const documents = {
-    'alpha-team': { slug: 'alpha-team', name: 'Alpha Team', keywords: ['planning'], summary: 'planning sessions', lifecycle: 'confirmed' },
-    'beta-project': { slug: 'beta-project', name: 'Beta Project', keywords: ['planning'], summary: 'weekly planning', lifecycle: 'confirmed' },
+    'alpha-team': {
+      slug: 'alpha-team',
+      name: 'Alpha Team',
+      keywords: ['planning'],
+      summary: 'planning sessions',
+      lifecycle: 'confirmed',
+    },
+    'beta-project': {
+      slug: 'beta-project',
+      name: 'Beta Project',
+      keywords: ['planning'],
+      summary: 'weekly planning',
+      lifecycle: 'confirmed',
+    },
   };
   const res = await searchMod.hybridSearch(
     { query: 'planning', filters: {} },
-    { documents, relatedEdges: { 'alpha-team': [{ type: 'related', to: 'beta-project', why: 'token-overlap: planning' }] } },
+    {
+      documents,
+      relatedEdges: {
+        'alpha-team': [{ type: 'related', to: 'beta-project', why: 'token-overlap: planning' }],
+      },
+    },
   );
   const hit = res.hits.find((h) => h.slug === 'alpha-team');
   ok(hit, 'alpha-team hit present');
-  eq(hit.related, [{ slug: 'beta-project', type: 'related', why: 'token-overlap: planning' }], 'related rides the hit (contract field name: slug)');
-  ok(!res.hits.find((h) => h.slug === 'beta-project').related, 'unconnected page carries no related field');
-  ok(res.hits.every((h) => typeof h.score === 'number' && h.score > 0), 'RRF fusion scores intact');
+  eq(
+    hit.related,
+    [{ slug: 'beta-project', type: 'related', why: 'token-overlap: planning' }],
+    'related rides the hit (contract field name: slug)',
+  );
+  ok(
+    !res.hits.find((h) => h.slug === 'beta-project').related,
+    'unconnected page carries no related field',
+  );
+  ok(
+    res.hits.every((h) => typeof h.score === 'number' && h.score > 0),
+    'RRF fusion scores intact',
+  );
 });
 
 test('suggestRefileTargets: name/subject double-weight scoring, deterministic, read-only', async () => {
-  await s.upsertPage(U1, page({ slug: 'gamma-notes', name: 'Gamma Planning Notes', subject: 'planning', see_also: [] }));
+  await s.upsertPage(
+    U1,
+    page({ slug: 'gamma-notes', name: 'Gamma Planning Notes', subject: 'planning', see_also: [] }),
+  );
   const out = await searchMod.suggestRefileTargets(s, 'planning sessions', { userId: U1 });
   ok(Array.isArray(out) && out.length >= 1, `candidates returned: ${JSON.stringify(out)}`);
   const top = out[0];
@@ -399,37 +682,59 @@ test('suggestRefileTargets: name/subject double-weight scoring, deterministic, r
   const out2 = await searchMod.suggestRefileTargets(s, 'planning sessions', { userId: U1 });
   eq(JSON.stringify(out), JSON.stringify(out2), 'byte-identical across calls');
   // Exclusion: the source slug is never suggested.
-  const out3 = await searchMod.suggestRefileTargets(s, 'planning sessions', { userId: U1, excludeSlug: 'gamma-notes' });
+  const out3 = await searchMod.suggestRefileTargets(s, 'planning sessions', {
+    userId: U1,
+    excludeSlug: 'gamma-notes',
+  });
   ok(!out3.some((c) => c.slug === 'gamma-notes'), 'excludeSlug honoured');
 });
 
 // ── D. EXPOSE: read_page + route ────────────────────────────────────────────
 
 test('read_page (mcp-server surface): returns the page with populated see_also', async () => {
-  const serverTools = mcpServer.buildTools(s, async () => U1, () => { throw new Error('no conv db in this test'); });
+  const serverTools = mcpServer.buildTools(
+    s,
+    async () => U1,
+    () => {
+      throw new Error('no conv db in this test');
+    },
+  );
   const ctx = { tools: serverTools, store: s };
   const res = await mcpServer.handleToolsCall('read_page', { slug: 'alpha-team' }, ctx);
   ok(!res.isError, `read_page errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
-  ok(parsed.page && Array.isArray(parsed.page.see_also) && parsed.page.see_also.length >= 1,
-    `page carries populated see_also: ${JSON.stringify(parsed.page && parsed.page.see_also)}`);
+  ok(
+    parsed.page && Array.isArray(parsed.page.see_also) && parsed.page.see_also.length >= 1,
+    `page carries populated see_also: ${JSON.stringify(parsed.page && parsed.page.see_also)}`,
+  );
 });
 
 test('GET /pages/:slug/related: returns the see_also edges for the slug', async () => {
   const handler = handlers['/pages/:slug/related'];
   ok(typeof handler === 'function', 'route GET /pages/:slug/related is registered');
   const res = makeRes();
-  await handler({ config, user: { id: U1 }, params: { slug: 'alpha-team' }, body: {}, query: {} }, res);
+  await handler(
+    { config, user: { id: U1 }, params: { slug: 'alpha-team' }, body: {}, query: {} },
+    res,
+  );
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
-  ok(Array.isArray(res.body.see_also) && res.body.see_also.length >= 1,
-    `edges returned: ${JSON.stringify(res.body)}`);
-  ok(res.body.see_also.some((e) => e.to === 'beta-project'), 'the connected page is named');
+  ok(
+    Array.isArray(res.body.see_also) && res.body.see_also.length >= 1,
+    `edges returned: ${JSON.stringify(res.body)}`,
+  );
+  ok(
+    res.body.see_also.some((e) => e.to === 'beta-project'),
+    'the connected page is named',
+  );
 });
 
 test('GET /pages/:slug/related: unknown slug is 404', async () => {
   const handler = handlers['/pages/:slug/related'];
   const res = makeRes();
-  await handler({ config, user: { id: U1 }, params: { slug: 'no-such-page-65' }, body: {}, query: {} }, res);
+  await handler(
+    { config, user: { id: U1 }, params: { slug: 'no-such-page-65' }, body: {}, query: {} },
+    res,
+  );
   eq(res.statusCode, 404, 'unknown slug -> 404');
 });
 
@@ -444,7 +749,11 @@ test('teardown: drop mm_b65_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b65_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

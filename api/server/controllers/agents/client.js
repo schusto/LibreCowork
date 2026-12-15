@@ -2501,15 +2501,19 @@ class AgentClient extends BaseClient {
      */
     const injectTodoInstructions = (agent) => {
       const TODO_TOOL = 'todo_update';
-      const hasTodoTool = Array.isArray(agent.tools) && agent.tools.some((t) => {
-        const name = typeof t === 'string' ? t : t?.name ?? t?.function?.name ?? '';
-        return name === TODO_TOOL || name.startsWith(TODO_TOOL);
-      });
+      const hasTodoTool =
+        Array.isArray(agent.tools) &&
+        agent.tools.some((t) => {
+          const name = typeof t === 'string' ? t : (t?.name ?? t?.function?.name ?? '');
+          return name === TODO_TOOL || name.startsWith(TODO_TOOL);
+        });
       if (!hasTodoTool) {
         return agent;
       }
       const todoInstructions = `\n\n## Task tracking\n\nWhen asked to perform a multi-step task, use the \`${TODO_TOOL}\` tool to show progress.\n\nRules:\n- Call \`${TODO_TOOL}\` at the start with all planned steps as "pending"\n- Mark exactly one task "in_progress" at a time before beginning it\n- Mark it "completed" immediately after finishing, before starting the next\n- Pass the full todos array on every call — it is a snapshot, not a diff\n- Use "content" for the imperative form (e.g. "Run tests") and "activeForm" for the present-continuous form (e.g. "Running tests")\n- Do not call \`${TODO_TOOL}\` for simple single-step responses\n- Once every task is "completed", call \`todo_clear\` to dismiss the task list`;
-      agent.instructions = (agent.instructions ? agent.instructions + todoInstructions : todoInstructions.trim());
+      agent.instructions = agent.instructions
+        ? agent.instructions + todoInstructions
+        : todoInstructions.trim();
       return agent;
     };
 
@@ -2527,7 +2531,7 @@ class AgentClient extends BaseClient {
       const hasAskTool =
         (Array.isArray(agent.tools) &&
           agent.tools.some((t) => {
-            const name = typeof t === 'string' ? t : t?.name ?? t?.function?.name ?? '';
+            const name = typeof t === 'string' ? t : (t?.name ?? t?.function?.name ?? '');
             return name === ASK_TOOL;
           })) ||
         (Array.isArray(agent.toolDefinitions) &&
@@ -2535,10 +2539,10 @@ class AgentClient extends BaseClient {
       if (!hasAskTool) {
         return agent;
       }
-      const askInstructions = `\n\n## Asking the user\n\nYou have the \`${ASK_TOOL}\` tool: it pauses the run, shows the user a question card, and returns their answers. Use it ONLY when genuinely blocked on a decision you cannot resolve from the conversation or your other tools.\n\nRules:\n- Put ALL related questions in ONE call (\`questions\` array of 1-4 items); NEVER call this tool in parallel with any other tool call.\n- Shape: \`{ "questions": [{ "id": "q1", "question": "…", "options": [{ "label": "Short choice", "value": "a" }] }] }\`\n- Each question needs a unique \`id\` matching [A-Za-z][A-Za-z0-9_-]{0,63}; answers come back keyed by that id.\n- Offer 2-6 concise \`options\` when answers are enumerable; OMIT options for open-ended questions. Never invent an \'Other\' option — the UI always offers free-form input.\n- Set \`multiSelect: true\` only when several options can apply at once.\n- Optional per-question fields: \`header\` (short heading), \`description\` (why you ask).\n- The run stays paused until the user answers or cancels; do not guess ahead while waiting.`;
-      agent.instructions = (agent.instructions
+      const askInstructions = `\n\n## Asking the user\n\nYou have the \`${ASK_TOOL}\` tool: it pauses the run, shows the user a question card, and returns their answers. Use it ONLY when genuinely blocked on a decision you cannot resolve from the conversation or your other tools.\n\nRules:\n- Put ALL related questions in ONE call (\`questions\` array of 1-4 items); NEVER call this tool in parallel with any other tool call.\n- Shape: \`{ "questions": [{ "id": "q1", "question": "…", "options": [{ "label": "Short choice", "value": "a" }] }] }\`\n- Each question needs a unique \`id\` matching [A-Za-z][A-Za-z0-9_-]{0,63}; answers come back keyed by that id.\n- Offer 2-6 concise \`options\` when answers are enumerable; OMIT options for open-ended questions. Never invent an 'Other' option — the UI always offers free-form input.\n- Set \`multiSelect: true\` only when several options can apply at once.\n- Optional per-question fields: \`header\` (short heading), \`description\` (why you ask).\n- The run stays paused until the user answers or cancels; do not guess ahead while waiting.`;
+      agent.instructions = agent.instructions
         ? agent.instructions + askInstructions
-        : askInstructions.trim());
+        : askInstructions.trim();
       return agent;
     };
 
@@ -2550,8 +2554,7 @@ class AgentClient extends BaseClient {
     const injectConversationId = (agent) => {
       const id = this.conversationId;
       if (!id) return agent;
-      agent.instructions = (agent.instructions ?? '') +
-        `\n\n<!-- cowork:conversationId=${id} -->`;
+      agent.instructions = (agent.instructions ?? '') + `\n\n<!-- cowork:conversationId=${id} -->`;
       return agent;
     };
 
@@ -3288,7 +3291,8 @@ class AgentClient extends BaseClient {
     // diagnosis of why the model should change behaviour right now. See
     // docs/changes/2026-11-tool-error-voice.md.
     const toolErrorVoice = getToolErrorVoice(reducedPayload);
-    const effectiveToolVoice = toolErrorVoice ?? (toolVoiceDecision ? toolVoiceDecision.text : null);
+    const effectiveToolVoice =
+      toolErrorVoice ?? (toolVoiceDecision ? toolVoiceDecision.text : null);
     if (toolErrorVoice) {
       logger.debug(
         `[harnessSupervisor] conv=${(this.conversationId || '').slice(-8)} ` +
@@ -3313,11 +3317,14 @@ class AgentClient extends BaseClient {
      * Stable field order; parse positionally.
      */
     if (effectiveToolVoice) {
-      const tvVoiceName = toolErrorVoice
-        ? 'error'
-        : toolVoiceDecision.reason === 'claim'
-          ? 'claim'
-          : 'tool';
+      let tvVoiceName;
+      if (toolErrorVoice) {
+        tvVoiceName = 'error';
+      } else if (toolVoiceDecision.reason === 'claim') {
+        tvVoiceName = 'claim';
+      } else {
+        tvVoiceName = 'tool';
+      }
       const tvLastAssistant = [...reducedPayload].reverse().find((m) => m?.role === 'assistant');
       const tvLastCalled = assistantHasToolCall(tvLastAssistant);
       // [cowork] #3b observability gap closed 2026-12-03 (field replay, docs/design/
@@ -3348,7 +3355,8 @@ class AgentClient extends BaseClient {
       }
     }
     this.proactiveContextMessage =
-      [proactiveContext, attachmentPathNote, effectiveToolVoice].filter(Boolean).join('\n\n') || null;
+      [proactiveContext, attachmentPathNote, effectiveToolVoice].filter(Boolean).join('\n\n') ||
+      null;
     if (stuckNudge) sharedRunContextParts.push(stuckNudge);
     // [cowork] Stall-recovery: establish the DONE_TAG completion-marker
     // convention every turn (synchronous, no I/O) — see
@@ -3884,7 +3892,11 @@ class AgentClient extends BaseClient {
         // coexistence doctrine the /api/memories routes enforce (C1). The
         // wrapper is a no-op unless mm.enabled is true (see mmFreeze.js).
         setMemory: wrapUpstreamMemoryWrite(db.setMemory, this.options.req, 'agent-chat:setMemory'),
-        deleteMemory: wrapUpstreamMemoryWrite(db.deleteMemory, this.options.req, 'agent-chat:deleteMemory'),
+        deleteMemory: wrapUpstreamMemoryWrite(
+          db.deleteMemory,
+          this.options.req,
+          'agent-chat:deleteMemory',
+        ),
         getUserMemories: db.getUserMemories,
         getFormattedMemories: db.getFormattedMemories,
       },
@@ -6681,7 +6693,8 @@ class AgentClient extends BaseClient {
         return;
       }
     }
-    const { handleLLMEnd: _handleLLMEnd, collected: collectedMetadata } = createMetadataAggregator();
+    const { handleLLMEnd: _handleLLMEnd, collected: collectedMetadata } =
+      createMetadataAggregator();
     // [cowork] @librechat/agents@3.1.78 has a bug in handleLLMEnd: it accesses
     // `generations[last][0].message` without null-guarding [0]. When the title
     // model (Phi-4-mini via LM Studio) returns an empty generations sub-array,
@@ -6850,8 +6863,8 @@ class AgentClient extends BaseClient {
 
     logger.debug(
       `[api/server/controllers/agents/client.js #titleConvo] starting generateTitle` +
-      ` provider=${provider} model=${clientOptions.model}` +
-      ` titleMethod=${titleConfig?.titleMethod ?? 'undefined'}`,
+        ` provider=${provider} model=${clientOptions.model}` +
+        ` titleMethod=${titleConfig?.titleMethod ?? 'undefined'}`,
     );
 
     try {

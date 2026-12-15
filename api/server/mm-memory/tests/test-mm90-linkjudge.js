@@ -55,22 +55,37 @@ const USER = 'mm90syntheticuser';
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── fixtures (synthetic; the borderline-pair shape from test-link-layer.js) ──
 
 function lessonRow(over) {
-  return Object.assign({
-    id: 'e65a00000090',
-    conv: 'conv-2026-0090',
-    date: '2026-12-16',
-    entity: { name: 'Alpha Team', type: 'project', slug: 'alpha-team', scope: 'collaboration', keywords: ['planning'] },
-    lesson: 'Alpha team prefers short planning sessions.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'confirmed',
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'e65a00000090',
+      conv: 'conv-2026-0090',
+      date: '2026-12-16',
+      entity: {
+        name: 'Alpha Team',
+        type: 'project',
+        slug: 'alpha-team',
+        scope: 'collaboration',
+        keywords: ['planning'],
+      },
+      lesson: 'Alpha team prefers short planning sessions.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'confirmed',
+    },
+    over || {},
+  );
 }
 
 // Exactly ONE shared significant token ('weekly') between alpha-team and
@@ -81,8 +96,15 @@ function borderlineFixture() {
   return [
     lessonRow(),
     lessonRow({
-      id: 'e65a00000091', conv: 'conv-2026-0091',
-      entity: { name: 'Gamma Notes', type: 'project', slug: 'gamma-notes', scope: 'collaboration', keywords: ['gamma'] },
+      id: 'e65a00000091',
+      conv: 'conv-2026-0091',
+      entity: {
+        name: 'Gamma Notes',
+        type: 'project',
+        slug: 'gamma-notes',
+        scope: 'collaboration',
+        keywords: ['gamma'],
+      },
       lesson: 'Gamma notes capture the weekly review sessions.',
     }),
   ];
@@ -95,14 +117,19 @@ function recordingTransport() {
     calls: [],
     async call(req) {
       this.calls.push({ tier: req.tier, model: req.model, input: String(req.input || '') });
-      return { verdict: { verdict: 'ok', proposals: [judgeVerdict()] }, usage: { input_tokens: 40, output_tokens: 20 } };
+      return {
+        verdict: { verdict: 'ok', proposals: [judgeVerdict()] },
+        usage: { input_tokens: 40, output_tokens: 20 },
+      };
     },
   };
 }
 
 function judgeVerdict() {
   // The shape verdictText() understands: proposals[0] IS the raw JSON string.
-  return JSON.stringify([{ a: 'alpha-team', b: 'gamma-notes', approve: true, why: 'shared review workflow' }]);
+  return JSON.stringify([
+    { a: 'alpha-team', b: 'gamma-notes', approve: true, why: 'shared review workflow' },
+  ]);
 }
 
 // ── setup ────────────────────────────────────────────────────────────────────
@@ -131,18 +158,40 @@ test('model layer: the link tier resolves to the linkJudgeModel config key', asy
   const prev = process.env.MEMORY_MODEL_TIERS;
   try {
     process.env.MEMORY_MODEL_TIERS = JSON.stringify({ linkJudgeModel: 'synthetic-link-model' });
-    const t = { calls: [], async call(req) { t.calls.push(req); return { verdict: { verdict: 'ok', proposals: [judgeVerdict()] }, usage: {} }; } };
+    const t = {
+      calls: [],
+      async call(req) {
+        t.calls.push(req);
+        return { verdict: { verdict: 'ok', proposals: [judgeVerdict()] }, usage: {} };
+      },
+    };
     const layer = modelMod.createModelLayer({ transport: t }); // tiers from env
-    const r = await layer.call('link', { input: 'Synthetic judge input: approve or reject the page pair below.', userId: USER });
+    const r = await layer.call('link', {
+      input: 'Synthetic judge input: approve or reject the page pair below.',
+      userId: USER,
+    });
     eq(t.calls.length, 1, 'link tier with a configured linkJudgeModel reaches the transport');
     eq(t.calls[0].tier, 'link', 'transport request carries tier "link"');
-    eq(t.calls[0].model, 'synthetic-link-model', 'transport request carries the configured model id');
+    eq(
+      t.calls[0].model,
+      'synthetic-link-model',
+      'transport request carries the configured model id',
+    );
     ok(r.verdict && r.verdict.verdict === 'ok', 'verdict returned');
     // Zero-LLM default: NO linkJudgeModel configured => disabled, no call.
     delete process.env.MEMORY_MODEL_TIERS;
-    const t2 = { calls: [], async call(req) { t2.calls.push(req); return { verdict: {}, usage: {} }; } };
+    const t2 = {
+      calls: [],
+      async call(req) {
+        t2.calls.push(req);
+        return { verdict: {}, usage: {} };
+      },
+    };
     const layer2 = modelMod.createModelLayer({ transport: t2 });
-    const r2 = await layer2.call('link', { input: 'Synthetic judge input: approve or reject the page pair below.', userId: USER });
+    const r2 = await layer2.call('link', {
+      input: 'Synthetic judge input: approve or reject the page pair below.',
+      userId: USER,
+    });
     eq(t2.calls.length, 0, 'no linkJudgeModel configured => ZERO transport calls');
     ok(r2.verdict && r2.verdict.disabled === true, 'disabled verdict (zero-LLM default holds)');
   } finally {
@@ -154,9 +203,15 @@ test('model layer: the link tier resolves to the linkJudgeModel config key', asy
 // ── 2. the prompt-store slot exists ──────────────────────────────────────────
 
 test('prompt store: the link-judge slot is registered with a generic default', async () => {
-  ok(defaultsMod.SLOTS.includes('link-judge'), `SLOTS includes link-judge (got ${JSON.stringify(defaultsMod.SLOTS)})`);
+  ok(
+    defaultsMod.SLOTS.includes('link-judge'),
+    `SLOTS includes link-judge (got ${JSON.stringify(defaultsMod.SLOTS)})`,
+  );
   const text = defaultsMod.ADMIN_DEFAULT_PROMPTS['link-judge'];
-  ok(typeof text === 'string' && text.length > 100, 'link-judge default text present and non-trivial');
+  ok(
+    typeof text === 'string' && text.length > 100,
+    'link-judge default text present and non-trivial',
+  );
   const shipped = fs.readFileSync(path.join(PRODUCT_B_DIR, 'prompts', 'link-judge.txt'), 'utf8');
   eq(text, shipped, 'the default equals the shipped prompts/link-judge.txt');
   const entry = await promptStore.getCurrentPrompt(USER, 'link-judge');
@@ -170,16 +225,25 @@ test('judge runs: MM_LINK_LLM_PASS=1 + configured link tier => a real call, verd
   process.env.MM_LINK_LLM_PASS = '1';
   try {
     const t = recordingTransport();
-    const layer = modelMod.createModelLayer({ tiers: { linkJudgeModel: 'synthetic-link-model' }, transport: t });
+    const layer = modelMod.createModelLayer({
+      tiers: { linkJudgeModel: 'synthetic-link-model' },
+      transport: t,
+    });
     const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore });
     const out = await g.runPass({ userId: USER });
     eq(t.calls.length, 1, `the judge made exactly one transport call (got ${t.calls.length})`);
     eq(t.calls[0].tier, 'link', 'the call went through the link tier');
     eq(t.calls[0].model, 'synthetic-link-model', 'the call carried the configured model id');
-    ok(/alpha-team/.test(t.calls[0].input) && /gamma-notes/.test(t.calls[0].input),
-      `the call input carries the borderline pair: ${t.calls[0].input.slice(0, 200)}`);
-    ok(t.calls[0].input.includes(defaultsMod.ADMIN_DEFAULT_PROMPTS['link-judge'].trim().split('\n')[0]),
-      'the call input leads with the link-judge slot prompt text');
+    ok(
+      /alpha-team/.test(t.calls[0].input) && /gamma-notes/.test(t.calls[0].input),
+      `the call input carries the borderline pair: ${t.calls[0].input.slice(0, 200)}`,
+    );
+    ok(
+      t.calls[0].input.includes(
+        defaultsMod.ADMIN_DEFAULT_PROMPTS['link-judge'].trim().split('\n')[0],
+      ),
+      'the call input leads with the link-judge slot prompt text',
+    );
     eq(out.link.llm, true, 'summary reports the llm pass as active');
     eq(out.link.degraded, null, 'no degradation reported when the judge ran');
     // The approve verdict persisted as a link row with the llm why-prefix.
@@ -203,30 +267,68 @@ test('judge reject: approve=false persists a link_reject row', async () => {
   // Fresh pair, same shape: beta-project vs delta-ops share exactly one
   // token ('weekly'), verified against core/search tokenize.
   const U2 = 'mm90seconduser0';
-  await s.appendRow(U2, lessonRow({
-    id: 'e65a00000092', conv: 'conv-2026-0092',
-    entity: { name: 'Beta Project', type: 'project', slug: 'beta-project', scope: 'collaboration', keywords: ['planning'] },
-    lesson: 'Beta project runs weekly planning.',
-  }));
-  await s.appendRow(U2, lessonRow({
-    id: 'e65a00000093', conv: 'conv-2026-0093',
-    entity: { name: 'Delta Ops', type: 'project', slug: 'delta-ops', scope: 'collaboration', keywords: ['gamma'] },
-    lesson: 'Delta ops reviews the weekly gamma dashboard.',
-  }));
+  await s.appendRow(
+    U2,
+    lessonRow({
+      id: 'e65a00000092',
+      conv: 'conv-2026-0092',
+      entity: {
+        name: 'Beta Project',
+        type: 'project',
+        slug: 'beta-project',
+        scope: 'collaboration',
+        keywords: ['planning'],
+      },
+      lesson: 'Beta project runs weekly planning.',
+    }),
+  );
+  await s.appendRow(
+    U2,
+    lessonRow({
+      id: 'e65a00000093',
+      conv: 'conv-2026-0093',
+      entity: {
+        name: 'Delta Ops',
+        type: 'project',
+        slug: 'delta-ops',
+        scope: 'collaboration',
+        keywords: ['gamma'],
+      },
+      lesson: 'Delta ops reviews the weekly gamma dashboard.',
+    }),
+  );
   const prev = process.env.MM_LINK_LLM_PASS;
   process.env.MM_LINK_LLM_PASS = '1';
   try {
-    const t = { calls: [], async call(req) {
-      t.calls.push(req);
-      return { verdict: { verdict: 'ok', proposals: [JSON.stringify([{ a: 'beta-project', b: 'delta-ops', approve: false, why: 'different domains' }])] }, usage: {} };
-    } };
-    const layer = modelMod.createModelLayer({ tiers: { linkJudgeModel: 'synthetic-link-model' }, transport: t });
+    const t = {
+      calls: [],
+      async call(req) {
+        t.calls.push(req);
+        return {
+          verdict: {
+            verdict: 'ok',
+            proposals: [
+              JSON.stringify([
+                { a: 'beta-project', b: 'delta-ops', approve: false, why: 'different domains' },
+              ]),
+            ],
+          },
+          usage: {},
+        };
+      },
+    };
+    const layer = modelMod.createModelLayer({
+      tiers: { linkJudgeModel: 'synthetic-link-model' },
+      transport: t,
+    });
     const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore });
     const out = await g.runPass({ userId: U2 });
     eq(t.calls.length, 1, 'one judge call for the reject fixture');
     eq(out.link.llm, true);
     const rejects = await s.listRows(U2, { kind: 'link_reject' });
-    const r = rejects.find((x) => [x.a, x.b].includes('beta-project') && [x.a, x.b].includes('delta-ops'));
+    const r = rejects.find(
+      (x) => [x.a, x.b].includes('beta-project') && [x.a, x.b].includes('delta-ops'),
+    );
     ok(r, `reject verdict persisted as link_reject: ${JSON.stringify(rejects)}`);
   } finally {
     if (prev === undefined) delete process.env.MM_LINK_LLM_PASS;
@@ -238,32 +340,62 @@ test('judge reject: approve=false persists a link_reject row', async () => {
 
 test('disabled path: no linkJudgeModel => zero transport calls, VISIBLE degradation', async () => {
   const U3 = 'mm90thirduser00';
-  await s.appendRow(U3, lessonRow({
-    id: 'e65a00000094', conv: 'conv-2026-0094',
-    entity: { name: 'Epsilon Team', type: 'project', slug: 'epsilon-team', scope: 'collaboration', keywords: ['planning'] },
-    lesson: 'Epsilon team holds planning reviews.',
-  }));
-  await s.appendRow(U3, lessonRow({
-    id: 'e65a00000095', conv: 'conv-2026-0095',
-    entity: { name: 'Zeta Notes', type: 'project', slug: 'zeta-notes', scope: 'collaboration', keywords: ['gamma'] },
-    lesson: 'Zeta notes record the weekly planning sessions.',
-  }));
+  await s.appendRow(
+    U3,
+    lessonRow({
+      id: 'e65a00000094',
+      conv: 'conv-2026-0094',
+      entity: {
+        name: 'Epsilon Team',
+        type: 'project',
+        slug: 'epsilon-team',
+        scope: 'collaboration',
+        keywords: ['planning'],
+      },
+      lesson: 'Epsilon team holds planning reviews.',
+    }),
+  );
+  await s.appendRow(
+    U3,
+    lessonRow({
+      id: 'e65a00000095',
+      conv: 'conv-2026-0095',
+      entity: {
+        name: 'Zeta Notes',
+        type: 'project',
+        slug: 'zeta-notes',
+        scope: 'collaboration',
+        keywords: ['gamma'],
+      },
+      lesson: 'Zeta notes record the weekly planning sessions.',
+    }),
+  );
   const prev = process.env.MM_LINK_LLM_PASS;
   process.env.MM_LINK_LLM_PASS = '1';
   try {
-    const t = { calls: [], async call() { t.calls.push(1); return { verdict: {}, usage: {} }; } };
+    const t = {
+      calls: [],
+      async call() {
+        t.calls.push(1);
+        return { verdict: {}, usage: {} };
+      },
+    };
     // Transport present but NO link tier configured: the zero-LLM default.
     const layer = modelMod.createModelLayer({ transport: t });
     const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore });
     const out = await g.runPass({ userId: U3 });
     eq(t.calls.length, 0, 'no linkJudgeModel configured => ZERO transport calls');
     ok(out.link.degraded, `degradation is VISIBLE in the summary: ${JSON.stringify(out.link)}`);
-    ok(/linkJudgeModel|zero-llm|disabled/i.test(out.link.degraded.reason || ''),
-      `degradation reason names the cause: ${out.link.degraded.reason}`);
+    ok(
+      /linkJudgeModel|zero-llm|disabled/i.test(out.link.degraded.reason || ''),
+      `degradation reason names the cause: ${out.link.degraded.reason}`,
+    );
     eq(out.link.degraded.pairs, 1, 'degradation reports the borderline pair count');
     const links = await s.listRows(U3, { kind: 'link' });
-    ok(!links.some((r) => [r.a, r.b].includes('epsilon-team') && [r.a, r.b].includes('zeta-notes')),
-      'disabled judge proposes nothing');
+    ok(
+      !links.some((r) => [r.a, r.b].includes('epsilon-team') && [r.a, r.b].includes('zeta-notes')),
+      'disabled judge proposes nothing',
+    );
   } finally {
     if (prev === undefined) delete process.env.MM_LINK_LLM_PASS;
     else process.env.MM_LINK_LLM_PASS = prev;
@@ -281,20 +413,43 @@ test('no injection: toggle on without a model layer => visible degradation, no t
     ok(out && typeof out.link === 'object', 'toggle on without a model layer does not throw');
     // Force a borderline pair for a user with no links yet.
     const U4 = 'mm90fourthuser';
-    await s.appendRow(U4, lessonRow({
-      id: 'e65a00000096', conv: 'conv-2026-0096',
-      entity: { name: 'Eta Team', type: 'project', slug: 'eta-team', scope: 'collaboration', keywords: ['planning'] },
-      lesson: 'Eta team prefers short planning sessions.',
-    }));
-    await s.appendRow(U4, lessonRow({
-      id: 'e65a00000097', conv: 'conv-2026-0097',
-      entity: { name: 'Theta Notes', type: 'project', slug: 'theta-notes', scope: 'collaboration', keywords: ['gamma'] },
-      lesson: 'Theta notes capture the weekly sessions.',
-    }));
+    await s.appendRow(
+      U4,
+      lessonRow({
+        id: 'e65a00000096',
+        conv: 'conv-2026-0096',
+        entity: {
+          name: 'Eta Team',
+          type: 'project',
+          slug: 'eta-team',
+          scope: 'collaboration',
+          keywords: ['planning'],
+        },
+        lesson: 'Eta team prefers short planning sessions.',
+      }),
+    );
+    await s.appendRow(
+      U4,
+      lessonRow({
+        id: 'e65a00000097',
+        conv: 'conv-2026-0097',
+        entity: {
+          name: 'Theta Notes',
+          type: 'project',
+          slug: 'theta-notes',
+          scope: 'collaboration',
+          keywords: ['gamma'],
+        },
+        lesson: 'Theta notes capture the weekly sessions.',
+      }),
+    );
     const g2 = linkGrowth.createLinkGrowth({ store: s });
     const out2 = await g2.runPass({ userId: U4 });
     ok(out2.link.degraded, `degradation visible without injection: ${JSON.stringify(out2.link)}`);
-    ok(/no modelLayer\.call/.test(out2.link.degraded.reason), `reason names the missing injection: ${out2.link.degraded.reason}`);
+    ok(
+      /no modelLayer\.call/.test(out2.link.degraded.reason),
+      `reason names the missing injection: ${out2.link.degraded.reason}`,
+    );
   } finally {
     if (prev === undefined) delete process.env.MM_LINK_LLM_PASS;
     else process.env.MM_LINK_LLM_PASS = prev;
@@ -305,19 +460,48 @@ test('no injection: toggle on without a model layer => visible degradation, no t
 
 test('default off: toggle unset => zero calls, no degradation noise', async () => {
   ok(!process.env.MM_LINK_LLM_PASS, 'test runs with the toggle unset');
-  const t = { calls: [], async call() { t.calls.push(1); return { verdict: {}, usage: {} }; } };
-  const layer = modelMod.createModelLayer({ tiers: { linkJudgeModel: 'synthetic-link-model' }, transport: t });
+  const t = {
+    calls: [],
+    async call() {
+      t.calls.push(1);
+      return { verdict: {}, usage: {} };
+    },
+  };
+  const layer = modelMod.createModelLayer({
+    tiers: { linkJudgeModel: 'synthetic-link-model' },
+    transport: t,
+  });
   const U5 = 'mm90fifthuser0';
-  await s.appendRow(U5, lessonRow({
-    id: 'e65a00000098', conv: 'conv-2026-0098',
-    entity: { name: 'Iota Team', type: 'project', slug: 'iota-team', scope: 'collaboration', keywords: ['planning'] },
-    lesson: 'Iota team prefers short planning sessions.',
-  }));
-  await s.appendRow(U5, lessonRow({
-    id: 'e65a00000099', conv: 'conv-2026-0099',
-    entity: { name: 'Kappa Notes', type: 'project', slug: 'kappa-notes', scope: 'collaboration', keywords: ['gamma'] },
-    lesson: 'Kappa notes capture the weekly sessions.',
-  }));
+  await s.appendRow(
+    U5,
+    lessonRow({
+      id: 'e65a00000098',
+      conv: 'conv-2026-0098',
+      entity: {
+        name: 'Iota Team',
+        type: 'project',
+        slug: 'iota-team',
+        scope: 'collaboration',
+        keywords: ['planning'],
+      },
+      lesson: 'Iota team prefers short planning sessions.',
+    }),
+  );
+  await s.appendRow(
+    U5,
+    lessonRow({
+      id: 'e65a00000099',
+      conv: 'conv-2026-0099',
+      entity: {
+        name: 'Kappa Notes',
+        type: 'project',
+        slug: 'kappa-notes',
+        scope: 'collaboration',
+        keywords: ['gamma'],
+      },
+      lesson: 'Kappa notes capture the weekly sessions.',
+    }),
+  );
   const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore });
   const out = await g.runPass({ userId: U5 });
   eq(t.calls.length, 0, 'toggle unset => zero transport calls (structurally inert)');
@@ -331,7 +515,11 @@ test('teardown: drop mm_linkjudge_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_linkjudge_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

@@ -63,12 +63,19 @@ const { pairKey, aliasRowId, aliasVerdicts, aliasMap } = require('../core/alias.
 const MAX_SOURCES = 3; // anchor must be STRICTLY below this (see header)
 
 function normalizeSubject(text) {
-  return String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
 }
 
 function createAliasMerge({ store } = {}) {
-  if (!store || typeof store.appendRow !== 'function' || typeof store.listRows !== 'function'
-      || typeof store.listPages !== 'function') {
+  if (
+    !store ||
+    typeof store.appendRow !== 'function' ||
+    typeof store.listRows !== 'function' ||
+    typeof store.listPages !== 'function'
+  ) {
     throw new Error('alias-merge: a store with appendRow/listRows/listPages is required');
   }
 
@@ -143,19 +150,26 @@ function createAliasMerge({ store } = {}) {
     const subjectOf = (key) => key.slice(key.indexOf('|') + 1);
     const today = new Date().toISOString().slice(0, 10);
     for (const key of groupKeys) {
-      const members = groups.get(key).slice().sort((x, y) => x.slug.localeCompare(y.slug));
+      const members = groups
+        .get(key)
+        .slice()
+        .sort((x, y) => x.slug.localeCompare(y.slug));
       // The low-source filter (reference semantics): the cluster's ANCHOR
       // (most sources) must sit STRICTLY BELOW the threshold. A pair where
       // the strongest page already carries real recurrence is not an
       // auto-merge candidate: that is a human decision, not this pass.
       const anchor = members.reduce((a, b) => (b.sources > a.sources ? b : a), members[0]);
       const weak = members.filter((m) => m.sources <= MAX_SOURCES);
-      if (weak.length < 2 || anchor.sources >= MAX_SOURCES) { summary.skipped++; continue; }
+      if (weak.length < 2 || anchor.sources >= MAX_SOURCES) {
+        summary.skipped++;
+        continue;
+      }
       // Deterministic candidate order: members by slug.
       const ordered = weak.slice().sort((a, b) => a.slug.localeCompare(b.slug));
       for (let i = 0; i < ordered.length; i++) {
         for (let j = i + 1; j < ordered.length; j++) {
-          const x = ordered[i].slug, y = ordered[j].slug;
+          const x = ordered[i].slug,
+            y = ordered[j].slug;
           if (canonical(x) === canonical(y)) continue; // same live cluster already
           const pk = pairKey(x, y);
           if (!pk || decided.has(pk)) continue; // decided: negative memory, free forever

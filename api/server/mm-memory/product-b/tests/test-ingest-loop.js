@@ -32,21 +32,51 @@ const T0 = new Date('2026-12-10T09:00:00Z');
 const ts = (mins) => new Date(T0.getTime() + mins * 60000);
 
 let client, store, adapter;
-let passed = 0, failed = 0;
+let passed = 0,
+  failed = 0;
 async function test(name, fn) {
-  try { await fn(); passed++; console.log(`ok   ${name}`); }
-  catch (e) { failed++; console.log(`FAIL ${name}: ${e.message}`); }
+  try {
+    await fn();
+    passed++;
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${e.message}`);
+  }
 }
 
 // ── fixtures (synthetic; LibreChat message shape, mirroring test-ingest.js) ──
 function userMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: true, sender: 'User', text, createdAt: when, messageId: `${convId}-u-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: true,
+    sender: 'User',
+    text,
+    createdAt: when,
+    messageId: `${convId}-u-${when.getTime()}`,
+  };
 }
 function agentMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: false, sender: 'Test Agent', text: '', content: [{ type: 'text', text }], createdAt: when, messageId: `${convId}-a-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: false,
+    sender: 'Test Agent',
+    text: '',
+    content: [{ type: 'text', text }],
+    createdAt: when,
+    messageId: `${convId}-a-${when.getTime()}`,
+  };
 }
 function convoDoc(userId, convId) {
-  return { conversationId: convId, user: userId, title: 'synthetic', createdAt: T0, updatedAt: ts(10), isArchived: false, endpoint: 'test' };
+  return {
+    conversationId: convId,
+    user: userId,
+    title: 'synthetic',
+    createdAt: T0,
+    updatedAt: ts(10),
+    isArchived: false,
+    endpoint: 'test',
+  };
 }
 
 const RICH_QUOTE = 'please always verify the build before you claim it is fixed';
@@ -60,12 +90,14 @@ function stubTransport() {
       return {
         verdict: {
           verdict: 'ok',
-          proposals: [{
-            lesson: 'User requires the build to be verified before a fix is claimed.',
-            kind: 'preference',
-            quote: RICH_QUOTE,
-            scope: 'collaboration',
-          }],
+          proposals: [
+            {
+              lesson: 'User requires the build to be verified before a fix is claimed.',
+              kind: 'preference',
+              quote: RICH_QUOTE,
+              scope: 'collaboration',
+            },
+          ],
         },
         usage: { input_tokens: 500, output_tokens: 80 },
       };
@@ -83,11 +115,13 @@ function stubTransport() {
   // ── seed: user A one signal-rich + one signal-poor conversation;
   //         user B one signal-rich conversation ──
   const libDb = client.db(DB_NAME);
-  await libDb.collection('conversations').insertMany([
-    convoDoc(USER_A, 'conv-a-rich'),
-    convoDoc(USER_A, 'conv-a-poor'),
-    convoDoc(USER_B, 'conv-b-rich'),
-  ]);
+  await libDb
+    .collection('conversations')
+    .insertMany([
+      convoDoc(USER_A, 'conv-a-rich'),
+      convoDoc(USER_A, 'conv-a-poor'),
+      convoDoc(USER_B, 'conv-b-rich'),
+    ]);
   await libDb.collection('messages').insertMany([
     // user A, signal-rich (3 user turns, >60 chars each)
     userMsg('conv-a-rich', 'please always verify the build before you claim it is fixed', ts(1)),
@@ -107,8 +141,11 @@ function stubTransport() {
   store = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
   await store.init();
   adapter = createIngestAdapter({
-    mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME,
-    convCollection: 'conversations', msgCollection: 'messages',
+    mongoClient: client,
+    dbName: DB_NAME,
+    stateDbName: DB_NAME,
+    convCollection: 'conversations',
+    msgCollection: 'messages',
   });
   await adapter.initState();
 
@@ -119,7 +156,11 @@ function stubTransport() {
   let summary;
   await test('run pass: signal-rich conversations produce proposals, poor one is skipped with a reason', async () => {
     summary = await loop.runPass({ userIds: [USER_A, USER_B] });
-    assert.strictEqual(summary.proposals, 2, `expected 2 proposals (one per rich conv), got ${summary.proposals}`);
+    assert.strictEqual(
+      summary.proposals,
+      2,
+      `expected 2 proposals (one per rich conv), got ${summary.proposals}`,
+    );
     assert.strictEqual(summary.persisted, 2);
     assert.strictEqual(summary.failedRows, 0);
     const skipReasons = summary.reasons.filter((r) => r.conv === 'conv-a-poor');
@@ -178,7 +219,11 @@ function stubTransport() {
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     const summary2 = await loop.runPass({ userIds: [USER_A, USER_B] });
     assert.strictEqual(summary2.meter.llmCalls, 0, 'no new LLM calls on replay');
-    assert.strictEqual(summary2.meter.cacheHits, 2, 'both conversations served from the memo cache');
+    assert.strictEqual(
+      summary2.meter.cacheHits,
+      2,
+      'both conversations served from the memo cache',
+    );
     // Idempotent persistence: same deterministic row ids, no duplicates.
     const rowsA = await store.listRows(USER_A, {});
     assert.strictEqual(rowsA.length, 1, 'replay did not duplicate rows');
@@ -192,8 +237,12 @@ function stubTransport() {
     const s = await zeroLoop.runPass({ userIds: [USER_A] });
     assert.strictEqual(s.proposals, 0, 'zero proposals without a transport');
     assert.strictEqual(s.persisted, 0);
-    assert.ok(s.reasons.some((r) => r.reason && /zero-llm|no-transport|no-verdict|no model transport/i.test(r.reason)),
-      `reason codes present: ${JSON.stringify(s.reasons.map((r) => r.reason))}`);
+    assert.ok(
+      s.reasons.some(
+        (r) => r.reason && /zero-llm|no-transport|no-verdict|no model transport/i.test(r.reason),
+      ),
+      `reason codes present: ${JSON.stringify(s.reasons.map((r) => r.reason))}`,
+    );
     assert.strictEqual(zeroLayer.meter.snapshot().llmCalls, 0);
   });
 
@@ -211,4 +260,7 @@ function stubTransport() {
 
   console.log(`\n${passed + failed} tests: ${passed} ok, ${failed} failed.`);
   process.exit(failed ? 1 : 0);
-})().catch((e) => { console.error('SUITE ERROR:', e); process.exit(1); });
+})().catch((e) => {
+  console.error('SUITE ERROR:', e);
+  process.exit(1);
+});

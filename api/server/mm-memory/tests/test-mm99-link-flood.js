@@ -46,22 +46,70 @@ const USER = 'mm99-synthetic-user';
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── synthetic corpus: 50 slugs, shared technical vocabulary ────────────────
 
 const SHARED = ['memory', 'ledger', 'pointer', 'container', 'ingest'];
 const DISTINCT = [
-  'amplifier', 'basalt', 'cinnamon', 'delta', 'estuary', 'ferry', 'granary',
-  'harbour', 'isotope', 'jetty', 'kiln', 'lantern', 'meadow', 'nectar',
-  'orchard', 'pasture', 'quarry', 'reservoir', 'saddle', 'thicket',
-  'umbrella', 'viaduct', 'wharf', 'yarrow', 'zenith', 'anchor', 'beacon',
-  'cinder', 'driftwood', 'ember', 'fjord', 'gale', 'hollow', 'inlet',
-  'juncture', 'knoll', 'lagoon', 'moorland', 'narrows', 'outcrop',
-  'promontory', 'quay', 'reef', 'sound', 'tundra', 'vale', 'wetland',
-  'cove', 'dunes', 'marsh',
+  'amplifier',
+  'basalt',
+  'cinnamon',
+  'delta',
+  'estuary',
+  'ferry',
+  'granary',
+  'harbour',
+  'isotope',
+  'jetty',
+  'kiln',
+  'lantern',
+  'meadow',
+  'nectar',
+  'orchard',
+  'pasture',
+  'quarry',
+  'reservoir',
+  'saddle',
+  'thicket',
+  'umbrella',
+  'viaduct',
+  'wharf',
+  'yarrow',
+  'zenith',
+  'anchor',
+  'beacon',
+  'cinder',
+  'driftwood',
+  'ember',
+  'fjord',
+  'gale',
+  'hollow',
+  'inlet',
+  'juncture',
+  'knoll',
+  'lagoon',
+  'moorland',
+  'narrows',
+  'outcrop',
+  'promontory',
+  'quay',
+  'reef',
+  'sound',
+  'tundra',
+  'vale',
+  'wetland',
+  'cove',
+  'dunes',
+  'marsh',
 ];
 
 function lessonRow(i) {
@@ -74,7 +122,10 @@ function lessonRow(i) {
     conv: `conv-2026-${String(i).padStart(4, '0')}`,
     date: '2026-12-15',
     entity: {
-      name, type: 'project', slug, scope: 'collaboration',
+      name,
+      type: 'project',
+      slug,
+      scope: 'collaboration',
       keywords: [DISTINCT[i], ...SHARED],
     },
     lesson: `Synthetic note about ${DISTINCT[i]} and the ${SHARED.join(' ')}.`,
@@ -125,7 +176,10 @@ async function main() {
 
     // Every link qualifies under the new threshold: >= 3 shared tokens.
     for (const r of links) {
-      const tokens = String(r.why || '').replace('token-overlap: ', '').split(' ').filter(Boolean);
+      const tokens = String(r.why || '')
+        .replace('token-overlap: ', '')
+        .split(' ')
+        .filter(Boolean);
       ok(tokens.length >= 3, `link ${r.a}/${r.b} shares only ${tokens.length} tokens`);
     }
 
@@ -143,11 +197,17 @@ async function main() {
     const g = linkGrowth.createLinkGrowth({ store, runBudget: 5 });
     const summary = await g.runPass({ userId: USER });
     console.log(`BUDGET SUMMARY: ${JSON.stringify(summary.link)}`);
-    ok(summary.link.proposed > 5, `the corpus proposes more than the budget: ${summary.link.proposed}`);
+    ok(
+      summary.link.proposed > 5,
+      `the corpus proposes more than the budget: ${summary.link.proposed}`,
+    );
     eq(summary.link.appended, 5, 'budget of 5 honored exactly');
     ok(summary.link.budgetSkipped > 0, 'budget-induced drops are reported in the summary');
-    eq(summary.link.appended + summary.link.budgetSkipped, summary.link.proposed,
-      'every proposed row is accounted for: appended + budgetSkipped');
+    eq(
+      summary.link.appended + summary.link.budgetSkipped,
+      summary.link.proposed,
+      'every proposed row is accounted for: appended + budgetSkipped',
+    );
     const links = await store.listRows(USER, { kind: 'link' });
     eq(links.length, 5, 'exactly 5 link rows in the ledger');
   });
@@ -160,7 +220,11 @@ async function main() {
     await probe.connect();
     const dbsAfter = (await probe.db().admin().listDatabases()).databases.map((d) => d.name).sort();
     await probe.close();
-    eq(dbsAfter, dbsBefore.filter((n) => n !== DB_NAME), 'db list unchanged after teardown');
+    eq(
+      dbsAfter,
+      dbsBefore.filter((n) => n !== DB_NAME),
+      'db list unchanged after teardown',
+    );
     console.log(`DBS AFTER: ${JSON.stringify(dbsAfter)}`);
   });
 

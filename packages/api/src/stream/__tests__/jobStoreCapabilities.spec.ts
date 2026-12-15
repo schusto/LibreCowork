@@ -93,6 +93,9 @@ const legacyStore = {
     return undefined;
   },
   async clearSteers() {},
+  async getWaitingInputJobIdsByUser() {
+    return [];
+  },
 } satisfies IJobStore;
 
 describe('job-store v2 capability boundary', () => {

@@ -101,7 +101,7 @@ export default function MemoryReviewPage() {
           <p className="text-text-secondary text-sm">
             {localize('com_ui_mm_review_disabled_body')}
           </p>
-          <Button variant="outline" size="sm" className="border-border-medium" onClick={probe}>
+          <Button variant="outline" size="sm" className="" onClick={probe}>
             {localize('com_ui_mm_review_retry')}
           </Button>
         </div>

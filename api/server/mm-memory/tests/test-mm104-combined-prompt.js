@@ -62,7 +62,8 @@ const TRANSCRIPT = [
 // A pasted-terminal block hygiene.js recognizes (>= 3 shell prompt lines,
 // MM-101 fixture shape). The paste content must NEVER reach the messages.
 const PASTE_LINE = 'ci@host:/srv/app$ docker logs --tail 20 cowork-api';
-const PASTE_JSON = '{"level":"info","ts":"2026-12-15T19:40:00.000Z","msg":"request handled","route":"/api/7","status":200,"dur_ms":42}';
+const PASTE_JSON =
+  '{"level":"info","ts":"2026-12-15T19:40:00.000Z","msg":"request handled","route":"/api/7","status":200,"dur_ms":42}';
 const PASTED_TURN = `${PASTE_LINE}\n${PASTE_JSON}\n${PASTE_LINE}\n${PASTE_JSON}\n${PASTE_LINE}\n${PASTE_JSON}\n${PASTE_LINE}`;
 const PASTE_CONTENT = 'docker logs --tail 20';
 
@@ -104,26 +105,37 @@ test('A2: the hash is deterministic — two calls produce the identical hash', (
 test('B1: hash changes when the extraction effective text changes', () => {
   const t = stubTexts();
   const base = combinedMod.combinedPromptHash(t.extractionText, t.personalText);
-  const changed = combinedMod.combinedPromptHash(`${t.extractionText}\nExtra rule.`, t.personalText);
+  const changed = combinedMod.combinedPromptHash(
+    `${t.extractionText}\nExtra rule.`,
+    t.personalText,
+  );
   ok(base !== changed, 'hash must change with the extraction text');
 });
 
 test('B2: hash changes when the personal effective text changes', () => {
   const t = stubTexts();
   const base = combinedMod.combinedPromptHash(t.extractionText, t.personalText);
-  const changed = combinedMod.combinedPromptHash(t.extractionText, `${t.personalText}\nExtra rule.`);
+  const changed = combinedMod.combinedPromptHash(
+    t.extractionText,
+    `${t.personalText}\nExtra rule.`,
+  );
   ok(base !== changed, 'hash must change with the personal text');
 });
 
 test('B3: hash changes when the envelope spec changes (modified spec via optional override)', () => {
-  ok(typeof combinedMod.COMBINED_ENVELOPE_SPEC === 'string', 'COMBINED_ENVELOPE_SPEC exported as a string');
+  ok(
+    typeof combinedMod.COMBINED_ENVELOPE_SPEC === 'string',
+    'COMBINED_ENVELOPE_SPEC exported as a string',
+  );
   const t = stubTexts();
   const base = combinedMod.combinedPromptHash(t.extractionText, t.personalText);
   const modifiedSpec = `${combinedMod.COMBINED_ENVELOPE_SPEC}\n(An additional envelope rule.)`;
   ok(modifiedSpec !== combinedMod.COMBINED_ENVELOPE_SPEC, 'modified spec differs');
   // Optional opts.spec lets the test build the hash from a modified spec
   // without widening the public API (Step 3 never passes it).
-  const changed = combinedMod.combinedPromptHash(t.extractionText, t.personalText, { spec: modifiedSpec });
+  const changed = combinedMod.combinedPromptHash(t.extractionText, t.personalText, {
+    spec: modifiedSpec,
+  });
   ok(base !== changed, 'hash must change with the envelope spec');
 });
 
@@ -134,10 +146,15 @@ test('B4: the hash materializes the two texts plus the spec (delimiter-separated
   // Recompute independently: sha256 over the three parts joined by the
   // module's documented delimiter marker. The marker is exported so the
   // digest is reproducible without duplicating the literal.
-  ok(typeof combinedMod.HASH_DELIMITER === 'string' && combinedMod.HASH_DELIMITER.includes('MM104'),
-    'HASH_DELIMITER exported and carries the MM104 marker');
-  const expected = crypto.createHash('sha256')
-    .update(`${t.extractionText}${combinedMod.HASH_DELIMITER}${t.personalText}${combinedMod.HASH_DELIMITER}${combinedMod.COMBINED_ENVELOPE_SPEC}`)
+  ok(
+    typeof combinedMod.HASH_DELIMITER === 'string' && combinedMod.HASH_DELIMITER.includes('MM104'),
+    'HASH_DELIMITER exported and carries the MM104 marker',
+  );
+  const expected = crypto
+    .createHash('sha256')
+    .update(
+      `${t.extractionText}${combinedMod.HASH_DELIMITER}${t.personalText}${combinedMod.HASH_DELIMITER}${combinedMod.COMBINED_ENVELOPE_SPEC}`,
+    )
     .digest('hex');
   eq(h, expected, 'hash equals sha256(extraction + DELIM + personal + DELIM + spec)');
 });
@@ -154,14 +171,22 @@ test('C1: the hygiene-cleaned transcript appears in the messages; the raw paste 
     { role: 'user', content: PASTED_TURN },
   ];
   const cleanedTurns = turns.map((x) => ({ ...x, content: hygiene.cleanTurn(x.content) }));
-  ok(cleanedTurns[2].content.includes(hygiene.pasteMarker(PASTED_TURN.length)), 'cleanTurn produced the paste marker');
+  ok(
+    cleanedTurns[2].content.includes(hygiene.pasteMarker(PASTED_TURN.length)),
+    'cleanTurn produced the paste marker',
+  );
   ok(!cleanedTurns[2].content.includes(PASTE_CONTENT), 'cleanTurn removed the paste content');
   const cleaned = cleanedTurns
-    .map((x) => `[${x.role === 'user' ? 'User' : 'Agent'}]: ${x.content.replace(/\s+/g, ' ').trim()}`)
+    .map(
+      (x) => `[${x.role === 'user' ? 'User' : 'Agent'}]: ${x.content.replace(/\s+/g, ' ').trim()}`,
+    )
     .join('\n');
   const messages = combinedMod.buildCombinedMessages({ ...t, transcript: cleaned });
   const joined = messages.map((m) => m.content).join('\n');
-  ok(joined.includes(hygiene.pasteMarker(PASTED_TURN.length)), 'marker present in assembled messages');
+  ok(
+    joined.includes(hygiene.pasteMarker(PASTED_TURN.length)),
+    'marker present in assembled messages',
+  );
   ok(!joined.includes(PASTE_CONTENT), 'raw paste content absent from assembled messages');
   ok(joined.includes('bullet-point summaries'), 'real user content present in assembled messages');
 });

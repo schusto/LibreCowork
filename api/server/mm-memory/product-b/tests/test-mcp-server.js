@@ -44,7 +44,10 @@ const RESOLVE_PROBE_DB_NAME = 'mm_b60_eval'; // MM-60: userId-resolution failure
 const DB_GUARD = /^mm_b(5[56]|60)_eval$/;
 assert(DB_GUARD.test(DB_NAME), 'test db name must match the isolation guard');
 assert(DB_GUARD.test(CONV_DB_NAME), 'conversation test db name must match the isolation guard');
-assert(DB_GUARD.test(RESOLVE_PROBE_DB_NAME), 'resolution-probe test db name must match the isolation guard');
+assert(
+  DB_GUARD.test(RESOLVE_PROBE_DB_NAME),
+  'resolution-probe test db name must match the isolation guard',
+);
 
 const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
 
@@ -54,38 +57,61 @@ const U1 = 'aaaaaaaaaaaaaaaa';
 const U2 = 'bbbbbbbbbbbbbbbb';
 
 function lessonRow(over) {
-  return Object.assign({
-    id: 'aaaaaa0000a1',
-    conv: 'c1',
-    date: '2026-01-01',
-    entity: { name: 'alpha-page', type: 'person', slug: 'alpha-page', scope: 'person', subject: 'widget' },
-    lesson: 'alpha lesson',
-    provenance: { type: 'user' },
-    lifecycle: 'confirmed',
-    attested: true,
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'aaaaaa0000a1',
+      conv: 'c1',
+      date: '2026-01-01',
+      entity: {
+        name: 'alpha-page',
+        type: 'person',
+        slug: 'alpha-page',
+        scope: 'person',
+        subject: 'widget',
+      },
+      lesson: 'alpha lesson',
+      provenance: { type: 'user' },
+      lifecycle: 'confirmed',
+      attested: true,
+    },
+    over || {},
+  );
 }
 
 // ── tiny test harness (same shape as test-row-acts-routes.js) ───────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── ajv probe (same order as test-mcp-tools.js) ─────────────────────────────
 
 function findAjv() {
   const candidates = [];
   if (process.env.MM_AJV_PATH) candidates.push(process.env.MM_AJV_PATH);
-  try { candidates.push(path.dirname(require.resolve('ajv'))); } catch (_) {}
-  candidates.push(path.resolve(PRODUCT_B_DIR, '..', '..', '..', 'mcp', 'kaneo', 'node_modules', 'ajv'));
+  try {
+    candidates.push(path.dirname(require.resolve('ajv')));
+  } catch (_) {
+    /* intentional */
+  }
+  candidates.push(
+    path.resolve(PRODUCT_B_DIR, '..', '..', '..', 'mcp', 'kaneo', 'node_modules', 'ajv'),
+  );
   for (const c of candidates) {
     try {
       const AjvCtor = require(c);
       return new (AjvCtor.default || AjvCtor)({ strict: false, allErrors: true });
-    } catch (_) {}
+    } catch (_) {
+      /* intentional */
+    }
   }
   return null;
 }
@@ -114,8 +140,17 @@ test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async 
   await store.appendRow(U1, lessonRow({ id: 'aaaaaa0000a1', lesson: 'alpha lesson', conv: 'c1' }));
   await store.appendRow(U1, lessonRow({ id: 'aaaaaa0000a2', lesson: 'alpha lesson', conv: 'c3' }));
   const betaRow = lessonRow({
-    id: 'bbbbbb0000b1', lesson: 'beta idea', conv: 'c2', lifecycle: 'assumption',
-    entity: { name: 'beta-page', type: 'person', slug: 'beta-page', scope: 'person', subject: 'gadget' },
+    id: 'bbbbbb0000b1',
+    lesson: 'beta idea',
+    conv: 'c2',
+    lifecycle: 'assumption',
+    entity: {
+      name: 'beta-page',
+      type: 'person',
+      slug: 'beta-page',
+      scope: 'person',
+      subject: 'gadget',
+    },
   });
   delete betaRow.attested; // an assumption carries no attestation
   await store.appendRow(U1, betaRow);
@@ -123,12 +158,40 @@ test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async 
   // MM-56: synthetic conversation data in the ISOLATED mm_b56_eval db
   // (never the host db). LibreChat-shaped docs; synthetic content only.
   const now = new Date();
-  const iso = now.toISOString();
+  const _iso = now.toISOString();
   const convDocs = [
-    { _id: 'conv-a1', conversationId: 'conv-a1', title: 'Alpha planning', user: U1, isArchived: false, updatedAt: now },
-    { _id: 'conv-a2', conversationId: 'conv-a2', title: 'Beta notes', user: U1, isArchived: false, updatedAt: now },
-    { _id: 'conv-arch', conversationId: 'conv-arch', title: 'Archived zebra chat', user: U1, isArchived: true, updatedAt: now },
-    { _id: 'conv-b1', conversationId: 'conv-b1', title: 'Alpha planning', user: U2, isArchived: false, updatedAt: now },
+    {
+      _id: 'conv-a1',
+      conversationId: 'conv-a1',
+      title: 'Alpha planning',
+      user: U1,
+      isArchived: false,
+      updatedAt: now,
+    },
+    {
+      _id: 'conv-a2',
+      conversationId: 'conv-a2',
+      title: 'Beta notes',
+      user: U1,
+      isArchived: false,
+      updatedAt: now,
+    },
+    {
+      _id: 'conv-arch',
+      conversationId: 'conv-arch',
+      title: 'Archived zebra chat',
+      user: U1,
+      isArchived: true,
+      updatedAt: now,
+    },
+    {
+      _id: 'conv-b1',
+      conversationId: 'conv-b1',
+      title: 'Alpha planning',
+      user: U2,
+      isArchived: false,
+      updatedAt: now,
+    },
   ];
   // MM-60: one user in the probe db, so a resolver that fell back to the
   // host-db users collection would resolve. The probe tools below inject a
@@ -136,12 +199,50 @@ test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async 
   await probeDb.collection('users').insertOne({ _id: 'cccccccccccccccc' });
   await convDb.collection('conversations').insertMany(convDocs);
   const msgDocs = [
-    { conversationId: 'conv-a1', sender: 'user', isCreatedByUser: true, createdAt: now, content: [{ type: 'text', text: 'where is the zebra crossing near the old keyboard layout shop?' }] },
-    { conversationId: 'conv-a1', sender: 'assistant', isCreatedByUser: false, createdAt: now, content: [{ type: 'text', text: 'Two blocks east, past the keyboard layout kiosk.' }] },
-    { conversationId: 'conv-a1', sender: 'user', isCreatedByUser: true, createdAt: now, text: 'thanks, checking the zebra crossing now' },
-    { conversationId: 'conv-a2', sender: 'assistant', isCreatedByUser: false, createdAt: now, content: [{ type: 'text', text: 'beta note: the zebra crossing was repainted' }] },
-    { conversationId: 'conv-arch', sender: 'user', isCreatedByUser: true, createdAt: now, text: 'archived: zebra crossing again' },
-    { conversationId: 'conv-b1', sender: 'user', isCreatedByUser: true, createdAt: now, text: 'U2 own copy: zebra crossing notes' },
+    {
+      conversationId: 'conv-a1',
+      sender: 'user',
+      isCreatedByUser: true,
+      createdAt: now,
+      content: [
+        { type: 'text', text: 'where is the zebra crossing near the old keyboard layout shop?' },
+      ],
+    },
+    {
+      conversationId: 'conv-a1',
+      sender: 'assistant',
+      isCreatedByUser: false,
+      createdAt: now,
+      content: [{ type: 'text', text: 'Two blocks east, past the keyboard layout kiosk.' }],
+    },
+    {
+      conversationId: 'conv-a1',
+      sender: 'user',
+      isCreatedByUser: true,
+      createdAt: now,
+      text: 'thanks, checking the zebra crossing now',
+    },
+    {
+      conversationId: 'conv-a2',
+      sender: 'assistant',
+      isCreatedByUser: false,
+      createdAt: now,
+      content: [{ type: 'text', text: 'beta note: the zebra crossing was repainted' }],
+    },
+    {
+      conversationId: 'conv-arch',
+      sender: 'user',
+      isCreatedByUser: true,
+      createdAt: now,
+      text: 'archived: zebra crossing again',
+    },
+    {
+      conversationId: 'conv-b1',
+      sender: 'user',
+      isCreatedByUser: true,
+      createdAt: now,
+      text: 'U2 own copy: zebra crossing notes',
+    },
   ];
   await convDb.collection('messages').insertMany(msgDocs);
   // Tool tables with a test-resolved userId (the server-resolver contract).
@@ -154,16 +255,36 @@ test('setup: connect, drop dbs, print db list BEFORE, seed isolated dbs', async 
 
 test('tool table: exactly the 7 tools, valid object schemas (ajv-compiled when loadable)', async () => {
   const names = tools.map((t) => t.name).sort();
-  eq(names, ['list_assumptions', 'load_conversation', 'read_page', 'resolve_assumption', 'search', 'search_conversation', 'store_learning'],
-    `tool names mismatch: ${JSON.stringify(names)}`);
+  eq(
+    names,
+    [
+      'list_assumptions',
+      'load_conversation',
+      'read_page',
+      'resolve_assumption',
+      'search',
+      'search_conversation',
+      'store_learning',
+    ],
+    `tool names mismatch: ${JSON.stringify(names)}`,
+  );
   // MM-60: the old mm_-prefixed registered names must be gone.
-  for (const old of ['mm_search', 'mm_read_page', 'mm_list_assumptions', 'mm_resolve_assumption', 'mm_store_learning']) {
+  for (const old of [
+    'mm_search',
+    'mm_read_page',
+    'mm_list_assumptions',
+    'mm_resolve_assumption',
+    'mm_store_learning',
+  ]) {
     ok(!names.includes(old), `old tool name ${old} must be gone`);
   }
   for (const t of tools) {
     ok(t.inputSchema && typeof t.inputSchema === 'object', `${t.name}: inputSchema is an object`);
     eq(t.inputSchema.type, 'object', `${t.name}: inputSchema.type is "object"`);
-    ok(typeof t.description === 'string' && t.description.length > 0, `${t.name}: has a description`);
+    ok(
+      typeof t.description === 'string' && t.description.length > 0,
+      `${t.name}: has a description`,
+    );
     ok(typeof t.handler === 'function', `${t.name}: has a handler`);
   }
   const ajv = findAjv();
@@ -173,8 +294,10 @@ test('tool table: exactly the 7 tools, valid object schemas (ajv-compiled when l
     }
     // The resolve schema must carry the move decision (MM-54 surface, MM-55 schema).
     const resolve = tools.find((t) => t.name === 'resolve_assumption');
-    ok(resolve.inputSchema.properties.decision.enum.includes('move'),
-      'resolve_assumption schema enum includes move');
+    ok(
+      resolve.inputSchema.properties.decision.enum.includes('move'),
+      'resolve_assumption schema enum includes move',
+    );
     console.log('ajv: all 7 inputSchemas compiled');
   } else {
     console.log('ajv: not loadable (set MM_AJV_PATH); schema compile skipped');
@@ -187,27 +310,51 @@ test('search: hits contain the alpha lesson; token-free (no completion env neede
   ok(!res.isError, `search errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   ok(Array.isArray(parsed.hits), 'result has hits array');
-  ok(parsed.hits.some((h) => h.slug === 'alpha-page'), `alpha-page hit missing: ${JSON.stringify(parsed.hits)}`);
-  ok(parsed.hits.some((h) => String(h.summary || '').includes('alpha lesson')),
-    'a hit summary carries the alpha lesson');
+  ok(
+    parsed.hits.some((h) => h.slug === 'alpha-page'),
+    `alpha-page hit missing: ${JSON.stringify(parsed.hits)}`,
+  );
+  ok(
+    parsed.hits.some((h) => String(h.summary || '').includes('alpha lesson')),
+    'a hit summary carries the alpha lesson',
+  );
 });
 
 test('userId isolation: U2 sees none of U1; caller-supplied userId argument ignored', async () => {
   // U2's own tool table (built in setup): resolver returns U2.
-  const res = await mcpServer.handleToolsCall('search', { query: 'alpha' }, { tools: toolsU2, store });
+  const res = await mcpServer.handleToolsCall(
+    'search',
+    { query: 'alpha' },
+    { tools: toolsU2, store },
+  );
   ok(!res.isError, `search as U2 errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
-  ok(!parsed.hits.some((h) => String(h.summary || '').includes('alpha lesson')),
-    `U2 leaked U1 data: ${JSON.stringify(parsed.hits)}`);
+  ok(
+    !parsed.hits.some((h) => String(h.summary || '').includes('alpha lesson')),
+    `U2 leaked U1 data: ${JSON.stringify(parsed.hits)}`,
+  );
   // A caller-supplied userId argument must be IGNORED (not part of the schema).
-  const res2 = await mcpServer.handleToolsCall('search', { query: 'alpha', userId: U1 }, { tools: toolsU2, store });
+  const res2 = await mcpServer.handleToolsCall(
+    'search',
+    { query: 'alpha', userId: U1 },
+    { tools: toolsU2, store },
+  );
   const parsed2 = JSON.parse(res2.content[0].text);
-  ok(!parsed2.hits.some((h) => String(h.summary || '').includes('alpha lesson')),
-    'caller-supplied userId argument must not switch the store scope');
+  ok(
+    !parsed2.hits.some((h) => String(h.summary || '').includes('alpha lesson')),
+    'caller-supplied userId argument must not switch the store scope',
+  );
   // read_page as U2 for alpha-page: not found.
-  const res3 = await mcpServer.handleToolsCall('read_page', { slug: 'alpha-page' }, { tools: toolsU2, store });
+  const res3 = await mcpServer.handleToolsCall(
+    'read_page',
+    { slug: 'alpha-page' },
+    { tools: toolsU2, store },
+  );
   ok(res3.isError, 'read_page as U2 must error (not found)');
-  ok(/not found/i.test(res3.content[0].text), `error text names not-found: ${res3.content[0].text}`);
+  ok(
+    /not found/i.test(res3.content[0].text),
+    `error text names not-found: ${res3.content[0].text}`,
+  );
 });
 
 test('read_page: as U1, alpha-page returns the page with the alpha fact', async () => {
@@ -219,8 +366,14 @@ test('read_page: as U1, alpha-page returns the page with the alpha fact', async 
   eq(parsed.page, null, 'page projection absent for a row-only slug');
   ok(Array.isArray(parsed.rows) && parsed.rows.length >= 1, 'rows present');
   // Rows are live lesson rows, tombstones excluded.
-  ok(parsed.rows.every((r) => r.lifecycle !== 'tombstone'), 'no tombstones in rows');
-  ok(parsed.rows.some((r) => r.lesson === 'alpha lesson'), 'alpha lesson row present');
+  ok(
+    parsed.rows.every((r) => r.lifecycle !== 'tombstone'),
+    'no tombstones in rows',
+  );
+  ok(
+    parsed.rows.some((r) => r.lesson === 'alpha lesson'),
+    'alpha lesson row present',
+  );
 });
 
 test('list_assumptions: as U1 returns the beta assumption', async () => {
@@ -235,7 +388,10 @@ test('list_assumptions: as U1 returns the beta assumption', async () => {
 
 test('resolve_assumption per-row: reject tombstones exactly the named row; sibling untouched', async () => {
   const res = await mcpServer.handleToolsCall(
-    'resolve_assumption', { id: 'aaaaaa0000a1', decision: 'reject', reason: 'test' }, ctx);
+    'resolve_assumption',
+    { id: 'aaaaaa0000a1', decision: 'reject', reason: 'test' },
+    ctx,
+  );
   ok(!res.isError, `resolve_assumption errored: ${JSON.stringify(res.content)}`);
   const targeted = await store.getRow(U1, { id: 'aaaaaa0000a1' });
   eq(targeted.lifecycle, 'tombstone', 'targeted row tombstoned');
@@ -247,10 +403,16 @@ test('resolve_assumption per-row: reject tombstones exactly the named row; sibli
 
 test('store_learning: enters as unverified assumption; second identical call also stores', async () => {
   const res = await mcpServer.handleToolsCall(
-    'store_learning', { lesson: 'When attempting X, do Y, because Z.' }, ctx);
+    'store_learning',
+    { lesson: 'When attempting X, do Y, because Z.' },
+    ctx,
+  );
   ok(!res.isError, `store_learning errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
-  ok(/^[a-f0-9]{6,32}$/.test(parsed.stored), `stored id matches contract pattern: ${parsed.stored}`);
+  ok(
+    /^[a-f0-9]{6,32}$/.test(parsed.stored),
+    `stored id matches contract pattern: ${parsed.stored}`,
+  );
   eq(parsed.lifecycle, 'assumption', 'returns lifecycle assumption');
   const rows = await store.listRows(U1, {});
   const row = rows.find((r) => r.id === parsed.stored);
@@ -261,7 +423,10 @@ test('store_learning: enters as unverified assumption; second identical call als
   eq(row.entity.slug, 'agent-proposals', 'default slug');
   // Second identical call: a NEW random id stores too (no auto-dedupe into confirmed).
   const res2 = await mcpServer.handleToolsCall(
-    'store_learning', { lesson: 'When attempting X, do Y, because Z.' }, ctx);
+    'store_learning',
+    { lesson: 'When attempting X, do Y, because Z.' },
+    ctx,
+  );
   ok(!res2.isError, `second store_learning errored: ${JSON.stringify(res2.content)}`);
   const parsed2 = JSON.parse(res2.content[0].text);
   ok(parsed2.stored !== parsed.stored, 'second call gets a different id');
@@ -283,21 +448,37 @@ test('store_learning invalid: missing lesson -> tool error, nothing stored', asy
 // ── MM-56 (BE-9): load_conversation / search_conversation ───────────────────
 
 test('load_conversation happy path: as U1, conv-a1 returns title, ordered roles, ISO dates', async () => {
-  const res = await mcpServer.handleToolsCall('load_conversation', { conversation_id: 'conv-a1' }, ctx);
+  const res = await mcpServer.handleToolsCall(
+    'load_conversation',
+    { conversation_id: 'conv-a1' },
+    ctx,
+  );
   ok(!res.isError, `load_conversation errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   eq(parsed.conversationId, 'conv-a1', 'conversationId echoed');
   eq(parsed.title, 'Alpha planning', 'title returned');
   eq(parsed.totalMessages, 3, 'three visible messages');
-  eq(parsed.messages.map((m) => m.role), ['user', 'assistant', 'user'], 'roles in chronological order');
-  ok(parsed.messages.every((m) => typeof m.createdAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(m.createdAt)),
-    `createdAt values are ISO strings: ${JSON.stringify(parsed.messages.map((m) => m.createdAt))}`);
+  eq(
+    parsed.messages.map((m) => m.role),
+    ['user', 'assistant', 'user'],
+    'roles in chronological order',
+  );
+  ok(
+    parsed.messages.every(
+      (m) => typeof m.createdAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(m.createdAt),
+    ),
+    `createdAt values are ISO strings: ${JSON.stringify(parsed.messages.map((m) => m.createdAt))}`,
+  );
   ok(typeof parsed.date === 'string', 'date field present');
   eq(parsed.truncated, false, 'not truncated for a tiny conversation');
 });
 
 test('load_conversation foreign id: as U2, conv-a1 -> not found, no leak of U1 data', async () => {
-  const res = await mcpServer.handleToolsCall('load_conversation', { conversation_id: 'conv-a1' }, { tools: toolsU2, store });
+  const res = await mcpServer.handleToolsCall(
+    'load_conversation',
+    { conversation_id: 'conv-a1' },
+    { tools: toolsU2, store },
+  );
   ok(res.isError, 'foreign conversation id must be a tool error');
   ok(/not found/i.test(res.content[0].text), `error text names not-found: ${res.content[0].text}`);
   ok(!res.content[0].text.includes('Alpha'), 'error must not leak U1 title text');
@@ -305,20 +486,30 @@ test('load_conversation foreign id: as U2, conv-a1 -> not found, no leak of U1 d
 });
 
 test('load_conversation unknown id: as U1, deadbeef -> not found', async () => {
-  const res = await mcpServer.handleToolsCall('load_conversation', { conversation_id: 'deadbeefdeadbeef' }, ctx);
+  const res = await mcpServer.handleToolsCall(
+    'load_conversation',
+    { conversation_id: 'deadbeefdeadbeef' },
+    ctx,
+  );
   ok(res.isError, 'unknown conversation id must be a tool error');
   ok(/not found/i.test(res.content[0].text), `error text names not-found: ${res.content[0].text}`);
 });
 
 test('load_conversation caller-supplied userId ignored: as U2 with userId=U1 still not found', async () => {
   const res = await mcpServer.handleToolsCall(
-    'load_conversation', { conversation_id: 'conv-a1', userId: U1 }, { tools: toolsU2, store });
+    'load_conversation',
+    { conversation_id: 'conv-a1', userId: U1 },
+    { tools: toolsU2, store },
+  );
   ok(res.isError, 'caller-supplied userId must not switch the scope');
   ok(/not found/i.test(res.content[0].text), `error text names not-found: ${res.content[0].text}`);
 });
 
 test('search_conversation: as U1, zebra finds conv-a1 and conv-a2, never conv-b1 or conv-arch', async () => {
-  ok(!process.env.MM_EXTRACTION_BASE_URL, 'test must run without MM_EXTRACTION_BASE_URL (token-free)');
+  ok(
+    !process.env.MM_EXTRACTION_BASE_URL,
+    'test must run without MM_EXTRACTION_BASE_URL (token-free)',
+  );
   const res = await mcpServer.handleToolsCall('search_conversation', { query: 'zebra' }, ctx);
   ok(!res.isError, `search_conversation errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
@@ -329,16 +520,29 @@ test('search_conversation: as U1, zebra finds conv-a1 and conv-a2, never conv-b1
   ok(!ids.includes('conv-arch'), `archived conversation leaked: ${JSON.stringify(ids)}`);
   eq(parsed.resultCount, parsed.results.length, 'resultCount matches results');
   for (const r of parsed.results) {
-    ok(r.conversationId && r.title && typeof r.date === 'string', `result shape: ${JSON.stringify(r)}`);
+    ok(
+      r.conversationId && r.title && typeof r.date === 'string',
+      `result shape: ${JSON.stringify(r)}`,
+    );
     ok(['title', 'message'].includes(r.matchedIn), `matchedIn enum: ${r.matchedIn}`);
-    ok(typeof r.snippet === 'string' && r.snippet.length > 0, `snippet present: ${JSON.stringify(r.snippet)}`);
+    ok(
+      typeof r.snippet === 'string' && r.snippet.length > 0,
+      `snippet present: ${JSON.stringify(r.snippet)}`,
+    );
     ok(/zebra/i.test(r.snippet), `snippet contains the term: ${r.snippet}`);
-    ok(/\[[^\]]*zebra[^\]]*\]/i.test(r.snippet), `matched substring wrapped in brackets: ${r.snippet}`);
+    ok(
+      /\[[^\]]*zebra[^\]]*\]/i.test(r.snippet),
+      `matched substring wrapped in brackets: ${r.snippet}`,
+    );
   }
 });
 
 test('search_conversation empty: nonexistentterm is NOT an error, results [] resultCount 0', async () => {
-  const res = await mcpServer.handleToolsCall('search_conversation', { query: 'nonexistentterm' }, ctx);
+  const res = await mcpServer.handleToolsCall(
+    'search_conversation',
+    { query: 'nonexistentterm' },
+    ctx,
+  );
   ok(!res.isError, `empty result must not be an error: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   eq(parsed.results, [], 'empty results array');
@@ -347,7 +551,10 @@ test('search_conversation empty: nonexistentterm is NOT an error, results [] res
 
 test('search_conversation exclude: exclude_conversation_id conv-a1 leaves only conv-a2', async () => {
   const res = await mcpServer.handleToolsCall(
-    'search_conversation', { query: 'zebra', exclude_conversation_id: 'conv-a1' }, ctx);
+    'search_conversation',
+    { query: 'zebra', exclude_conversation_id: 'conv-a1' },
+    ctx,
+  );
   ok(!res.isError, `search_conversation errored: ${JSON.stringify(res.content)}`);
   const parsed = JSON.parse(res.content[0].text);
   const ids = parsed.results.map((r) => r.conversationId);
@@ -360,7 +567,11 @@ test('MM-60 resolution failure: error text is agent-safe (no env var names, no c
   // Inject a resolver that fails (returns null) for EVERY tool. The probe db
   // holds one user, so any host-db fallback would resolve: this proves the
   // failure path itself, not just an empty host db.
-  const toolsFail = mcpServer.buildTools(store, async () => null, () => client.db(CONV_DB_NAME));
+  const toolsFail = mcpServer.buildTools(
+    store,
+    async () => null,
+    () => client.db(CONV_DB_NAME),
+  );
   const ctxFail = { tools: toolsFail, store };
   const calls = [
     ['search', { query: 'alpha' }],
@@ -396,7 +607,10 @@ test('MM-60 schema audit: no agent-visible schema string leaks env vars, paths o
       }
       return;
     }
-    if (Array.isArray(obj)) { obj.forEach((v, i) => walk(v, `${trail}[${i}]`)); return; }
+    if (Array.isArray(obj)) {
+      obj.forEach((v, i) => walk(v, `${trail}[${i}]`));
+      return;
+    }
     if (obj && typeof obj === 'object') {
       for (const [k, v] of Object.entries(obj)) walk(v, `${trail}.${k}`);
     }
@@ -415,7 +629,10 @@ test('teardown: drop mm_b55_eval, mm_b56_eval AND mm_b60_eval, print db list AFT
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
   ok(!dbsAfter.includes(DB_NAME), `${DB_NAME} must be gone after teardown`);
   ok(!dbsAfter.includes(CONV_DB_NAME), `${CONV_DB_NAME} must be gone after teardown`);
-  ok(!dbsAfter.includes(RESOLVE_PROBE_DB_NAME), `${RESOLVE_PROBE_DB_NAME} must be gone after teardown`);
+  ok(
+    !dbsAfter.includes(RESOLVE_PROBE_DB_NAME),
+    `${RESOLVE_PROBE_DB_NAME} must be gone after teardown`,
+  );
   await client.close();
 });
 

@@ -42,9 +42,19 @@ const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning', 'l
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg || ('values differ: ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b))); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(
+    a,
+    b,
+    msg || 'values differ: ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b),
+  );
+}
 
 // ── temp prompts-dir helper ──────────────────────────────────────────────────
 
@@ -57,7 +67,10 @@ function makePromptsDir(files) {
   return tmpDir;
 }
 function cleanupTmp() {
-  if (tmpDir) { fs.rmSync(tmpDir, { recursive: true, force: true }); tmpDir = null; }
+  if (tmpDir) {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    tmpDir = null;
+  }
 }
 function fullFiles(overrides) {
   const out = {};
@@ -81,7 +94,11 @@ test('loader: the shipped prompts/ dir loads and matches the frozen ADMIN_DEFAUL
   const loaded = defaultsMod.loadDefaults({ promptsDir: PROMPTS_DIR });
   eq(Object.keys(loaded).sort(), [...SLOTS].sort(), 'exactly the registered slots');
   for (const slot of SLOTS) {
-    eq(loaded[slot], defaultsMod.ADMIN_DEFAULT_PROMPTS[slot], `${slot}: shipped file matches module export`);
+    eq(
+      loaded[slot],
+      defaultsMod.ADMIN_DEFAULT_PROMPTS[slot],
+      `${slot}: shipped file matches module export`,
+    );
     ok(loaded[slot].length > 100, `${slot}: non-empty default text`);
   }
 });
@@ -103,18 +120,32 @@ test('loader: a missing file throws naming the file', () => {
   delete files['agent-improvement.txt'];
   const dir = makePromptsDir(files);
   let err = null;
-  try { defaultsMod.loadDefaults({ promptsDir: dir }); } catch (e) { err = e; }
+  try {
+    defaultsMod.loadDefaults({ promptsDir: dir });
+  } catch (e) {
+    err = e;
+  }
   ok(err, 'expected a throw on missing file');
-  ok(/agent-improvement\.txt/.test(err.message), `error names the missing file (got: ${err && err.message})`);
+  ok(
+    /agent-improvement\.txt/.test(err.message),
+    `error names the missing file (got: ${err && err.message})`,
+  );
   cleanupTmp();
 });
 
 test('loader: an empty file throws naming the file', () => {
   const dir = makePromptsDir(fullFiles({ 'personal-learning.txt': '   \n\n' }));
   let err = null;
-  try { defaultsMod.loadDefaults({ promptsDir: dir }); } catch (e) { err = e; }
+  try {
+    defaultsMod.loadDefaults({ promptsDir: dir });
+  } catch (e) {
+    err = e;
+  }
   ok(err, 'expected a throw on empty file');
-  ok(/personal-learning\.txt/.test(err.message), `error names the empty file (got: ${err && err.message})`);
+  ok(
+    /personal-learning\.txt/.test(err.message),
+    `error names the empty file (got: ${err && err.message})`,
+  );
   cleanupTmp();
 });
 
@@ -136,7 +167,11 @@ test('precedence: absent and empty/whitespace overrides fall through to the file
   const dir = makePromptsDir(fullFiles());
   const merged = defaultsMod.loadDefaults({
     promptsDir: dir,
-    overrides: { 'memory-extraction': '', 'agent-improvement': '   ', 'personal-learning': undefined },
+    overrides: {
+      'memory-extraction': '',
+      'agent-improvement': '   ',
+      'personal-learning': undefined,
+    },
   });
   for (const slot of SLOTS) {
     eq(merged[slot], `FILE DEFAULT FOR ${slot}`, `${slot}: empty/absent override falls to file`);
@@ -146,7 +181,9 @@ test('precedence: absent and empty/whitespace overrides fall through to the file
 
 // ── prompt-store integration: config overrides seed and resolve ─────────────
 
-let client, db, dbsBefore = [];
+let client,
+  db,
+  dbsBefore = [];
 
 test('connect to live Mongo and record db list BEFORE', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -185,7 +222,11 @@ test('prompt-store: with no config defaults the store seeds from the shipped fil
   const ps = promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME });
   await ps.init();
   const cur = await ps.getCurrentPrompt('be6-plain-user', 'personal-learning');
-  eq(cur.text, defaultsMod.ADMIN_DEFAULT_PROMPTS['personal-learning'], 'seeded text is the shipped file default');
+  eq(
+    cur.text,
+    defaultsMod.ADMIN_DEFAULT_PROMPTS['personal-learning'],
+    'seeded text is the shipped file default',
+  );
 });
 
 // ── teardown ─────────────────────────────────────────────────────────────────
@@ -194,7 +235,11 @@ test('teardown: drop mm_b44_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b44_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

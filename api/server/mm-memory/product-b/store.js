@@ -13,19 +13,19 @@
 // userId discipline (binding): every public method takes userId as its
 // mandatory first argument. Any operation without a non-empty string userId
 // throws before touching the database. There is no userId-less access path.
-"use strict";
+'use strict';
 
-const fs = require("fs");
-const path = require("path");
+const fs = require('fs');
+const path = require('path');
 
-const LEDGER_COLLECTION = "mm_ledger";
-const PAGE_COLLECTION = "mm_pages";
+const LEDGER_COLLECTION = 'mm_ledger';
+const PAGE_COLLECTION = 'mm_pages';
 // MM-92: append-only, timestamped per-run cost snapshots (admin cost
 // visibility). NOT a contract collection: no schema validation, reached via
 // the documented db() handle (the MM-68 semantic-leg pattern), never through
 // the restricted collection() hatch. Writers: product-b/cost-events.js
 // appendCostEvent (ingest-loop runPass, rebuild run).
-const COST_EVENTS_COLLECTION = "mm_cost_events";
+const COST_EVENTS_COLLECTION = 'mm_cost_events';
 
 // ── driver resolution (no npm installs; reuse an existing mongodb install) ──
 
@@ -36,12 +36,12 @@ const COST_EVENTS_COLLECTION = "mm_cost_events";
  */
 function resolveDriverPath() {
   if (process.env.MM_MONGO_DRIVER_PATH) return process.env.MM_MONGO_DRIVER_PATH;
-  const repoRoot = path.resolve(__dirname, "..", "..");
+  const repoRoot = path.resolve(__dirname, '..', '..');
   const candidates = [
-    "mongodb", // container: /app/node_modules via NODE_PATH
-    path.join(repoRoot, "mcp", "memory", "node_modules", "mongodb"),
-    path.join(repoRoot, "mcp", "memory-mcp", "node_modules", "mongodb"),
-    "/app/node_modules/mongodb",
+    'mongodb', // container: /app/node_modules via NODE_PATH
+    path.join(repoRoot, 'mcp', 'memory', 'node_modules', 'mongodb'),
+    path.join(repoRoot, 'mcp', 'memory-mcp', 'node_modules', 'mongodb'),
+    '/app/node_modules/mongodb',
   ];
   let lastErr;
   for (const c of candidates) {
@@ -53,8 +53,8 @@ function resolveDriverPath() {
     }
   }
   throw new Error(
-    "mongodb driver not found. Set MM_MONGO_DRIVER_PATH to the mongodb package path.\n" +
-    `Last error: ${lastErr && lastErr.message}`,
+    'mongodb driver not found. Set MM_MONGO_DRIVER_PATH to the mongodb package path.\n' +
+      `Last error: ${lastErr && lastErr.message}`,
   );
 }
 
@@ -64,7 +64,7 @@ function resolveDriverPath() {
 // implements the subset of draft 2020-12 the v1 schemas use. The schemas are
 // the normative artifact; this is validation, not a second schema.
 
-const CONTRACT_DIR = path.resolve(__dirname, "..", "contract", "v1");
+const CONTRACT_DIR = path.resolve(__dirname, '..', 'contract', 'v1');
 
 let validatorMod = null;
 let ledgerSchema = null;
@@ -77,16 +77,16 @@ let pageSchema = null;
 // (The suite stays owned by `node contract/v1/validate.js`.)
 function loadValidator() {
   if (validatorMod) return;
-  const vm = require("vm");
-  const file = path.join(CONTRACT_DIR, "validate.js");
-  const code = fs.readFileSync(file, "utf8") + "\nmodule.exports = { validate };\n";
+  const vm = require('vm');
+  const file = path.join(CONTRACT_DIR, 'validate.js');
+  const code = fs.readFileSync(file, 'utf8') + '\nmodule.exports = { validate };\n';
   const sandboxModule = { exports: {} };
   const sandbox = {
     module: sandboxModule,
     exports: sandboxModule.exports,
     require: (id) => {
-      if (id === "fs") return fs;
-      if (id === "path") return path;
+      if (id === 'fs') return fs;
+      if (id === 'path') return path;
       return require(id);
     },
     __dirname: CONTRACT_DIR,
@@ -96,20 +96,22 @@ function loadValidator() {
   };
   vm.runInNewContext(code, sandbox, { filename: file });
   validatorMod = sandboxModule.exports;
-  if (typeof validatorMod.validate !== "function") {
-    throw new Error("store: contract/v1/validate.js does not expose `validate`; the validator API changed");
+  if (typeof validatorMod.validate !== 'function') {
+    throw new Error(
+      'store: contract/v1/validate.js does not expose `validate`; the validator API changed',
+    );
   }
   ledgerSchema = JSON.parse(
-    fs.readFileSync(path.join(CONTRACT_DIR, "schemas", "ledger-row.schema.json"), "utf8"),
+    fs.readFileSync(path.join(CONTRACT_DIR, 'schemas', 'ledger-row.schema.json'), 'utf8'),
   );
   pageSchema = JSON.parse(
-    fs.readFileSync(path.join(CONTRACT_DIR, "schemas", "page-projection.schema.json"), "utf8"),
+    fs.readFileSync(path.join(CONTRACT_DIR, 'schemas', 'page-projection.schema.json'), 'utf8'),
   );
 }
 
 function schemaErrors(schema, value) {
   const errors = [];
-  validatorMod.validate(schema, value, schema, "", errors);
+  validatorMod.validate(schema, value, schema, '', errors);
   return errors;
 }
 
@@ -122,10 +124,10 @@ function checkLedgerRow(row) {
   loadValidator();
   const errors = schemaErrors(ledgerSchema, row);
   if (row && row.kind !== undefined && row.lesson !== undefined) {
-    errors.push("/kind: a row with `kind` MUST NOT carry `lesson` (disjoint classes, §5.1)");
+    errors.push('/kind: a row with `kind` MUST NOT carry `lesson` (disjoint classes, §5.1)');
   }
-  if (row && row.lifecycle === "tombstone" && !row.invalid_at) {
-    errors.push("/lifecycle: tombstone rows carry `invalid_at` (§5.1)");
+  if (row && row.lifecycle === 'tombstone' && !row.invalid_at) {
+    errors.push('/lifecycle: tombstone rows carry `invalid_at` (§5.1)');
   }
   return errors;
 }
@@ -139,10 +141,10 @@ function checkPage(page) {
 // ── scoping guard ───────────────────────────────────────────────────────────
 
 function requireUserId(userId) {
-  if (typeof userId !== "string" || userId.length === 0) {
+  if (typeof userId !== 'string' || userId.length === 0) {
     throw new Error(
-      "store: userId is mandatory as the first argument; " +
-      "a query without userId must never reach the database (mm-product-b §4).",
+      'store: userId is mandatory as the first argument; ' +
+        'a query without userId must never reach the database (mm-product-b §4).',
     );
   }
   return userId;
@@ -163,8 +165,8 @@ function requireUserId(userId) {
 function createStore(opts) {
   const options = opts || {};
   const dbName = options.dbName;
-  if (typeof dbName !== "string" || dbName.length === 0) {
-    throw new Error("store: dbName is required");
+  if (typeof dbName !== 'string' || dbName.length === 0) {
+    throw new Error('store: dbName is required');
   }
   const strict = options.strict !== false; // default true
   const injectedClient = options.mongoClient || null;
@@ -174,9 +176,7 @@ function createStore(opts) {
     if (injectedClient) return injectedClient;
     if (!ownedClient) {
       const { MongoClient } = require(resolveDriverPath());
-      ownedClient = new MongoClient(
-        options.connectionString || "mongodb://127.0.0.1:27017",
-      );
+      ownedClient = new MongoClient(options.connectionString || 'mongodb://127.0.0.1:27017');
     }
     return ownedClient;
   }
@@ -199,12 +199,12 @@ function createStore(opts) {
 
   async function connect() {
     const c = client();
-    if (!injectedClient && typeof c.connect === "function") await c.connect();
+    if (!injectedClient && typeof c.connect === 'function') await c.connect();
     return c;
   }
 
   async function close() {
-    if (ownedClient && typeof ownedClient.close === "function") {
+    if (ownedClient && typeof ownedClient.close === 'function') {
       await ownedClient.close();
       ownedClient = null;
     }
@@ -214,23 +214,23 @@ function createStore(opts) {
   async function init() {
     await connect();
     await ledger().createIndexes([
-      { key: { userId: 1, id: 1 }, name: "userId_id_unique", unique: true },
-      { key: { userId: 1, kind: 1 }, name: "userId_kind" },
-      { key: { userId: 1, lifecycle: 1 }, name: "userId_lifecycle" },
+      { key: { userId: 1, id: 1 }, name: 'userId_id_unique', unique: true },
+      { key: { userId: 1, kind: 1 }, name: 'userId_kind' },
+      { key: { userId: 1, lifecycle: 1 }, name: 'userId_lifecycle' },
       // m3 fix: page->rows link queries (GET /page, republish) filter on
       // entity.slug; this index makes them O(page rows) instead of a full
       // ledger scan.
-      { key: { userId: 1, "entity.slug": 1 }, name: "userId_entitySlug" },
+      { key: { userId: 1, 'entity.slug': 1 }, name: 'userId_entitySlug' },
     ]);
     await pages().createIndexes([
-      { key: { userId: 1, slug: 1 }, name: "userId_slug_unique", unique: true },
-      { key: { userId: 1, status: 1 }, name: "userId_status" },
-      { key: { userId: 1, lifecycle: 1 }, name: "userId_lifecycle_pages" },
+      { key: { userId: 1, slug: 1 }, name: 'userId_slug_unique', unique: true },
+      { key: { userId: 1, status: 1 }, name: 'userId_status' },
+      { key: { userId: 1, lifecycle: 1 }, name: 'userId_lifecycle_pages' },
     ]);
     // MM-92: cost snapshots are read by runKind/user and time-ordered.
     await costEvents().createIndexes([
-      { key: { runKind: 1, ts: -1 }, name: "runKind_ts" },
-      { key: { userId: 1, ts: -1 }, name: "userId_ts" },
+      { key: { runKind: 1, ts: -1 }, name: 'runKind_ts' },
+      { key: { userId: 1, ts: -1 }, name: 'userId_ts' },
     ]);
   }
 
@@ -268,14 +268,14 @@ function createStore(opts) {
    */
   async function appendRow(userId, row) {
     requireUserId(userId);
-    if (!row || typeof row !== "object") {
-      throw new Error("store: appendRow requires a row object");
+    if (!row || typeof row !== 'object') {
+      throw new Error('store: appendRow requires a row object');
     }
     if (strict) {
       const errors = checkLedgerRow(row);
       if (errors.length) {
         throw new Error(
-          `store: ledger row rejected by contract v1 (id=${row.id}): ${errors.join("; ")}`,
+          `store: ledger row rejected by contract v1 (id=${row.id}): ${errors.join('; ')}`,
         );
       }
     }
@@ -296,8 +296,8 @@ function createStore(opts) {
   /** getRow(userId, { id }) — null when absent. */
   async function getRow(userId, query) {
     requireUserId(userId);
-    if (!query || typeof query.id !== "string") {
-      throw new Error("store: getRow requires { id }");
+    if (!query || typeof query.id !== 'string') {
+      throw new Error('store: getRow requires { id }');
     }
     const doc = await ledger().findOne({ userId, id: query.id });
     return doc ? strip(doc) : null;
@@ -322,7 +322,7 @@ function createStore(opts) {
     if (f.lifecycle !== undefined) q.lifecycle = f.lifecycle;
     // m3 fix: entity.slug filter pushes the page->rows link into the query
     // (uses the userId_entitySlug index) instead of a full-ledger JS scan.
-    if (f.entitySlug !== undefined) q["entity.slug"] = f.entitySlug;
+    if (f.entitySlug !== undefined) q['entity.slug'] = f.entitySlug;
     if (f.since !== undefined) {
       q.$or = [{ date: { $gte: f.since } }, { valid_from: { $gte: f.since } }];
     }
@@ -338,23 +338,19 @@ function createStore(opts) {
    */
   async function upsertPage(userId, page) {
     requireUserId(userId);
-    if (!page || typeof page !== "object") {
-      throw new Error("store: upsertPage requires a page object");
+    if (!page || typeof page !== 'object') {
+      throw new Error('store: upsertPage requires a page object');
     }
     if (strict) {
       const errors = checkPage(page);
       if (errors.length) {
         throw new Error(
-          `store: page rejected by contract v1 (slug=${page.slug}): ${errors.join("; ")}`,
+          `store: page rejected by contract v1 (slug=${page.slug}): ${errors.join('; ')}`,
         );
       }
     }
     const doc = Object.assign({}, page, { userId });
-    await pages().replaceOne(
-      { userId, slug: page.slug },
-      doc,
-      { upsert: true },
-    );
+    await pages().replaceOne({ userId, slug: page.slug }, doc, { upsert: true });
     return doc;
   }
 
@@ -370,13 +366,13 @@ function createStore(opts) {
    */
   async function markPageUsed(userId, slug) {
     requireUserId(userId);
-    if (typeof slug !== "string" || slug.length === 0) {
-      throw new Error("store: markPageUsed requires a slug");
+    if (typeof slug !== 'string' || slug.length === 0) {
+      throw new Error('store: markPageUsed requires a slug');
     }
     const now = new Date().toISOString();
     const res = await pages().updateOne(
       { userId, slug },
-      { $set: { last_used: now, "front_matter.last_used": now } },
+      { $set: { last_used: now, 'front_matter.last_used': now } },
     );
     return res.matchedCount > 0;
   }
@@ -384,8 +380,8 @@ function createStore(opts) {
   /** getPage(userId, { slug }) — null when absent. */
   async function getPage(userId, query) {
     requireUserId(userId);
-    if (!query || typeof query.slug !== "string") {
-      throw new Error("store: getPage requires { slug }");
+    if (!query || typeof query.slug !== 'string') {
+      throw new Error('store: getPage requires { slug }');
     }
     const doc = await pages().findOne({ userId, slug: query.slug });
     return doc ? strip(doc) : null;
@@ -411,31 +407,30 @@ function createStore(opts) {
    */
   async function exportMarkdown(userId, opts) {
     requireUserId(userId);
-    const outDir = (opts && opts.outDir) || path.join(process.cwd(), "mm-export");
+    const outDir = (opts && opts.outDir) || path.join(process.cwd(), 'mm-export');
     fs.mkdirSync(outDir, { recursive: true });
     const all = await listPages(userId, {});
     const written = [];
     for (const page of all) {
-      const lines = ["---"];
+      const lines = ['---'];
       const fm = page.front_matter || {};
       for (const [k, v] of Object.entries(fm)) {
         if (v === null || v === undefined) continue;
-        lines.push(`${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+        lines.push(`${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
       }
-      lines.push("---", "");
-      lines.push(`# ${page.name || page.slug}`, "");
+      lines.push('---', '');
+      lines.push(`# ${page.name || page.slug}`, '');
       for (const fact of page.facts || []) {
-        const mark = fact.lifecycle && fact.lifecycle !== "confirmed"
-          ? ` (${fact.lifecycle})` : "";
+        const mark = fact.lifecycle && fact.lifecycle !== 'confirmed' ? ` (${fact.lifecycle})` : '';
         lines.push(`- ${fact.text}${mark}`);
       }
       const links = page.see_also || fm.links || [];
       if (links.length) {
-        lines.push("", "## Links", "");
-        for (const l of links) lines.push(`- ${l.type}: ${l.to}${l.why ? ` — ${l.why}` : ""}`);
+        lines.push('', '## Links', '');
+        for (const l of links) lines.push(`- ${l.type}: ${l.to}${l.why ? ` — ${l.why}` : ''}`);
       }
       const file = path.join(outDir, `${page.slug}.md`);
-      fs.writeFileSync(file, lines.join("\n") + "\n", "utf8");
+      fs.writeFileSync(file, lines.join('\n') + '\n', 'utf8');
       written.push(file);
     }
     return written;

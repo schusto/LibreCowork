@@ -1,7 +1,15 @@
 import React from 'react';
 import userEvent from '@testing-library/user-event';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { mmPage, mmAssumptions, mmResolve, mmPages, mmPageRelated, mmPageAliases, mmAliasRevoke } from '../api';
+import {
+  mmPage,
+  mmAssumptions,
+  mmResolve,
+  mmPages,
+  mmPageRelated,
+  mmPageAliases,
+  mmAliasRevoke,
+} from '../api';
 import DetailRegion from '../DetailRegion';
 
 jest.mock('../api', () => ({
@@ -520,9 +528,7 @@ describe('DetailRegion', () => {
       render(<DetailRegion page={page} onClose={jest.fn()} />);
       expect(await screen.findByTestId('mm-related-0')).toBeInTheDocument();
       expect(screen.getByTestId('mm-related-0')).toHaveTextContent('beta');
-      expect(
-        screen.getByTestId('mm-related-0').querySelector('button'),
-      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('mm-related-0').querySelector('button')).not.toBeInTheDocument();
     });
   });
 
@@ -537,7 +543,13 @@ describe('DetailRegion', () => {
       isAlias: true,
       aliasOf: 'beta',
       rows: [
-        { kind: 'alias', date: '2026-11-02', old: 'alpha', new: 'beta', why: 'same person, merged cluster' },
+        {
+          kind: 'alias',
+          date: '2026-11-02',
+          old: 'alpha',
+          new: 'beta',
+          why: 'same person, merged cluster',
+        },
       ],
     };
 
@@ -561,7 +573,9 @@ describe('DetailRegion', () => {
       );
 
       // canonical slug navigates via the MM-65 onNavigateToSlug pattern
-      await userEvent.click(screen.getByRole('button', { name: 'com_ui_mm_review_detail_alias_open_aria' }));
+      await userEvent.click(
+        screen.getByRole('button', { name: 'com_ui_mm_review_detail_alias_open_aria' }),
+      );
       expect(onNavigate).toHaveBeenCalledWith('beta');
     });
 
@@ -570,7 +584,9 @@ describe('DetailRegion', () => {
       render(<DetailRegion page={page} onClose={jest.fn()} />);
       expect(await screen.findByTestId('mm-alias-statement')).toBeInTheDocument();
       // no button anywhere in the alias statement area carrying the slug
-      expect(screen.queryByRole('button', { name: 'com_ui_mm_review_detail_alias_open_aria' })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'com_ui_mm_review_detail_alias_open_aria' }),
+      ).not.toBeInTheDocument();
     });
 
     it('is hidden when the page is not an alias', async () => {
@@ -596,14 +612,12 @@ describe('DetailRegion', () => {
       // Queue BEFORE render: call 1 = the initial per-slug load (still an
       // alias), call 2 = the post-revoke refetch (canonical === slug now, so
       // the section disappears once the refetch lands).
-      mockMmPageAliases
-        .mockResolvedValueOnce(aliasPayload)
-        .mockResolvedValueOnce({
-          slug: 'alpha',
-          canonical: 'alpha',
-          isAlias: false,
-          rows: [],
-        });
+      mockMmPageAliases.mockResolvedValueOnce(aliasPayload).mockResolvedValueOnce({
+        slug: 'alpha',
+        canonical: 'alpha',
+        isAlias: false,
+        rows: [],
+      });
       render(<DetailRegion page={page} onClose={jest.fn()} />);
       await screen.findByTestId('mm-alias-statement');
 
@@ -624,7 +638,9 @@ describe('DetailRegion', () => {
     /** 409 / network error: inline error message, no crash, section stays. */
     it('shows an inline error when the revoke fails', async () => {
       mockMmPageAliases.mockResolvedValue(aliasPayload);
-      mockMmAliasRevoke.mockRejectedValue(new Error('no live alias on this slug: nothing to revoke'));
+      mockMmAliasRevoke.mockRejectedValue(
+        new Error('no live alias on this slug: nothing to revoke'),
+      );
       render(<DetailRegion page={page} onClose={jest.fn()} />);
       await screen.findByTestId('mm-alias-statement');
 

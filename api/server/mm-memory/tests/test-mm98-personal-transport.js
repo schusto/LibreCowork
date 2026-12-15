@@ -87,9 +87,15 @@ async function fakeFetch(url, opts) {
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 let client, db, store, promptStore;
 let dbsBefore = [];
@@ -134,16 +140,23 @@ async function main() {
 
     ok(fetchCalls.length >= 1, 'the fake fetch was called through the real transport');
     const sentBody = fetchCalls[0].body;
-    ok(sentBody && sentBody.model === 'synthetic-personal-model',
-      'the transport sent the configured personal-tier model id');
+    ok(
+      sentBody && sentBody.model === 'synthetic-personal-model',
+      'the transport sent the configured personal-tier model id',
+    );
 
     eq(res.reasons.length, 0, `no reasons expected, got ${JSON.stringify(res.reasons)}`);
     eq(res.proposals.length, 1, 'the statement-shaped proposal survived the transport');
     const p = res.proposals[0];
-    ok(p && p.entity_hint && p.entity_hint.name === 'ledger verification workflow',
-      `entity_hint.name must equal the model subject, got ${JSON.stringify(p && p.entity_hint)}`);
-    eq(p.lesson, 'The user wants the ledger verified before any export is generated.',
-      'the statement became the proposal lesson');
+    ok(
+      p && p.entity_hint && p.entity_hint.name === 'ledger verification workflow',
+      `entity_hint.name must equal the model subject, got ${JSON.stringify(p && p.entity_hint)}`,
+    );
+    eq(
+      p.lesson,
+      'The user wants the ledger verified before any export is generated.',
+      'the statement became the proposal lesson',
+    );
     eq(p.quote, USER_QUOTE, 'the verbatim quote survived');
   });
 
@@ -163,10 +176,16 @@ async function main() {
     const lessonRows = rows.filter((r) => !r.kind); // lesson class only
     eq(lessonRows.length, 1, 'exactly one lesson row in the isolated ledger');
     const persisted = lessonRows[0];
-    eq(persisted.entity.name, 'ledger verification workflow',
-      'the persisted entity name is the model subject (was: malformed:no-subject before the fix)');
-    eq(persisted.lesson, 'The user wants the ledger verified before any export is generated.',
-      'the persisted lesson is the statement');
+    eq(
+      persisted.entity.name,
+      'ledger verification workflow',
+      'the persisted entity name is the model subject (was: malformed:no-subject before the fix)',
+    );
+    eq(
+      persisted.lesson,
+      'The user wants the ledger verified before any export is generated.',
+      'the persisted lesson is the statement',
+    );
     eq(persisted.quote, USER_QUOTE, 'the persisted quote is verbatim');
     eq(persisted.lifecycle, 'assumption', 'ingested rows start as assumptions');
   });
@@ -180,7 +199,11 @@ async function main() {
     await probe.connect();
     const dbsAfter = (await probe.db().admin().listDatabases()).databases.map((d) => d.name).sort();
     await probe.close();
-    eq(dbsAfter, dbsBefore.filter((n) => n !== DB_NAME), 'db list unchanged after teardown');
+    eq(
+      dbsAfter,
+      dbsBefore.filter((n) => n !== DB_NAME),
+      'db list unchanged after teardown',
+    );
     console.log(`DBS AFTER: ${JSON.stringify(dbsAfter)}`);
   });
 

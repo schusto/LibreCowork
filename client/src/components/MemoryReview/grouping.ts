@@ -27,7 +27,7 @@
  *     chunk-split along sorted order remains the hard guarantee, so the
  *     propagation quality only affects grouping coherence, never the size cap.
  */
-import type { MMGroupInput, MMRelatedEdge } from './api';
+import type { MMGroupInput, _MMRelatedEdge } from './api';
 
 // ── constants (wg-browser app.js: clamped 4..60, default 12) ────────────────
 
@@ -51,13 +51,71 @@ export function clampMaxMembers(value: number): number {
 // constant here (deterministic either way).
 
 const STOPWORDS = new Set([
-  'the', 'a', 'an', 'and', 'or', 'but', 'of', 'to', 'in', 'on', 'for', 'with',
-  'is', 'are', 'was', 'were', 'be', 'been', 'being', 'this', 'that', 'these',
-  'those', 'it', 'its', 'as', 'at', 'by', 'from', 'into', 'about', 'how',
-  'what', 'when', 'where', 'why', 'which', 'who', 'do', 'does', 'did', 'can',
-  'will', 'would', 'should', 'could', 'not', 'no', 'yes', 'if', 'then', 'than',
-  'so', 'we', 'you', 'i', 'he', 'she', 'they', 'them', 'his', 'her', 'our',
-  'your', 'their',
+  'the',
+  'a',
+  'an',
+  'and',
+  'or',
+  'but',
+  'of',
+  'to',
+  'in',
+  'on',
+  'for',
+  'with',
+  'is',
+  'are',
+  'was',
+  'were',
+  'be',
+  'been',
+  'being',
+  'this',
+  'that',
+  'these',
+  'those',
+  'it',
+  'its',
+  'as',
+  'at',
+  'by',
+  'from',
+  'into',
+  'about',
+  'how',
+  'what',
+  'when',
+  'where',
+  'why',
+  'which',
+  'who',
+  'do',
+  'does',
+  'did',
+  'can',
+  'will',
+  'would',
+  'should',
+  'could',
+  'not',
+  'no',
+  'yes',
+  'if',
+  'then',
+  'than',
+  'so',
+  'we',
+  'you',
+  'i',
+  'he',
+  'she',
+  'they',
+  'them',
+  'his',
+  'her',
+  'our',
+  'your',
+  'their',
 ]);
 const MIN_TOKEN_LENGTH = 3;
 
@@ -170,10 +228,7 @@ function buildAdjacency(pages: MMGroupInput[]): Map<string, Map<string, number>>
 /** Pure union-find over an explicit edge list; returns the component name
  *  (lexicographically smallest member) of the component containing `slug`.
  *  Exported for tests; groupPages uses the internal path. */
-export function componentKey(
-  slugs: string[],
-  edges: Array<{ from: string; to: string }>,
-): string {
+export function componentKey(slugs: string[], edges: Array<{ from: string; to: string }>): string {
   const parent = new Map<string, string>();
   const find = (x: string): string => {
     if (!parent.has(x)) parent.set(x, x);
@@ -271,10 +326,7 @@ function subdivide(
  *  Zero-degree pages (no component edge to any displayed slug) form ONE
  *  explicit "unlinked" group pinned last. Oversized components are subdivided
  *  deterministically; the hard guarantee holds for every input. */
-export function groupByGraph(
-  pages: MMGroupInput[],
-  maxMembersRaw: number,
-): MMGroup[] {
+export function groupByGraph(pages: MMGroupInput[], maxMembersRaw: number): MMGroup[] {
   const maxMembers = clampMaxMembers(maxMembersRaw);
   const bySlug = new Map(pages.map((p) => [p.slug, p]));
   const adj = buildAdjacency(pages);
@@ -319,7 +371,7 @@ export function groupByGraph(
   }
   const named = [...comps.values()]
     .map((ms) => ({ ms, min: [...ms].sort()[0] }))
-    .sort((a, b) => (a.min < b.min ? -1 : a.min > b.min ? 1 : 0));
+    .sort((a, b) => (a.min < b.min ? -1 : a.min > b.min ? 1 : 0)); // eslint-disable-line no-nested-ternary
 
   const groups: MMGroup[] = [];
   for (const { ms, min } of named) {

@@ -57,7 +57,9 @@ const PASTE = (() => {
   const lines = [];
   for (let i = 0; i < 200; i++) {
     lines.push(`erik@host:/srv/app$ docker logs --tail 20 cowork-api-${i}`);
-    lines.push(`{"level":"info","ts":"2026-12-15T19:4${i % 6}:00.000Z","msg":"request handled","route":"/api/${i}","status":200,"dur_ms":${i % 97}}`);
+    lines.push(
+      `{"level":"info","ts":"2026-12-15T19:4${i % 6}:00.000Z","msg":"request handled","route":"/api/${i}","status":200,"dur_ms":${i % 97}}`,
+    );
     lines.push(`npm warn deprecated inflight@1.0.6: ${'x'.repeat(40)}${i}`);
   }
   return lines.join('\n');
@@ -75,11 +77,26 @@ const ts = (mins) => new Date(T0.getTime() + mins * 60000);
 function turnsWithPaste() {
   return [
     { role: 'user', content: REAL_TURNS[0], createdAt: ts(0), conversationId: CONV },
-    { role: 'agent', content: 'Understood. I will verify before claiming.', createdAt: ts(1), conversationId: CONV },
+    {
+      role: 'agent',
+      content: 'Understood. I will verify before claiming.',
+      createdAt: ts(1),
+      conversationId: CONV,
+    },
     { role: 'user', content: PASTE, createdAt: ts(2), conversationId: CONV },
-    { role: 'agent', content: 'The log shows the ingest completed normally.', createdAt: ts(3), conversationId: CONV },
+    {
+      role: 'agent',
+      content: 'The log shows the ingest completed normally.',
+      createdAt: ts(3),
+      conversationId: CONV,
+    },
     { role: 'user', content: REAL_TURNS[1], createdAt: ts(4), conversationId: CONV },
-    { role: 'agent', content: 'Noted: never against the live database.', createdAt: ts(5), conversationId: CONV },
+    {
+      role: 'agent',
+      content: 'Noted: never against the live database.',
+      createdAt: ts(5),
+      conversationId: CONV,
+    },
     { role: 'user', content: REAL_TURNS[2], createdAt: ts(6), conversationId: CONV },
   ];
 }
@@ -100,9 +117,15 @@ function recordingLayer(verdictFor) {
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 let client, promptStore;
 let dbsBefore = [];
@@ -118,21 +141,36 @@ async function main() {
     await client.db(DB_NAME).dropDatabase();
     promptStore = promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME });
     await promptStore.init();
-    ok(PASTE.length > 40000 && PASTE.length < 60000, `paste fixture is ~50k chars (got ${PASTE.length})`);
+    ok(
+      PASTE.length > 40000 && PASTE.length < 60000,
+      `paste fixture is ~50k chars (got ${PASTE.length})`,
+    );
   });
 
   // ── 1. extraction pass (ingest.js proposeLessons) ─────────────────────────
   test('(1a) proposeLessons: shaped input is under the cap and the paste is marked', async () => {
     const { createIngestAdapter } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
-    const adapter = createIngestAdapter({ mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME });
+    const adapter = createIngestAdapter({
+      mongoClient: client,
+      dbName: DB_NAME,
+      stateDbName: DB_NAME,
+    });
     const layer = recordingLayer(() => ({ verdict: 'ok', proposals: [] }));
-    const out = await adapter.proposeLessons({ modelLayer: layer, userId: USER, conversations: turnsWithPaste() });
+    const out = await adapter.proposeLessons({
+      modelLayer: layer,
+      userId: USER,
+      conversations: turnsWithPaste(),
+    });
     eq(out.length, 1, `conversation NOT skipped (got ${out.length} batches)`);
     const input = layer.calls[0].input;
-    ok(input.length < 2000,
-      `shaped input must be small, not dominated by the paste (got ${input.length} chars)`);
-    ok(input.includes(PASTE_MARKER),
-      `the paste must be replaced by the omission marker in the shaped input (got:\n${input.slice(0, 400)}...)`);
+    ok(
+      input.length < 2000,
+      `shaped input must be small, not dominated by the paste (got ${input.length} chars)`,
+    );
+    ok(
+      input.includes(PASTE_MARKER),
+      `the paste must be replaced by the omission marker in the shaped input (got:\n${input.slice(0, 400)}...)`,
+    );
     for (const t of REAL_TURNS) {
       ok(input.includes(t), `real user turn survived shaping: "${t}"`);
     }
@@ -140,21 +178,38 @@ async function main() {
 
   test('(1b) proposeLessons: batch turns carry the marker instead of the paste', async () => {
     const { createIngestAdapter } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
-    const adapter = createIngestAdapter({ mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME });
+    const adapter = createIngestAdapter({
+      mongoClient: client,
+      dbName: DB_NAME,
+      stateDbName: DB_NAME,
+    });
     const layer = recordingLayer(() => ({ verdict: 'ok', proposals: [] }));
-    const out = await adapter.proposeLessons({ modelLayer: layer, userId: USER, conversations: turnsWithPaste() });
+    const out = await adapter.proposeLessons({
+      modelLayer: layer,
+      userId: USER,
+      conversations: turnsWithPaste(),
+    });
     const pasteTurn = out[0].batch.turns.find((t) => t.text.includes(PASTE_MARKER));
     ok(pasteTurn, 'batch turn for the paste carries the omission marker');
-    ok(pasteTurn.text === `${PASTE_MARKER} ${PASTE.length} chars, omitted]`,
-      `marker carries the original char count (got "${pasteTurn.text}")`);
+    ok(
+      pasteTurn.text === `${PASTE_MARKER} ${PASTE.length} chars, omitted]`,
+      `marker carries the original char count (got "${pasteTurn.text}")`,
+    );
     for (const t of REAL_TURNS) {
-      ok(out[0].batch.turns.some((bt) => bt.text.includes(t)), `real turn kept in batch: "${t}"`);
+      ok(
+        out[0].batch.turns.some((bt) => bt.text.includes(t)),
+        `real turn kept in batch: "${t}"`,
+      );
     }
   });
 
   test('(1c) signal filter counts CLEANED text: 3 real sentences amid a 75k paste still qualify', async () => {
     const { createIngestAdapter } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
-    const adapter = createIngestAdapter({ mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME });
+    const adapter = createIngestAdapter({
+      mongoClient: client,
+      dbName: DB_NAME,
+      stateDbName: DB_NAME,
+    });
     // 75k of paste: cleaned user chars are only the 3 real turns (~140 chars),
     // above MIN_USER_CHARS=60; raw counting would pass too, so ALSO pin that
     // the helper measures cleaned text directly.
@@ -166,7 +221,11 @@ async function main() {
       { role: 'user', content: REAL_TURNS[2], createdAt: ts(3), conversationId: 'c-clean' },
     ];
     const layer = recordingLayer(() => ({ verdict: 'ok', proposals: [] }));
-    const out = await adapter.proposeLessons({ modelLayer: layer, userId: USER, conversations: turns });
+    const out = await adapter.proposeLessons({
+      modelLayer: layer,
+      userId: USER,
+      conversations: turns,
+    });
     eq(out.length, 1, 'conversation with 3 real sentences amid a 75k paste is NOT skipped');
     // Direct helper check: cleaned chars, not raw.
     const cleaned = adapter._signalFilter(turns);
@@ -180,14 +239,32 @@ async function main() {
 
   test('(1d) TOOL_HEAVY_RATIO gate still skips a tool-heavy conversation (additive)', async () => {
     const { createIngestAdapter } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
-    const adapter = createIngestAdapter({ mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME });
+    const adapter = createIngestAdapter({
+      mongoClient: client,
+      dbName: DB_NAME,
+      stateDbName: DB_NAME,
+    });
     const turns = [];
     for (let i = 0; i < 3; i++) {
-      turns.push({ role: 'user', content: REAL_TURNS[i], createdAt: ts(i), conversationId: 'c-tool' });
-      turns.push({ role: 'agent', content: `{"result":"raw json tool output ${i}","ok":true}`, createdAt: ts(i + 10), conversationId: 'c-tool' });
+      turns.push({
+        role: 'user',
+        content: REAL_TURNS[i],
+        createdAt: ts(i),
+        conversationId: 'c-tool',
+      });
+      turns.push({
+        role: 'agent',
+        content: `{"result":"raw json tool output ${i}","ok":true}`,
+        createdAt: ts(i + 10),
+        conversationId: 'c-tool',
+      });
     }
     const layer = recordingLayer(() => ({ verdict: 'ok', proposals: [] }));
-    const out = await adapter.proposeLessons({ modelLayer: layer, userId: USER, conversations: turns });
+    const out = await adapter.proposeLessons({
+      modelLayer: layer,
+      userId: USER,
+      conversations: turns,
+    });
     eq(out.length, 0, 'tool-heavy conversation still skipped by the whole-conversation gate');
     eq(layer.calls.length, 0, 'no model call for a skipped conversation');
   });
@@ -195,26 +272,49 @@ async function main() {
   // ── 2. hard per-turn cap, configurable ────────────────────────────────────
   test('(2) per-turn cap: an oversized NON-paste turn is truncated with the marker; cap is configurable', async () => {
     const { createIngestAdapter } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
-    const longProse = ('the deployment runs inside the container and never on the host. ').repeat(1000); // ~76k chars, no paste signal
+    const longProse = 'the deployment runs inside the container and never on the host. '.repeat(
+      1000,
+    ); // ~76k chars, no paste signal
     const turns = [
       { role: 'user', content: REAL_TURNS[0], createdAt: ts(0), conversationId: 'c-cap' },
       { role: 'user', content: longProse, createdAt: ts(1), conversationId: 'c-cap' },
       { role: 'user', content: REAL_TURNS[2], createdAt: ts(2), conversationId: 'c-cap' },
     ];
     const layer = recordingLayer(() => ({ verdict: 'ok', proposals: [] }));
-    const adapter = createIngestAdapter({ mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME });
-    const out = await adapter.proposeLessons({ modelLayer: layer, userId: USER, conversations: turns });
+    const adapter = createIngestAdapter({
+      mongoClient: client,
+      dbName: DB_NAME,
+      stateDbName: DB_NAME,
+    });
+    const out = await adapter.proposeLessons({
+      modelLayer: layer,
+      userId: USER,
+      conversations: turns,
+    });
     eq(out.length, 1, 'capped conversation still qualifies');
     const cappedTurn = out[0].batch.turns.find((t) => t.text.startsWith('[turn truncated:'));
-    ok(cappedTurn, `oversized turn is capped with the truncation marker (got turn lengths: ${out[0].batch.turns.map((t) => t.text.length).join(',')})`);
-    ok(cappedTurn.text.includes(`${longProse.length} chars, omitted`), 'marker carries the original length');
+    ok(
+      cappedTurn,
+      `oversized turn is capped with the truncation marker (got turn lengths: ${out[0].batch.turns.map((t) => t.text.length).join(',')})`,
+    );
+    ok(
+      cappedTurn.text.includes(`${longProse.length} chars, omitted`),
+      'marker carries the original length',
+    );
     // The cap is PER TURN: the capped turn contributes marker + cap chars;
     // the transcript as a whole stays bounded by turns x cap, not by the paste.
-    ok(layer.calls[0].input.length < 8400,
-      `shaped input bounded by the per-turn cap (got ${layer.calls[0].input.length} chars)`);
+    ok(
+      layer.calls[0].input.length < 8400,
+      `shaped input bounded by the per-turn cap (got ${layer.calls[0].input.length} chars)`,
+    );
 
     // Configurable: a small cap changes the outcome for a medium turn.
-    const adapter2 = createIngestAdapter({ mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME, maxTurnChars: 200 });
+    const adapter2 = createIngestAdapter({
+      mongoClient: client,
+      dbName: DB_NAME,
+      stateDbName: DB_NAME,
+      maxTurnChars: 200,
+    });
     const medium = 'x'.repeat(500); // below default cap, above configured 200
     const turns2 = [
       { role: 'user', content: REAL_TURNS[0], createdAt: ts(0), conversationId: 'c-cap2' },
@@ -224,7 +324,10 @@ async function main() {
     const layer2 = recordingLayer(() => ({ verdict: 'ok', proposals: [] }));
     await adapter2.proposeLessons({ modelLayer: layer2, userId: USER, conversations: turns2 });
     ok(layer2.calls[0].input.includes('[turn truncated:'), 'maxTurnChars option takes effect');
-    ok(!layer2.calls[0].input.includes(medium), 'oversized content is not in the input under the configured cap');
+    ok(
+      !layer2.calls[0].input.includes(medium),
+      'oversized content is not in the input under the configured cap',
+    );
   });
 
   // ── 3. personal pass (ingest-passes.js) ────────────���──────────────────────
@@ -233,19 +336,31 @@ async function main() {
     const quote = REAL_TURNS[1]; // 15-200 chars: passes the quote gate
     const layer = recordingLayer(() => ({
       verdict: 'ok',
-      proposals: [{
-        statement: 'The nightly ingest must never run against the live database.',
-        quote,
-        subject: 'ingest safety rule',
-        scope: 'person',
-      }],
+      proposals: [
+        {
+          statement: 'The nightly ingest must never run against the live database.',
+          quote,
+          subject: 'ingest safety rule',
+          scope: 'person',
+        },
+      ],
     }));
-    const res = await pass.run({ userId: USER, conversationId: CONV, turns: turnsWithPaste(), modelLayer: layer });
+    const res = await pass.run({
+      userId: USER,
+      conversationId: CONV,
+      turns: turnsWithPaste(),
+      modelLayer: layer,
+    });
     const input = layer.calls[0].input;
-    ok(input.includes(PASTE_MARKER),
-      `personal-pass transcript must mark the paste (got input tail:\n${input.slice(-600)})`);
+    ok(
+      input.includes(PASTE_MARKER),
+      `personal-pass transcript must mark the paste (got input tail:\n${input.slice(-600)})`,
+    );
     ok(!input.includes('docker logs'), 'raw paste content must not reach the model');
-    ok(input.length < 20000, `personal-pass input not dominated by the paste (got ${input.length} chars)`);
+    ok(
+      input.length < 20000,
+      `personal-pass input not dominated by the paste (got ${input.length} chars)`,
+    );
     for (const t of REAL_TURNS) {
       ok(input.includes(t), `real user turn survived in personal transcript: "${t}"`);
     }
@@ -259,7 +374,8 @@ async function main() {
     const medium = 'y'.repeat(400);
     const layer = recordingLayer(() => ({ verdict: 'ok', proposals: [] }));
     await pass.run({
-      userId: USER, conversationId: CONV,
+      userId: USER,
+      conversationId: CONV,
       turns: [
         { role: 'user', content: REAL_TURNS[0], createdAt: ts(0), conversationId: CONV },
         { role: 'user', content: medium, createdAt: ts(1), conversationId: CONV },
@@ -278,7 +394,11 @@ async function main() {
     await probe.connect();
     const dbsAfter = (await probe.db().admin().listDatabases()).databases.map((d) => d.name).sort();
     await probe.close();
-    eq(dbsAfter, dbsBefore.filter((n) => n !== DB_NAME), 'db list unchanged after teardown');
+    eq(
+      dbsAfter,
+      dbsBefore.filter((n) => n !== DB_NAME),
+      'db list unchanged after teardown',
+    );
     console.log(`DBS AFTER: ${JSON.stringify(dbsAfter)}`);
   });
 

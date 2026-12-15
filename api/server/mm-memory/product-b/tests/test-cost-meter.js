@@ -25,19 +25,31 @@ const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
 let passed = 0;
 let failed = 0;
 
-function ok(name) { passed++; console.log('ok  ', name); }
-function fail(name, err) { failed++; console.log('FAIL', name, '-', err.message); }
+function ok(name) {
+  passed++;
+  console.log('ok  ', name);
+}
+function fail(name, err) {
+  failed++;
+  console.log('FAIL', name, '-', err.message);
+}
 
 async function run(name, fn) {
-  try { await fn(); ok(name); }
-  catch (e) { fail(name, e); }
+  try {
+    await fn();
+    ok(name);
+  } catch (e) {
+    fail(name, e);
+  }
 }
 
 async function main() {
   const { MongoClient } = require(process.env.MM_MONGO_DRIVER_PATH || 'mongodb');
   const preClient = new MongoClient(URI);
   await preClient.connect();
-  const dbsBefore = (await preClient.db().admin().listDatabases()).databases.map(d => d.name).sort();
+  const dbsBefore = (await preClient.db().admin().listDatabases()).databases
+    .map((d) => d.name)
+    .sort();
   console.log('DBS BEFORE:', JSON.stringify(dbsBefore));
   await preClient.close();
 
@@ -60,7 +72,12 @@ async function main() {
 
   await run('meter: records calls with usage per phase and user', async () => {
     const layer = createModelLayer({
-      transport: { call: async () => ({ verdict: { verdict: 'ok', proposals: [] }, usage: { input_tokens: 100, output_tokens: 50 } }) },
+      transport: {
+        call: async () => ({
+          verdict: { verdict: 'ok', proposals: [] },
+          usage: { input_tokens: 100, output_tokens: 50 },
+        }),
+      },
       tiers: { extractionModel: 'test-model' },
     });
     await layer.call('extraction', { input: 'x'.repeat(100), userId: 'user-a' });
@@ -76,7 +93,12 @@ async function main() {
 
   await run('meter: resetRun clears all counters', async () => {
     const layer = createModelLayer({
-      transport: { call: async () => ({ verdict: { verdict: 'ok' }, usage: { input_tokens: 10, output_tokens: 5 } }) },
+      transport: {
+        call: async () => ({
+          verdict: { verdict: 'ok' },
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+      },
       tiers: { extractionModel: 'test-model' },
     });
     await layer.call('extraction', { input: 'z'.repeat(100), userId: 'u' });
@@ -91,7 +113,12 @@ async function main() {
     let callCount = 0;
     const cacheStore = new Map();
     const layer = createModelLayer({
-      transport: { call: async () => { callCount++; return { verdict: { verdict: 'ok' }, usage: { input_tokens: 10, output_tokens: 5 } }; } },
+      transport: {
+        call: async () => {
+          callCount++;
+          return { verdict: { verdict: 'ok' }, usage: { input_tokens: 10, output_tokens: 5 } };
+        },
+      },
       tiers: { extractionModel: 'test-model' },
       cache: { get: async (k) => cacheStore.get(k), set: async (k, v) => cacheStore.set(k, v) },
     });
@@ -138,7 +165,13 @@ async function main() {
         facts: [{ text: 'fact ' + i }],
         sources: 1,
         fact_count: 1,
-        front_matter: { type: 'project', updated: '2026-12-01T00:00:00Z', status: 'confirmed', applies_when: '', keywords: [] },
+        front_matter: {
+          type: 'project',
+          updated: '2026-12-01T00:00:00Z',
+          status: 'confirmed',
+          applies_when: '',
+          keywords: [],
+        },
         lifecycle: 'confirmed',
         status: 'active',
       });
@@ -191,7 +224,7 @@ async function main() {
     const c = new MongoClient(URI);
     await c.connect();
     await c.db(DB_NAME).dropDatabase();
-    const dbsAfter = (await c.db().admin().listDatabases()).databases.map(d => d.name).sort();
+    const dbsAfter = (await c.db().admin().listDatabases()).databases.map((d) => d.name).sort();
     console.log('DBS AFTER: ', JSON.stringify(dbsAfter));
     assert.deepStrictEqual(dbsAfter, dbsBefore, 'db list should be unchanged');
     console.log('DROP CONFIRMED:', DB_NAME, 'dropped.');
@@ -202,4 +235,7 @@ async function main() {
   process.exit(failed > 0 ? 1 : 0);
 }
 
-main().catch((e) => { console.error('test failed:', e.message); process.exit(1); });
+main().catch((e) => {
+  console.error('test failed:', e.message);
+  process.exit(1);
+});

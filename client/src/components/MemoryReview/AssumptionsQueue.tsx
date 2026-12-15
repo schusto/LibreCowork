@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { TooltipAnchor } from '@librechat/client';
 import { CircleHelp } from 'lucide-react';
+import { TooltipAnchor } from '@librechat/client';
 import { mmAssumptions, MMAssumption } from './api';
 import { useLocalize } from '~/hooks';
 

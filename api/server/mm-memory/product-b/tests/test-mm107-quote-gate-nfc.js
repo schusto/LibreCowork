@@ -20,22 +20,47 @@ const assert = require('assert');
 const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const { _userQuoteOk } = require(path.join(PRODUCT_B_DIR, 'ingest-passes.js'));
 
-let passed = 0, failed = 0;
+let passed = 0,
+  failed = 0;
 async function test(name, fn) {
-  try { await fn(); passed++; console.log(`ok   ${name}`); }
-  catch (e) { failed++; console.log(`FAIL ${name}: ${e.message}`); }
+  try {
+    await fn();
+    passed++;
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${e.message}`);
+  }
 }
 
 // Unicode forms of the same phrase. 'f\u00f6r f\u00e4lten' = "för fälten".
-const NFD = 'a\u0308';   // a + combining diaeresis
-const NFC = '\u00e4';    // precomposed ä
+const NFD = 'a\u0308'; // a + combining diaeresis
+const NFC = '\u00e4'; // precomposed ä
 assert.notStrictEqual(NFD, NFC, 'fixtures really differ as raw strings');
 assert.strictEqual(NFD.normalize('NFC'), NFC, 'fixtures are equal under NFC');
 
-const TURN_NFD = 'jag har jobbat med ' + NFD + 'lagen i twa' + '\u0308' + 'lvue' + '\u030a' + 'r och det ' + '\u00e4' + 'r viktigt';
-const TURN_NFC = 'jag har jobbat med ' + NFC + 'lagen i tva' + '\u0308' + 'lvue' + '\u030a' + 'r och det ' + '\u00e4' + 'r viktigt';
-const QUOTE_NFC = 'jag har jobbat med ' + NFC + 'lagen';   // model re-emits precomposed (NFC)
-const QUOTE_NFD = 'jag har jobbat med ' + NFD + 'lagen';   // model re-emits decomposed (NFD)
+const TURN_NFD =
+  'jag har jobbat med ' +
+  NFD +
+  'lagen i twa' +
+  '\u0308' +
+  'lvue' +
+  '\u030a' +
+  'r och det ' +
+  '\u00e4' +
+  'r viktigt';
+const TURN_NFC =
+  'jag har jobbat med ' +
+  NFC +
+  'lagen i tva' +
+  '\u0308' +
+  'lvue' +
+  '\u030a' +
+  'r och det ' +
+  '\u00e4' +
+  'r viktigt';
+const QUOTE_NFC = 'jag har jobbat med ' + NFC + 'lagen'; // model re-emits precomposed (NFC)
+const QUOTE_NFD = 'jag har jobbat med ' + NFD + 'lagen'; // model re-emits decomposed (NFD)
 
 (async () => {
   await test('MM-107: NFD turn content + NFC quote passes the gate', () => {
@@ -55,10 +80,7 @@ const QUOTE_NFD = 'jag har jobbat med ' + NFD + 'lagen';   // model re-emits dec
   });
 
   await test('MM-107: control — same-form quote still passes', () => {
-    assert.strictEqual(
-      _userQuoteOk(QUOTE_NFC, [{ role: 'user', content: TURN_NFC }]),
-      true,
-    );
+    assert.strictEqual(_userQuoteOk(QUOTE_NFC, [{ role: 'user', content: TURN_NFC }]), true);
   });
 
   await test('MM-107: control — a quote the user never said still fails', () => {
@@ -71,4 +93,7 @@ const QUOTE_NFD = 'jag har jobbat med ' + NFD + 'lagen';   // model re-emits dec
 
   console.log('\n' + (passed + failed) + ' tests: ' + passed + ' ok, ' + failed + ' failed.');
   process.exit(failed ? 1 : 0);
-})().catch((e) => { console.error('SUITE ERROR:', e); process.exit(1); });
+})().catch((e) => {
+  console.error('SUITE ERROR:', e);
+  process.exit(1);
+});

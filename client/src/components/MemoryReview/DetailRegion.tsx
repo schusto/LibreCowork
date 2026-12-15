@@ -294,7 +294,11 @@ export default function DetailRegion({
   const refileSuggestionsFor = useCallback(
     // MM-54: widened to any seed source (assumption or ledger row); only
     // .text/.statement/.subject are read, so MMRow seeds work unchanged.
-    (a: { text?: string; statement?: string; subject?: string }): Array<{
+    (a: {
+      text?: string;
+      statement?: string;
+      subject?: string;
+    }): Array<{
       subject: string;
       current: boolean;
     }> => {
@@ -477,7 +481,7 @@ export default function DetailRegion({
             {localize('com_ui_mm_review_detail_load_failed')}
           </p>
           {error && <p className="text-text-secondary mt-1 text-xs">{error}</p>}
-          <Button size="sm" variant="outline" className="border-border-medium mt-2" onClick={load}>
+          <Button size="sm" variant="outline" className="mt-2" onClick={load}>
             {localize('com_ui_mm_review_retry')}
           </Button>
         </div>
@@ -611,7 +615,7 @@ export default function DetailRegion({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-border-medium"
+                      className=""
                       disabled={busy}
                       data-testid={`mm-confirm-${key}`}
                       onClick={() => act(a, 'confirm', quote ? { quote } : undefined)}
@@ -621,7 +625,7 @@ export default function DetailRegion({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-border-medium"
+                      className=""
                       disabled={busy}
                       data-testid={`mm-reject-${key}`}
                       onClick={() => patchUi(key, { confirmingReject: !cardUi.confirmingReject })}
@@ -631,7 +635,7 @@ export default function DetailRegion({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-border-medium"
+                      className=""
                       disabled={busy}
                       data-testid={`mm-correct-${key}`}
                       // MM-52: open the editor pre-filled with the current
@@ -649,7 +653,7 @@ export default function DetailRegion({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-border-medium"
+                      className=""
                       disabled={busy}
                       data-testid={`mm-refile-${key}`}
                       // MM-52: opening the panel also opens the ranked
@@ -866,7 +870,7 @@ export default function DetailRegion({
                               >
                                 <span className="text-text-primary truncate">{sug.subject}</span>
                                 {sug.current && (
-                                  <span className="text-text-secondary shrink-0 text-[10px] uppercase">
+                                  <span className="text-text-secondary text-3xs shrink-0 uppercase">
                                     {localize('com_ui_mm_review_detail_refile_suggestion_current')}
                                   </span>
                                 )}
@@ -975,7 +979,7 @@ export default function DetailRegion({
                             <Button
                               size="sm"
                               variant="outline"
-                              className="border-border-medium"
+                              className=""
                               disabled={busy}
                               data-testid={`mm-row-reject-${r.id}`}
                               onClick={() =>
@@ -987,7 +991,7 @@ export default function DetailRegion({
                             <Button
                               size="sm"
                               variant="outline"
-                              className="border-border-medium"
+                              className=""
                               disabled={busy}
                               data-testid={`mm-row-supersede-${r.id}`}
                               onClick={() =>
@@ -1002,7 +1006,7 @@ export default function DetailRegion({
                             <Button
                               size="sm"
                               variant="outline"
-                              className="border-border-medium"
+                              className=""
                               disabled={busy}
                               data-testid={`mm-row-move-${r.id}`}
                               onClick={() =>
@@ -1143,7 +1147,10 @@ export default function DetailRegion({
                                   aria-controls={'mm-row-move-suggestions-' + r.id}
                                   aria-activedescendant={
                                     rowUi.refileListOpen && (rowUi.refileHighlight ?? -1) >= 0
-                                      ? 'mm-row-move-suggestion-' + r.id + '-' + rowUi.refileHighlight
+                                      ? 'mm-row-move-suggestion-' +
+                                        r.id +
+                                        '-' +
+                                        rowUi.refileHighlight
                                       : undefined
                                   }
                                   value={rowUi.refileSubject ?? ''}
@@ -1153,7 +1160,10 @@ export default function DetailRegion({
                                     if (e.key === 'Escape') {
                                       if (rowUi.refileListOpen) {
                                         e.stopPropagation();
-                                        patchUi(key, { refileListOpen: false, refileHighlight: -1 });
+                                        patchUi(key, {
+                                          refileListOpen: false,
+                                          refileHighlight: -1,
+                                        });
                                       }
                                       return;
                                     }
@@ -1214,7 +1224,7 @@ export default function DetailRegion({
                                           {sug.subject}
                                         </span>
                                         {sug.current && (
-                                          <span className="text-text-secondary shrink-0 text-[10px] uppercase">
+                                          <span className="text-text-secondary text-3xs shrink-0 uppercase">
                                             {localize(
                                               'com_ui_mm_review_detail_refile_suggestion_current',
                                             )}
@@ -1224,7 +1234,9 @@ export default function DetailRegion({
                                     ))}
                                     {moveList.length === 0 && (
                                       <li className="text-text-secondary px-1.5 py-1 text-xs">
-                                        {localize('com_ui_mm_review_detail_refile_suggestion_empty')}
+                                        {localize(
+                                          'com_ui_mm_review_detail_refile_suggestion_empty',
+                                        )}
                                       </li>
                                     )}
                                   </ul>
@@ -1232,7 +1244,9 @@ export default function DetailRegion({
                               </div>
                               <input
                                 className="bg-surface-primary text-text-primary border-border-medium mt-1 h-7 w-full rounded-md border px-1.5 text-xs"
-                                placeholder={localize('com_ui_mm_review_detail_refile_note_placeholder')}
+                                placeholder={localize(
+                                  'com_ui_mm_review_detail_refile_note_placeholder',
+                                )}
                                 value={rowUi.refileNote ?? ''}
                                 onChange={(e) => patchUi(key, { refileNote: e.target.value })}
                               />
@@ -1345,10 +1359,7 @@ export default function DetailRegion({
               <h4 className="text-text-secondary text-xs font-medium">
                 {localize('com_ui_mm_review_detail_alias_title')}
               </h4>
-              <p
-                data-testid="mm-alias-statement"
-                className="text-text-primary mt-1 text-xs"
-              >
+              <p data-testid="mm-alias-statement" className="text-text-primary mt-1 text-xs">
                 {localize('com_ui_mm_review_detail_alias_statement', {
                   canonical: aliases.aliasOf ?? aliases.canonical,
                 })}
@@ -1369,10 +1380,7 @@ export default function DetailRegion({
                   <span className="text-text-primary font-mono">{aliases.aliasOf}</span>
                 ))}
               {(aliasVerdictRow?.why || aliasVerdictRow?.date) && (
-                <p
-                  data-testid="mm-alias-why"
-                  className="text-text-secondary mt-0.5 text-xs"
-                >
+                <p data-testid="mm-alias-why" className="text-text-secondary mt-0.5 text-xs">
                   {[
                     aliasVerdictRow?.date,
                     aliasVerdictRow?.why
@@ -1387,7 +1395,7 @@ export default function DetailRegion({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="border-border-medium"
+                  className=""
                   disabled={busyKey === 'alias-revoke'}
                   data-testid="mm-alias-revoke"
                   onClick={() => setConfirmingRevoke((v) => !v)}

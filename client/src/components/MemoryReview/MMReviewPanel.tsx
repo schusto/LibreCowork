@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
+import type { _GroupMode } from './grouping';
+import type { MMGroupInput } from './api';
 import {
   mmState,
   mmPages,
@@ -21,8 +23,6 @@ import {
   MMRelatedEdge,
 } from './api';
 import { groupPages, MAX_MEMBERS_DEFAULT, MAX_MEMBERS_MAX, MAX_MEMBERS_MIN } from './grouping';
-import type { MMGroupInput } from './api';
-import type { GroupMode } from './grouping';
 import { PanelHeader, PanelContent } from '~/components/ui';
 import AssumptionsQueue from './AssumptionsQueue';
 import MMDetailDrawer from './MMDetailDrawer';
@@ -160,7 +160,13 @@ function LifecycleChip({
 /** Small (?) help control (MM-49 / UI-5c): a real focusable button wrapped in
  *  the repo's TooltipAnchor, so hover AND keyboard focus both reveal the copy.
  *  Usage pattern mirrors the header icon tooltips below. */
-function HelpButton({ helpKey, targetKey }: { helpKey: TranslationKeys; targetKey: TranslationKeys }) {
+function HelpButton({
+  helpKey,
+  targetKey,
+}: {
+  helpKey: TranslationKeys;
+  targetKey: TranslationKeys;
+}) {
   const localize = useLocalize();
   return (
     <TooltipAnchor
@@ -183,13 +189,7 @@ function HelpButton({ helpKey, targetKey }: { helpKey: TranslationKeys; targetKe
 /** One page row of the learnings table. Extracted verbatim from the flat
  *  rendering so grouped and flat modes render IDENTICAL rows (same testid,
  *  same click behavior, same cells). */
-function PageRow({
-  page: p,
-  onRowClick,
-}: {
-  page: MMPage;
-  onRowClick: (page: MMPage) => void;
-}) {
+function PageRow({ page: p, onRowClick }: { page: MMPage; onRowClick: (page: MMPage) => void }) {
   const localize = useLocalize();
   return (
     <tr
@@ -198,17 +198,11 @@ function PageRow({
       onClick={() => onRowClick(p)}
     >
       <td className="py-1.5 pe-2">
-        <span className="text-text-primary font-medium">
-          {(p.subject as string) || p.slug}
-        </span>
+        <span className="text-text-primary font-medium">{(p.subject as string) || p.slug}</span>
         <span className="text-text-secondary ms-1 text-xs">{p.slug}</span>
       </td>
-      <td className="text-text-secondary py-1.5 pe-2 text-xs">
-        {(p.status as string) || '—'}
-      </td>
-      <td className="text-text-secondary py-1.5 pe-2 text-xs">
-        {(p.lifecycle as string) || '—'}
-      </td>
+      <td className="text-text-secondary py-1.5 pe-2 text-xs">{(p.status as string) || '—'}</td>
+      <td className="text-text-secondary py-1.5 pe-2 text-xs">{(p.lifecycle as string) || '—'}</td>
       <td className="text-text-secondary py-1.5 pe-2 text-xs">
         {Array.isArray(p.facts) ? p.facts.length : 0}
       </td>
@@ -245,7 +239,7 @@ function PagesBody({
         <AlertCircle className="text-text-secondary mx-auto mb-2 size-5" aria-hidden="true" />
         <p className="text-text-primary text-sm">{localize('com_ui_mm_review_load_failed')}</p>
         <p className="text-text-secondary mt-1 text-xs">{loadError}</p>
-        <Button size="sm" variant="outline" className="border-border-medium mt-2" onClick={onRetry}>
+        <Button size="sm" variant="outline" className="mt-2" onClick={onRetry}>
           {localize('com_ui_mm_review_retry')}
         </Button>
       </div>
@@ -511,7 +505,7 @@ export default function MMReviewPanel({
           <Button
             size="sm"
             variant="outline"
-            className="border-border-medium shrink-0"
+            className="shrink-0"
             onClick={handleSearch}
             aria-label={localize('com_ui_mm_review_search_action')}
           >
@@ -650,10 +644,7 @@ export default function MMReviewPanel({
             </label>
           )}
           {groupByMode === 'graph' && graphFailed && (
-            <span
-              className="text-text-secondary text-xs"
-              data-testid="mm-group-graph-fallback"
-            >
+            <span className="text-text-secondary text-xs" data-testid="mm-group-graph-fallback">
               {localize('com_ui_mm_review_group_graph_unavailable')}
             </span>
           )}
@@ -760,7 +751,9 @@ export default function MMReviewPanel({
                             )}
                             {label || localize('com_ui_mm_review_group_ungrouped')}
                             <span className="text-text-secondary font-normal">
-                              {localize('com_ui_mm_review_group_count', { count: g.members.length })}
+                              {localize('com_ui_mm_review_group_count', {
+                                count: g.members.length,
+                              })}
                             </span>
                           </button>
                         </td>

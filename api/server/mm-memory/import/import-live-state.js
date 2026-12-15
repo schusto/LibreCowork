@@ -34,7 +34,9 @@ function parseArgs(argv) {
     else if (a === '--db') args.db = argv[++i];
     else if (a === '--userId') args.userId = argv[++i];
     else if (a === '--dry-run') args.dryRun = true;
-    else if (a === '--help' || a === '-h') { args.help = true; }
+    else if (a === '--help' || a === '-h') {
+      args.help = true;
+    }
   }
   return args;
 }
@@ -45,7 +47,11 @@ function loadLedger(ledgerPath) {
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) continue;
-    try { rows.push(JSON.parse(t)); } catch { /* skip malformed */ }
+    try {
+      rows.push(JSON.parse(t));
+    } catch {
+      /* skip malformed */
+    }
   }
   return rows;
 }
@@ -68,11 +74,18 @@ function toRfc3339(v) {
 /** Kinds the contract schema accepts (ledger-row.schema.json bookkeepingRow).
  *  MM-67 added 'alias' + 'alias_revoke' to the contract; they are legal now. */
 const CONTRACT_KINDS = new Set([
-  'supersede', 'cooccur', 'link', 'link_reject', 'fact_reject', 'link_invalidate', 'status-decision',
-  'alias', 'alias_revoke',
+  'supersede',
+  'cooccur',
+  'link',
+  'link_reject',
+  'fact_reject',
+  'link_invalidate',
+  'status-decision',
+  'alias',
+  'alias_revoke',
 ]);
 /** Live kinds with no contract equivalent yet (none known; kept as a guard). */
-const NON_CONTRACT_KINDS = new Set();
+const _NON_CONTRACT_KINDS = new Set();
 
 /** True when a live row is a lesson row (no kind, has lesson). */
 function isLessonRow(row) {
@@ -92,7 +105,22 @@ function toLedgerRow(row) {
     // checks `key in value` before the type check), which would silently
     // drop rows missing a live date (e.g. cooccur rows). MM-69.
     if (typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date)) out.date = row.date;
-    for (const k of ['a', 'an', 'b', 'bn', 'n', 'conv', 'why', 'from', 'to', 'slug', 'source', 'old', 'new', 'reason']) {
+    for (const k of [
+      'a',
+      'an',
+      'b',
+      'bn',
+      'n',
+      'conv',
+      'why',
+      'from',
+      'to',
+      'slug',
+      'source',
+      'old',
+      'new',
+      'reason',
+    ]) {
       if (row[k] !== undefined) out[k] = row[k];
     }
     return out;
@@ -127,7 +155,7 @@ function toLedgerRow(row) {
   // Live rows also carry 'dismissed' (a rejected assumption); map it to
   // 'tombstone' (the contract's retired state) rather than drop the row.
   const LIFE_MAP = { dismissed: 'tombstone' };
-  const lc = row.lifecycle === undefined ? undefined : (LIFE_MAP[row.lifecycle] || row.lifecycle);
+  const lc = row.lifecycle === undefined ? undefined : LIFE_MAP[row.lifecycle] || row.lifecycle;
   if (lc !== undefined) out.lifecycle = lc;
   const vf = toRfc3339(row.valid_from);
   if (vf !== undefined) out.valid_from = vf;
@@ -180,22 +208,34 @@ function toPageProjection(slug, p) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.ledger || !args.pages) {
-    console.error('usage: node import-live-state.js --ledger <file> --pages <dir> [--db <name>] [--userId <id>] [--dry-run]');
+    console.error(
+      'usage: node import-live-state.js --ledger <file> --pages <dir> [--db <name>] [--userId <id>] [--dry-run]',
+    );
     process.exit(args.help ? 0 : 2);
   }
 
   const rows = loadLedger(args.ledger);
   const pageFiles = fs.readdirSync(args.pages).filter((f) => f.endsWith('.md'));
-  console.log(`import: ${rows.length} ledger rows, ${pageFiles.length} pages -> db "${args.db}" as userId "${args.userId}"${args.dryRun ? ' (DRY RUN)' : ''}`);
+  console.log(
+    `import: ${rows.length} ledger rows, ${pageFiles.length} pages -> db "${args.db}" as userId "${args.userId}"${args.dryRun ? ' (DRY RUN)' : ''}`,
+  );
 
   if (args.dryRun) {
-    let lesson = 0, typed = 0, skipped = 0;
+    let lesson = 0,
+      typed = 0,
+      skipped = 0;
     for (const r of rows) {
       const mapped = toLedgerRow(r);
-      if (!mapped) { skipped++; continue; }
-      if (mapped.kind) typed++; else lesson++;
+      if (!mapped) {
+        skipped++;
+        continue;
+      }
+      if (mapped.kind) typed++;
+      else lesson++;
     }
-    console.log(`dry-run: ${lesson} lesson rows, ${typed} typed bookkeeping rows, ${skipped} skipped (non-contract kinds / malformed)`);
+    console.log(
+      `dry-run: ${lesson} lesson rows, ${typed} typed bookkeeping rows, ${skipped} skipped (non-contract kinds / malformed)`,
+    );
     return;
   }
 
@@ -206,10 +246,16 @@ async function main() {
   await store.connect();
   await store.init();
 
-  let ledgerOk = 0, ledgerSkip = 0, pageOk = 0, pageSkip = 0;
+  let ledgerOk = 0,
+    ledgerSkip = 0,
+    pageOk = 0,
+    pageSkip = 0;
   for (const r of rows) {
     const mapped = toLedgerRow(r);
-    if (!mapped) { ledgerSkip++; continue; }
+    if (!mapped) {
+      ledgerSkip++;
+      continue;
+    }
     try {
       await store.appendRow(args.userId, mapped);
       ledgerOk++;
@@ -231,12 +277,17 @@ async function main() {
     }
   }
 
-  console.log(`import done: ledger ${ledgerOk} ok / ${ledgerSkip} skipped, pages ${pageOk} ok / ${pageSkip} skipped`);
+  console.log(
+    `import done: ledger ${ledgerOk} ok / ${ledgerSkip} skipped, pages ${pageOk} ok / ${pageSkip} skipped`,
+  );
   await store.close();
 }
 
 if (require.main === module) {
-  main().catch((e) => { console.error('import failed:', e.message); process.exit(1); });
+  main().catch((e) => {
+    console.error('import failed:', e.message);
+    process.exit(1);
+  });
 }
 
 module.exports = { toLedgerRow, toPageProjection, loadLedger };

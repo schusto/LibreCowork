@@ -154,7 +154,9 @@ export interface MMAliasRow {
  *  `slug` when the page is NOT an alias; `aliasOf` is only present when
  *  isAlias is true. 404 on an unknown slug (the caller degrades to hiding
  *  the section, never crashes). */
-export const mmPageAliases = (slug: string): Promise<{
+export const mmPageAliases = (
+  slug: string,
+): Promise<{
   slug: string;
   canonical: string;
   isAlias: boolean;
@@ -165,7 +167,9 @@ export const mmPageAliases = (slug: string): Promise<{
 /** POST /api/mm-memory/pages/:slug/alias-revoke (MM-67 / BE-13): appends a
  *  kind=alias_revoke verdict row (the older alias row is never rewritten).
  *  409 when the slug has no live alias (nothing to revoke); 404 unknown. */
-export const mmAliasRevoke = (slug: string): Promise<{
+export const mmAliasRevoke = (
+  slug: string,
+): Promise<{
   slug: string;
   revoked: boolean;
   row: MMAliasRow;
@@ -285,7 +289,9 @@ export interface MMRebuildSummary {
 
 export const mmPrompts = (): Promise<MMPromptsResponse> => request.get('/api/mm-memory/prompts');
 
-export const mmPromptHistory = (slot: string): Promise<{ slot: string; history: MMPromptRevision[] }> =>
+export const mmPromptHistory = (
+  slot: string,
+): Promise<{ slot: string; history: MMPromptRevision[] }> =>
   request.get(`/api/mm-memory/prompts/${encodeURIComponent(slot)}/history`);
 
 export const mmPromptSave = (slot: string, text: string): Promise<{ revision: MMPromptRevision }> =>

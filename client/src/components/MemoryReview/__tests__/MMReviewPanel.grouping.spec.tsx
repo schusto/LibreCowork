@@ -1,4 +1,3 @@
-/* eslint-disable i18next/no-literal-string -- Test harness controls are not product UI. */
 /**
  * MM-64 (UI-14): the learnings table grouping controls in MMReviewPanel.
  * Covers the wg-browser patterns ported into the panel: groupBy select +
@@ -14,8 +13,8 @@
 import React from 'react';
 import userEvent from '@testing-library/user-event';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import MMReviewPanel from '../MMReviewPanel';
 import { mmState, mmPages, mmSearch, mmRelatedGraph, MMPage } from '../api';
+import MMReviewPanel from '../MMReviewPanel';
 
 jest.mock('../api', () => ({
   mmState: jest.fn(),
@@ -113,7 +112,7 @@ jest.mock('~/components/ui', () => ({
 
 const mockMmState = mmState as jest.Mock;
 const mockMmPages = mmPages as jest.Mock;
-const mockMmSearch = mmSearch as jest.Mock;
+const _mockMmSearch = mmSearch as jest.Mock;
 const mockMmRelatedGraph = mmRelatedGraph as jest.Mock;
 
 function page(over: Partial<MMPage>): MMPage {
@@ -181,7 +180,11 @@ describe('MMReviewPanel grouping (MM-64 / UI-14)', () => {
     // Member count rides the header. The localize mock renders the raw key
     // (it only substitutes '{{key}}' placeholders, not '{key}'), so assert
     // the count through the mock's own interpolation contract.
-    const localizeMock = (jest.requireMock('~/hooks') as { useLocalize: () => (k: string, o?: Record<string, unknown>) => string }).useLocalize();
+    const localizeMock = (
+      jest.requireMock('~/hooks') as {
+        useLocalize: () => (k: string, o?: Record<string, unknown>) => string;
+      }
+    ).useLocalize();
     expect(
       within(planningGroup).getByText(localizeMock('com_ui_mm_review_group_count', { count: 2 })),
     ).toBeInTheDocument();

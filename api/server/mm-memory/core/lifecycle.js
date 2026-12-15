@@ -23,7 +23,7 @@ const crypto = require('crypto');
 
 // ── Config (env JSON, neutral defaults, degrade-not-throw) ──────────────────
 const DEFAULT_CONFIG = Object.freeze({
-  idLength: 12,          // hex chars of derived ids (contract allows 6-32)
+  idLength: 12, // hex chars of derived ids (contract allows 6-32)
   moveMarker: 'moved to:', // relocation marker on tombstone reasons (narrow match)
 });
 
@@ -44,7 +44,8 @@ function digest(parts, cfg) {
   return crypto.createHash('md5').update(parts.join('|')).digest('hex').slice(0, cfg.idLength);
 }
 const lessonId = (conv, lesson, cfg) => digest(['lesson', conv, lesson], cfg);
-const scopeId = (scope, statement, cfg) => digest(['scope', scope, String(statement).toLowerCase()], cfg);
+const scopeId = (scope, statement, cfg) =>
+  digest(['scope', scope, String(statement).toLowerCase()], cfg);
 const supersedeEdgeId = (loserSlug, winnerStatement, cfg) =>
   digest(['supersede', loserSlug, String(winnerStatement).toLowerCase()], cfg);
 const factRejectId = (factId, date, cfg) => digest(['fact_reject', factId, date], cfg);
@@ -58,8 +59,12 @@ const saltedId = (baseId, salt, target, date, cfg) =>
   digest([baseId, 'salt', String(target).toLowerCase(), date], cfg);
 
 // ── Timestamps (contract §4.3) ───────────────────────────────────────────────
-function nowRfc3339() { return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'); }
-function dateOr(action, fallback) { return (action && action.date) || fallback; }
+function nowRfc3339() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+function dateOr(action, fallback) {
+  return (action && action.date) || fallback;
+}
 
 // ── Attestation discipline (epic §1; contract §4.4, §5.6) ───────────────────
 /**
@@ -72,11 +77,16 @@ function dateOr(action, fallback) { return (action && action.date) || fallback; 
  */
 function attestationCheck(action, verification) {
   const att = (action && action.attestation) || {};
-  if (att.type !== 'attested') return { ok: true, reason: `provenance "${att.type || 'none'}" carries no quote obligation` };
+  if (att.type !== 'attested')
+    return { ok: true, reason: `provenance "${att.type || 'none'}" carries no quote obligation` };
   if (!action.quote) return { ok: false, reason: 'attested provenance requires a verbatim quote' };
   const v = verification || {};
-  if (v.quote_verified === true && v.verifier === 'verbatim-match') return { ok: true, reason: 'quote verified against the source' };
-  return { ok: false, reason: 'quote not verified against the source (unproven source is never truth)' };
+  if (v.quote_verified === true && v.verifier === 'verbatim-match')
+    return { ok: true, reason: 'quote verified against the source' };
+  return {
+    ok: false,
+    reason: 'quote not verified against the source (unproven source is never truth)',
+  };
 }
 
 // ── Two-source promotion rule (epic §1; contract §5.5 confirm) ──────────────
@@ -91,20 +101,31 @@ function attestationCheck(action, verification) {
  */
 function twoSourcePromotion({ attested = false, quoteVerified = false, seenIn = [] } = {}) {
   const distinct = [...new Set((seenIn || []).filter(Boolean))];
-  if (attested && quoteVerified) return { promote: true, reason: 'attested (user\'s own words, verified)' };
+  if (attested && quoteVerified)
+    return { promote: true, reason: "attested (user's own words, verified)" };
   if (distinct.length >= 2) return { promote: true, reason: 'two-source' };
-  return { promote: false, reason: distinct.length === 1 ? 'single source, no attestation' : 'no source' };
+  return {
+    promote: false,
+    reason: distinct.length === 1 ? 'single source, no attestation' : 'no source',
+  };
 }
 
 // ── Tombstone doctrine (epic §1; contract §5.1 invariants) ──────────────────
-function isTombstone(row) { return !!row && row.lifecycle === 'tombstone'; }
-function isRelocationTombstone(row) {
+function isTombstone(row) {
+  return !!row && row.lifecycle === 'tombstone';
+}
+function _isRelocationTombstone(row) {
   return isTombstone(row) && String(row.reason || '').startsWith(loadConfig().moveMarker);
 }
 
 /** Token-set similarity for re-offer matching (language-neutral: word tokens). */
 function tokenSet(text) {
-  return new Set(String(text || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length > 2));
+  return new Set(
+    String(text || '')
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((t) => t.length > 2),
+  );
 }
 function jaccard(a, b) {
   if (!a.size || !b.size) return 0;
@@ -130,11 +151,16 @@ function tombstoneNeverResurrects(tombstones, statement, opts = {}) {
   for (const row of tombstones || []) {
     if (!isTombstone(row)) continue;
     if (jaccard(tokenSet(row.lesson), t) < SIM_PROMOTE) continue;
-    if (opts.corroboration) return { blocked: false, corroborates: false, reason: 'tombstones are never evidence' };
+    if (opts.corroboration)
+      return { blocked: false, corroborates: false, reason: 'tombstones are never evidence' };
     if (String(row.reason || '').startsWith(cfg.moveMarker)) {
       return { blocked: false, corroborates: false, reason: 'relocation, not refutation' };
     }
-    return { blocked: true, corroborates: false, reason: `refuted (${row.id}); re-offers never resurrect` };
+    return {
+      blocked: true,
+      corroborates: false,
+      reason: `refuted (${row.id}); re-offers never resurrect`,
+    };
   }
   return { blocked: false, corroborates: !!opts.corroboration, reason: 'no matching tombstone' };
 }
@@ -147,10 +173,16 @@ function tombstoneNeverResurrects(tombstones, statement, opts = {}) {
  */
 function supersedeKeepsBoth(loserPatch, winnerPatch) {
   if (!loserPatch || !winnerPatch) return false;
-  const loserOk = loserPatch.lifecycle === 'superseded'
-    && Array.isArray(loserPatch.facts) && loserPatch.facts.length > 0
-    && (loserPatch.see_also || []).some((l) => l.type === 'superseded_by' && l.to === winnerPatch.slug);
-  const winnerOk = (winnerPatch.see_also || []).some((l) => l.type === 'supersedes' && l.to === loserPatch.slug);
+  const loserOk =
+    loserPatch.lifecycle === 'superseded' &&
+    Array.isArray(loserPatch.facts) &&
+    loserPatch.facts.length > 0 &&
+    (loserPatch.see_also || []).some(
+      (l) => l.type === 'superseded_by' && l.to === winnerPatch.slug,
+    );
+  const winnerOk = (winnerPatch.see_also || []).some(
+    (l) => l.type === 'supersedes' && l.to === loserPatch.slug,
+  );
   return loserOk && winnerOk;
 }
 
@@ -160,9 +192,11 @@ function findTargetRow(rows, id) {
   if (!row) throw new Error(`lifecycle: no ledger row with id "${id}"`);
   return row;
 }
-function clone(row) { return JSON.parse(JSON.stringify(row)); }
+function clone(row) {
+  return JSON.parse(JSON.stringify(row));
+}
 
-function provenanceFrom(action, attested, cfg) {
+function provenanceFrom(action, attested, _cfg) {
   const att = action.attestation || {};
   if (attested) return { type: 'attested', ...(att.name ? { name: att.name } : {}) };
   if (att.type === 'user') return { type: 'user', ...(att.name ? { name: att.name } : {}) };
@@ -174,10 +208,13 @@ function provenanceFrom(action, attested, cfg) {
 // state (input rows with the action applied, plus any appended bookkeeping /
 // relocation rows). Products persist the diff; the module never writes.
 
-function doConfirm(action, state, cfg) {
+function doConfirm(action, state, _cfg) {
   const rows = (state.rows || []).map(clone);
   const row = findTargetRow(rows, action.id);
-  if (isTombstone(row)) throw new Error(`lifecycle: confirm on tombstoned row ${action.id} refused (tombstones never resurrect)`);
+  if (isTombstone(row))
+    throw new Error(
+      `lifecycle: confirm on tombstoned row ${action.id} refused (tombstones never resurrect)`,
+    );
   const seenIn = (state.seenIn && state.seenIn[action.id]) || [row.conv];
   const att = attestationCheck(action, state.verification);
   const promo = twoSourcePromotion({
@@ -204,11 +241,16 @@ function doReject(action, state, cfg) {
   if (action.reason) row.reason = action.reason;
   // Audit rows (contract §5.1): fact_reject + status-decision. A relocation is
   // not a refutation and emits no fact_reject.
-  const appended = [{
-    id: factRejectId(row.id, date, cfg), kind: 'fact_reject',
-    fact_id: row.id, slug: (row.entity && row.entity.slug) || '', date,
-    ...(action.reason ? { reason: action.reason } : {}),
-  }];
+  const appended = [
+    {
+      id: factRejectId(row.id, date, cfg),
+      kind: 'fact_reject',
+      fact_id: row.id,
+      slug: (row.entity && row.entity.slug) || '',
+      date,
+      ...(action.reason ? { reason: action.reason } : {}),
+    },
+  ];
   return {
     rows: rows.concat(appended),
     edges: appended,
@@ -217,7 +259,8 @@ function doReject(action, state, cfg) {
 }
 
 function doCorrect(action, state, cfg) {
-  if (!action.new_text) throw new Error('lifecycle: correct requires new_text (the user\'s own wording)');
+  if (!action.new_text)
+    throw new Error("lifecycle: correct requires new_text (the user's own wording)");
   const rows = (state.rows || []).map(clone);
   const row = findTargetRow(rows, action.id);
   const date = dateOr(action, new Date().toISOString().slice(0, 10));
@@ -245,7 +288,10 @@ function doCorrect(action, state, cfg) {
     delete fresh.attested_from;
     if (action.quote) fresh.quote = action.quote;
   }
-  return { rows: rows.concat([fresh]), decision: { corrected: row.id, newRow: fresh.id, attested } };
+  return {
+    rows: rows.concat([fresh]),
+    decision: { corrected: row.id, newRow: fresh.id, attested },
+  };
 }
 
 function doRefile(action, state, cfg) {
@@ -279,10 +325,15 @@ function doSupersede(action, state, cfg) {
   const date = dateOr(action, new Date().toISOString().slice(0, 10));
   const winnerSlug = slugify(action.title);
   const edge = {
-    id: supersedeEdgeId(loserSlug, action.new_text, cfg), kind: 'supersede',
-    old: loserSlug, new: winnerSlug, date,
+    id: supersedeEdgeId(loserSlug, action.new_text, cfg),
+    kind: 'supersede',
+    old: loserSlug,
+    new: winnerSlug,
+    date,
     ...(action.attestation && action.attestation.type === 'attested' ? { attested: true } : {}),
-    ...(action.attestation && action.attestation.name ? { attested_from: action.attestation.name } : {}),
+    ...(action.attestation && action.attestation.name
+      ? { attested_from: action.attestation.name }
+      : {}),
   };
   // Page patches: the loser keeps EVERY fact, gains lifecycle superseded +
   // superseded_by edge + hidden-by-default retrieval semantics; the winner
@@ -303,20 +354,34 @@ function doSupersede(action, state, cfg) {
     winner.see_also.push({ type: 'supersedes', to: loserSlug });
     patches.push(winner);
   }
-  return { rows: rows.concat([edge]), edges: [edge], pagePatch: { pages: patches }, decision: { superseded: loserSlug, by: winnerSlug } };
+  return {
+    rows: rows.concat([edge]),
+    edges: [edge],
+    pagePatch: { pages: patches },
+    decision: { superseded: loserSlug, by: winnerSlug },
+  };
 }
 
 // Slug derivation: neutral, contract-shaped ([a-z0-9][a-z0-9-]{0,59}).
 function slugify(name) {
-  return String(name || '').toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .replace(/[\s-]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 60) || 'page';
+  return (
+    String(name || '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, '')
+      .replace(/[\s-]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60) || 'page'
+  );
 }
 
 // ── Dispatcher ──────────────────────────────────────────────────────────────
-const ACTIONS = { confirm: doConfirm, reject: doReject, correct: doCorrect, refile: doRefile, supersede: doSupersede };
+const ACTIONS = {
+  confirm: doConfirm,
+  reject: doReject,
+  correct: doCorrect,
+  refile: doRefile,
+  supersede: doSupersede,
+};
 
 /**
  * applyAction(action, state) -> { rows, edges?, pagePatch?, decision }
@@ -329,7 +394,9 @@ const ACTIONS = { confirm: doConfirm, reject: doReject, correct: doCorrect, refi
  */
 function applyAction(action, state) {
   if (!action || !ACTIONS[action.action]) {
-    throw new Error(`lifecycle: unknown action "${action && action.action}" (enum: ${Object.keys(ACTIONS).join('|')})`);
+    throw new Error(
+      `lifecycle: unknown action "${action && action.action}" (enum: ${Object.keys(ACTIONS).join('|')})`,
+    );
   }
   return ACTIONS[action.action](action, state || {}, loadConfig());
 }

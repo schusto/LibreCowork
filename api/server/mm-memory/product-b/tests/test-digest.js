@@ -11,7 +11,6 @@
 const path = require('path');
 const assert = require('assert');
 
-
 const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const { createDigest } = require(path.join(PRODUCT_B_DIR, 'digest.js'));
@@ -25,12 +24,22 @@ const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
 let passed = 0;
 let failed = 0;
 
-function ok(name) { passed++; console.log('ok  ', name); }
-function fail(name, err) { failed++; console.log('FAIL', name, '-', err.message); }
+function ok(name) {
+  passed++;
+  console.log('ok  ', name);
+}
+function fail(name, err) {
+  failed++;
+  console.log('FAIL', name, '-', err.message);
+}
 
 async function run(name, fn) {
-  try { await fn(); ok(name); }
-  catch (e) { fail(name, e); }
+  try {
+    await fn();
+    ok(name);
+  } catch (e) {
+    fail(name, e);
+  }
 }
 
 async function main() {
@@ -38,7 +47,9 @@ async function main() {
   const { MongoClient } = require(process.env.MM_MONGO_DRIVER_PATH || 'mongodb');
   const preClient = new MongoClient(URI);
   await preClient.connect();
-  const dbsBefore = (await preClient.db().admin().listDatabases()).databases.map(d => d.name).sort();
+  const dbsBefore = (await preClient.db().admin().listDatabases()).databases
+    .map((d) => d.name)
+    .sort();
   console.log('DBS BEFORE:', JSON.stringify(dbsBefore));
   await preClient.close();
 
@@ -52,18 +63,74 @@ async function main() {
   // Seed synthetic data
   await run('seed: pages and ledger rows', async () => {
     const pages = [
-      { slug: 'alpha', name: 'Alpha', scope: 'collaboration', lifecycle: 'confirmed', status: 'active',
-        facts: [{ text: 'fact 1' }, { text: 'fact 2' }], sources: 3, fact_count: 2,
-        front_matter: { type: 'project', updated: '2026-12-01T00:00:00Z', status: 'confirmed', applies_when: '', keywords: [] } },
-      { slug: 'beta', name: 'Beta', scope: 'person', lifecycle: 'assumption', status: 'active',
-        facts: [{ text: 'assumption text' }], sources: 1, fact_count: 1,
-        front_matter: { type: 'person', updated: '2026-12-10T00:00:00Z', status: 'assumption', applies_when: '', keywords: [] } },
-      { slug: 'gamma', name: 'Gamma', scope: 'context', lifecycle: 'tombstone', status: 'tombstone',
-        facts: [], sources: 0, fact_count: 0,
-        front_matter: { type: 'context', updated: '2026-01-01T00:00:00Z', status: 'tombstone', applies_when: '', keywords: [] } },
-      { slug: 'delta', name: 'Delta', scope: 'collaboration', lifecycle: 'assumption', status: 'active',
-        facts: [{ text: 'two-source fact' }], sources: 2, fact_count: 1,
-        front_matter: { type: 'project', updated: '2026-12-11T00:00:00Z', status: 'assumption', applies_when: '', keywords: [] } },
+      {
+        slug: 'alpha',
+        name: 'Alpha',
+        scope: 'collaboration',
+        lifecycle: 'confirmed',
+        status: 'active',
+        facts: [{ text: 'fact 1' }, { text: 'fact 2' }],
+        sources: 3,
+        fact_count: 2,
+        front_matter: {
+          type: 'project',
+          updated: '2026-12-01T00:00:00Z',
+          status: 'confirmed',
+          applies_when: '',
+          keywords: [],
+        },
+      },
+      {
+        slug: 'beta',
+        name: 'Beta',
+        scope: 'person',
+        lifecycle: 'assumption',
+        status: 'active',
+        facts: [{ text: 'assumption text' }],
+        sources: 1,
+        fact_count: 1,
+        front_matter: {
+          type: 'person',
+          updated: '2026-12-10T00:00:00Z',
+          status: 'assumption',
+          applies_when: '',
+          keywords: [],
+        },
+      },
+      {
+        slug: 'gamma',
+        name: 'Gamma',
+        scope: 'context',
+        lifecycle: 'tombstone',
+        status: 'tombstone',
+        facts: [],
+        sources: 0,
+        fact_count: 0,
+        front_matter: {
+          type: 'context',
+          updated: '2026-01-01T00:00:00Z',
+          status: 'tombstone',
+          applies_when: '',
+          keywords: [],
+        },
+      },
+      {
+        slug: 'delta',
+        name: 'Delta',
+        scope: 'collaboration',
+        lifecycle: 'assumption',
+        status: 'active',
+        facts: [{ text: 'two-source fact' }],
+        sources: 2,
+        fact_count: 1,
+        front_matter: {
+          type: 'project',
+          updated: '2026-12-11T00:00:00Z',
+          status: 'assumption',
+          applies_when: '',
+          keywords: [],
+        },
+      },
     ];
     for (const p of pages) await store.upsertPage(USER, p);
 
@@ -71,8 +138,20 @@ async function main() {
     // entity requires: name, type, slug, scope.
     const ent = (slug) => ({ name: 'Alpha', type: 'project', slug, scope: 'collaboration' });
     const rows = [
-      { id: 'aaaa01', conv: 'conv-1', date: '2026-12-01', entity: ent('alpha'), lesson: 'lesson one' },
-      { id: 'bbbb02', conv: 'conv-2', date: '2026-12-02', entity: ent('beta'), lesson: 'lesson two' },
+      {
+        id: 'aaaa01',
+        conv: 'conv-1',
+        date: '2026-12-01',
+        entity: ent('alpha'),
+        lesson: 'lesson one',
+      },
+      {
+        id: 'bbbb02',
+        conv: 'conv-2',
+        date: '2026-12-02',
+        entity: ent('beta'),
+        lesson: 'lesson two',
+      },
       { id: 'cccc03', kind: 'supersede', a: 'alpha', b: 'beta', date: '2026-12-03' },
       { id: 'dddd04', kind: 'link', a: 'alpha', b: 'gamma', date: '2026-12-04' },
     ];
@@ -121,7 +200,7 @@ async function main() {
   await run('digest: staleness (gamma updated 2026-01-01, > 30 days ago)', async () => {
     const d = await digest.generate(USER);
     assert(d.staleness.stale_count >= 1, 'expected at least 1 stale page');
-    const slugs = d.staleness.stale_pages.map(p => p.slug);
+    const slugs = d.staleness.stale_pages.map((p) => p.slug);
     assert(slugs.includes('gamma'), 'gamma should be stale');
   });
 
@@ -133,9 +212,16 @@ async function main() {
   await run('digest: zero-LLM (no model import in digest.js)', async () => {
     const fs = require('fs');
     const code = fs.readFileSync(path.join(PRODUCT_B_DIR, 'digest.js'), 'utf8');
-    assert(!code.includes('model') || code.includes('no model'), 'digest.js should not import model');
+    assert(
+      !code.includes('model') || code.includes('no model'),
+      'digest.js should not import model',
+    );
     assert(!code.includes('fetch('), 'digest.js should not make network calls');
-    assert(!code.includes('require(') || code.match(/require\([^)]+\)/g).every(r => !r.includes('model') && !r.includes('fetch')), 'no model/fetch requires');
+    assert(
+      !code.includes('require(') ||
+        code.match(/require\([^)]+\)/g).every((r) => !r.includes('model') && !r.includes('fetch')),
+      'no model/fetch requires',
+    );
   });
 
   await run('digest: userId scoping (other user sees empty)', async () => {
@@ -150,7 +236,7 @@ async function main() {
     const c = new MongoClient(URI);
     await c.connect();
     await c.db(DB_NAME).dropDatabase();
-    const dbsAfter = (await c.db().admin().listDatabases()).databases.map(d => d.name).sort();
+    const dbsAfter = (await c.db().admin().listDatabases()).databases.map((d) => d.name).sort();
     console.log('DBS AFTER: ', JSON.stringify(dbsAfter));
     assert.deepStrictEqual(dbsAfter, dbsBefore, 'db list should be unchanged');
     console.log('DROP CONFIRMED:', DB_NAME, 'dropped.');
@@ -161,4 +247,7 @@ async function main() {
   process.exit(failed > 0 ? 1 : 0);
 }
 
-main().catch((e) => { console.error('test failed:', e.message); process.exit(1); });
+main().catch((e) => {
+  console.error('test failed:', e.message);
+  process.exit(1);
+});

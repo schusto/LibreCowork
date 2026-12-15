@@ -1,9 +1,6 @@
 import { useMemo, useRef, useEffect, useState, type MutableRefObject } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { useActiveJobs } from '~/data-provider';
-import { findConvoInAllQueries } from '~/utils';
-import { useReplyAlertPreferences } from './replyNotificationSettings';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   canNotify,
   claimReplyAnnouncement,
@@ -14,6 +11,9 @@ import {
 } from './useReplyAlerts';
 import { anotherTabLeaseRemainingMs, subscribeToFocusLease } from './focusLease';
 import { suppressFocusAcknowledgement } from './notificationNavigation';
+import { useReplyAlertPreferences } from './replyNotificationSettings';
+import { useActiveJobs } from '~/data-provider';
+import { findConvoInAllQueries } from '~/utils';
 import { useLocalize } from '~/hooks';
 
 type WaitingArrival = {

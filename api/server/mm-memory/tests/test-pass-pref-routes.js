@@ -53,7 +53,11 @@ Module._resolveFilename = function (request, ...rest) {
 };
 function fakeExpress() {
   // Express signature: router.get(path, ...middleware, handler).
-  const router = { routes: [], get: (...a) => router.routes.push(a), post: (...a) => router.routes.push(a) };
+  const router = {
+    routes: [],
+    get: (...a) => router.routes.push(a),
+    post: (...a) => router.routes.push(a),
+  };
   const app = { use: () => app };
   app.Router = () => router;
   return app;
@@ -62,21 +66,29 @@ stubModule('express', fakeExpress());
 // Auth stub with a toggle: the unauthenticated test flips it off.
 const AUTH_STATE = { authed: true };
 function fakeRequireJwtAuth(req, res, next) {
-  if (!AUTH_STATE.authed) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  if (!AUTH_STATE.authed) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
   next();
 }
-const MIDDLEWARE_STUB = { requireJwtAuth: fakeRequireJwtAuth, configMiddleware: fakeRequireJwtAuth };
+const MIDDLEWARE_STUB = {
+  requireJwtAuth: fakeRequireJwtAuth,
+  configMiddleware: fakeRequireJwtAuth,
+};
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
 // Layout-aware route resolution (same candidates as test-prompt-routes.js).
 const ROUTE_CANDIDATES = [
-  path.resolve(MM_DIR, '..', 'routes', 'mm-memory.js'),          // base layout
+  path.resolve(MM_DIR, '..', 'routes', 'mm-memory.js'), // base layout
   path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js'),
 ];
 const ROUTE_FILE = ROUTE_CANDIDATES.find((p) => fs.existsSync(p));
 if (!ROUTE_FILE) {
-  console.log('SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes). Run from base/ to execute.');
+  console.log(
+    'SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes). Run from base/ to execute.',
+  );
   process.exit(0);
 }
 const routeMod = require(ROUTE_FILE);
@@ -104,28 +116,47 @@ function writeHandler(routePath) {
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg || ('values differ: ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b))); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(
+    a,
+    b,
+    msg || 'values differ: ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b),
+  );
+}
 function makeRes() {
   const res = {
     statusCode: 200,
     body: null,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      return res;
+    },
   };
   return res;
 }
 async function call(handler, req, opts) {
   const o = opts || {};
   const res = makeRes();
-  await handler({
-    config: o.config || configDefault,
-    user: o.noUser ? undefined : { id: o.userId || 'user-a' },
-    body: o.body || {},
-    query: o.query || {},
-    params: o.params || {},
-  }, res);
+  await handler(
+    {
+      config: o.config || configDefault,
+      user: o.noUser ? undefined : { id: o.userId || 'user-a' },
+      body: o.body || {},
+      query: o.query || {},
+      params: o.params || {},
+    },
+    res,
+  );
   return res;
 }
 
@@ -138,7 +169,16 @@ let dbsBefore = [];
 // construction (same caching discipline as the prompt stores), so a capped
 // ceiling needs its own db key.
 const configDefault = { memory: { mm: { enabled: true, dbName: DB_NAME, connectionString: URI } } };
-const configCapped = { memory: { mm: { enabled: true, dbName: `${DB_NAME}_capped`, connectionString: URI, ingest: { passes: { extraction: false } } } } };
+const configCapped = {
+  memory: {
+    mm: {
+      enabled: true,
+      dbName: `${DB_NAME}_capped`,
+      connectionString: URI,
+      ingest: { passes: { extraction: false } },
+    },
+  },
+};
 
 test('connect to live Mongo, record db list BEFORE', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -153,7 +193,11 @@ test('connect to live Mongo, record db list BEFORE', async () => {
 // ── GET /pass-prefs ─────────────────────────────────────────────────────────
 
 test('GET /pass-prefs: ceiling + effective user booleans (doc-less user = ceiling)', async () => {
-  const res = await call(firstHandler('/pass-prefs'), {}, { userId: 'user-a', config: configDefault });
+  const res = await call(
+    firstHandler('/pass-prefs'),
+    {},
+    { userId: 'user-a', config: configDefault },
+  );
   eq(res.statusCode, 200);
   eq(res.body.ceiling, { extraction: true, agentImprovement: true, personalLearning: true });
   eq(res.body.user, { extraction: true, agentImprovement: true, personalLearning: true });
@@ -166,39 +210,77 @@ test('GET /pass-prefs: reflects the stored preference; user isolation holds', as
     passes: { extraction: false, agentImprovement: true, personalLearning: true },
     updatedAt: new Date().toISOString(),
   });
-  const a = await call(firstHandler('/pass-prefs'), {}, { userId: 'user-a', config: configDefault });
+  const a = await call(
+    firstHandler('/pass-prefs'),
+    {},
+    { userId: 'user-a', config: configDefault },
+  );
   eq(a.body.user, { extraction: false, agentImprovement: true, personalLearning: true });
-  const b = await call(firstHandler('/pass-prefs'), {}, { userId: 'user-b', config: configDefault });
-  eq(b.body.user, { extraction: true, agentImprovement: true, personalLearning: true },
-    'user B never sees user A preference');
+  const b = await call(
+    firstHandler('/pass-prefs'),
+    {},
+    { userId: 'user-b', config: configDefault },
+  );
+  eq(
+    b.body.user,
+    { extraction: true, agentImprovement: true, personalLearning: true },
+    'user B never sees user A preference',
+  );
 });
 
 // ── PUT /pass-prefs (clamped to ceiling) ────────────────────────────────────
 
 test('PUT /pass-prefs: stores the choice, clamps to the ceiling, reports clamped', async () => {
   // configCapped: extraction disabled by config.
-  const res = await call(writeHandler('/pass-prefs'), {}, {
-    userId: 'user-c', config: configCapped,
-    body: { passes: { extraction: true, agentImprovement: false } },
-  });
+  const res = await call(
+    writeHandler('/pass-prefs'),
+    {},
+    {
+      userId: 'user-c',
+      config: configCapped,
+      body: { passes: { extraction: true, agentImprovement: false } },
+    },
+  );
   eq(res.statusCode, 200);
   eq(res.body.ceiling, { extraction: false, agentImprovement: true, personalLearning: true });
-  eq(res.body.user, { extraction: false, agentImprovement: false, personalLearning: true },
-    'extraction forced off (ceiling), agentImprovement off (user choice), personalLearning at ceiling');
+  eq(
+    res.body.user,
+    { extraction: false, agentImprovement: false, personalLearning: true },
+    'extraction forced off (ceiling), agentImprovement off (user choice), personalLearning at ceiling',
+  );
   eq(res.body.clamped, ['extraction'], 'the forced pass is reported');
-  const doc = await client.db(`${DB_NAME}_capped`).collection('mm_user_pass_prefs').findOne({ userId: 'user-c' });
+  const doc = await client
+    .db(`${DB_NAME}_capped`)
+    .collection('mm_user_pass_prefs')
+    .findOne({ userId: 'user-c' });
   eq(doc.passes.extraction, false, 'a config-disabled pass is never STORED as true');
   // last-write-wins: a second PUT replaces, one doc only
-  const res2 = await call(writeHandler('/pass-prefs'), {}, {
-    userId: 'user-c', config: configCapped, body: { passes: { personalLearning: false } },
-  });
+  const res2 = await call(
+    writeHandler('/pass-prefs'),
+    {},
+    {
+      userId: 'user-c',
+      config: configCapped,
+      body: { passes: { personalLearning: false } },
+    },
+  );
   eq(res2.body.user, { extraction: false, agentImprovement: true, personalLearning: false });
-  eq(await client.db(`${DB_NAME}_capped`).collection('mm_user_pass_prefs').countDocuments({ userId: 'user-c' }), 1,
-    'one doc: last-write-wins, no revisions');
+  eq(
+    await client
+      .db(`${DB_NAME}_capped`)
+      .collection('mm_user_pass_prefs')
+      .countDocuments({ userId: 'user-c' }),
+    1,
+    'one doc: last-write-wins, no revisions',
+  );
 });
 
 test('PUT /pass-prefs: missing passes body -> 400', async () => {
-  const res = await call(writeHandler('/pass-prefs'), {}, { userId: 'user-d', config: configDefault, body: {} });
+  const res = await call(
+    writeHandler('/pass-prefs'),
+    {},
+    { userId: 'user-d', config: configDefault, body: {} },
+  );
   eq(res.statusCode, 400);
 });
 
@@ -217,7 +299,14 @@ test('unauthenticated: the auth middleware rejects before the handler runs', asy
   let i = 0;
   const next = (err) => {
     if (err || res.statusCode !== 200 || i >= chain.length - 1) return; // handler not reached
-    chain[i++](Object.assign({ config: configDefault, body: {}, query: {}, params: {} }, { user: undefined }), res, next);
+    chain[i++](
+      Object.assign(
+        { config: configDefault, body: {}, query: {}, params: {} },
+        { user: undefined },
+      ),
+      res,
+      next,
+    );
   };
   chain[0]({ config: configDefault, body: {}, query: {}, params: {} }, res, next);
   eq(res.statusCode, 401, 'unauthenticated request rejected with 401');

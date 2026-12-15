@@ -76,12 +76,20 @@ const KIND_TO_ENTITY_TYPE = {
 const SCOPES = new Set(['collaboration', 'person', 'context']);
 
 function slugify(text) {
-  const s = String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  const s = String(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
   return s || 'lesson';
 }
 
 function rowId(convId, lesson) {
-  return crypto.createHash('sha256').update(`${convId}\u0000${String(lesson).toLowerCase()}`).digest('hex').slice(0, 16);
+  return crypto
+    .createHash('sha256')
+    .update(`${convId}\u0000${String(lesson).toLowerCase()}`)
+    .digest('hex')
+    .slice(0, 16);
 }
 
 // MM-104 (D2/D5/D8): a combined call FAILED when it errored or returned an
@@ -122,7 +130,8 @@ async function callCombinedOnce(modelLayer, req) {
         ...(second.verdict || {}),
         disabled: true,
         reason: 'combined-call-failed',
-        reason_detail: (second.verdict && second.verdict.reason) || firstReason || 'combined call failed',
+        reason_detail:
+          (second.verdict && second.verdict.reason) || firstReason || 'combined call failed',
       },
     };
   }
@@ -138,12 +147,27 @@ function personalSectionProposals(section, cleanedTurns) {
   const reasons = [];
   for (const p of (section && section.proposals) || []) {
     if (!p || typeof p !== 'object') continue;
-    const statement = String(p.statement != null ? p.statement : p.lesson || '').replace(/\s+/g, ' ').trim();
-    const quote = String(p.quote || '').replace(/\s+/g, ' ').trim();
-    const subject = String(p.subject || '').replace(/\s+/g, ' ').trim();
-    if (!statement || statement.length < 8) { reasons.push('malformed:no-statement'); continue; }
-    if (!subject) { reasons.push('malformed:no-subject'); continue; }
-    if (!_userQuoteOk(quote, cleanedTurns)) { reasons.push('malformed:quote-not-in-user-turns'); continue; }
+    const statement = String(p.statement != null ? p.statement : p.lesson || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const quote = String(p.quote || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const subject = String(p.subject || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!statement || statement.length < 8) {
+      reasons.push('malformed:no-statement');
+      continue;
+    }
+    if (!subject) {
+      reasons.push('malformed:no-subject');
+      continue;
+    }
+    if (!_userQuoteOk(quote, cleanedTurns)) {
+      reasons.push('malformed:quote-not-in-user-turns');
+      continue;
+    }
     const scope = p.scope === 'context' ? 'context' : 'person';
     proposals.push({
       lesson: statement,
@@ -161,12 +185,17 @@ function proposalToRow(proposal, batch) {
   const lesson = String((proposal && proposal.lesson) || '').trim();
   if (!lesson) return null;
   const convId = (batch && batch.source && batch.source.conversation_id) || 'unknown';
-  const hint = (proposal.entity_hint && typeof proposal.entity_hint === 'object') ? proposal.entity_hint : {};
+  const hint =
+    proposal.entity_hint && typeof proposal.entity_hint === 'object' ? proposal.entity_hint : {};
   const scopeRaw = hint.scope || proposal.scope;
   const entity = {
     name: String(hint.name || slugify(lesson).slice(0, 30) || 'lesson'),
-    type: KIND_TO_ENTITY_TYPE[proposal.kind] || (typeof hint.type === 'string' ? hint.type : 'fact'),
-    slug: `${slugify(hint.name || lesson)}-${rowId(batch && batch.batch_id, lesson).slice(0, 6)}`.slice(0, 60),
+    type:
+      KIND_TO_ENTITY_TYPE[proposal.kind] || (typeof hint.type === 'string' ? hint.type : 'fact'),
+    slug: `${slugify(hint.name || lesson)}-${rowId(batch && batch.batch_id, lesson).slice(0, 6)}`.slice(
+      0,
+      60,
+    ),
     scope: SCOPES.has(scopeRaw) ? scopeRaw : 'collaboration',
   };
   if (typeof hint.subject === 'string' && hint.subject) entity.subject = hint.subject;
@@ -190,15 +219,25 @@ function proposalToRow(proposal, batch) {
   return row;
 }
 
-function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptStore, passes, passPrefs } = {}) {
-  if (!store || typeof store.appendRow !== 'function') throw new Error('ingest-loop: store with appendRow is required');
+function createIngestionLoop({
+  store,
+  modelLayer,
+  ingestAdapter,
+  config,
+  promptStore,
+  passes,
+  passPrefs,
+} = {}) {
+  if (!store || typeof store.appendRow !== 'function')
+    throw new Error('ingest-loop: store with appendRow is required');
   if (!ingestAdapter) throw new Error('ingest-loop: ingestAdapter is required');
 
   // MM-39 (BE-2): per-pass toggles from module config (memory.mm.ingest.passes).
   // Booleans, default true each: a missing config or missing key enables the
   // pass. `passes` (option) overrides the config for tests.
   const mmCfg = (config && config.memory && config.memory.mm) || {};
-  const passesCfg = (mmCfg.ingest && typeof mmCfg.ingest.passes === 'object' && mmCfg.ingest.passes) || {};
+  const passesCfg =
+    (mmCfg.ingest && typeof mmCfg.ingest.passes === 'object' && mmCfg.ingest.passes) || {};
   const toggle = (key) => {
     if (passes && typeof passes[key] === 'boolean') return passes[key];
     return passesCfg[key] !== false;
@@ -227,7 +266,8 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
   // MM-90: the LLM judge reads its prompt from the 'link-judge' prompt-store
   // slot, so the loop passes its prompt store through. Without one the judge
   // degrades VISIBLY (summary.link.degraded), never silently.
-  const ensureLinkGrowth = () => linkGrowthPass || createLinkGrowth({ store, modelLayer, promptStore });
+  const ensureLinkGrowth = () =>
+    linkGrowthPass || createLinkGrowth({ store, modelLayer, promptStore });
 
   // MM-67 (BE-13): the nightly alias/subject-cluster merge sub-pass (the
   // person-alias pattern). Deterministic (zero-LLM: exact normalized subject
@@ -254,7 +294,8 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
   function prefsResolverFor(uid) {
     if (!passPrefs) return null;
     if (typeof passPrefs.getEffective === 'function') return passPrefs;
-    if (passPrefs && typeof passPrefs === 'object') return { getEffective: async () => passPrefs[uid] || null };
+    if (passPrefs && typeof passPrefs === 'object')
+      return { getEffective: async () => passPrefs[uid] || null };
     return null;
   }
 
@@ -283,8 +324,13 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
     }
 
     const summary = {
-      users: [], proposals: 0, persisted: 0, failedRows: 0,
-      conversationsProcessed: 0, reasons: [], errors: [],
+      users: [],
+      proposals: 0,
+      persisted: 0,
+      failedRows: 0,
+      conversationsProcessed: 0,
+      reasons: [],
+      errors: [],
       passes: {},
     };
 
@@ -297,10 +343,20 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
       personalLearning: toggle('personalLearning') && !!personalLearningPass && !!promptStore,
     };
     if (!passEnabled.agentImprovement) {
-      summary.passes.agentImprovement = { enabled: false, reason: toggle('agentImprovement') ? 'not-wired (no pass/promptStore injected)' : 'pass-disabled' };
+      summary.passes.agentImprovement = {
+        enabled: false,
+        reason: toggle('agentImprovement')
+          ? 'not-wired (no pass/promptStore injected)'
+          : 'pass-disabled',
+      };
     }
     if (!passEnabled.personalLearning) {
-      summary.passes.personalLearning = { enabled: false, reason: toggle('personalLearning') ? 'not-wired (no pass/promptStore injected)' : 'pass-disabled' };
+      summary.passes.personalLearning = {
+        enabled: false,
+        reason: toggle('personalLearning')
+          ? 'not-wired (no pass/promptStore injected)'
+          : 'pass-disabled',
+      };
     }
     // MM-104 (D3): the combined extraction+personal call runs ONLY when
     // effective extraction AND effective personalLearning are both true
@@ -310,11 +366,21 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
     if (combinedEnabled) {
       summary.passes.combined = { enabled: true };
     } else {
-      summary.passes.combined = { enabled: false, reason: 'not-both-effective (requires extraction AND personalLearning)' };
+      summary.passes.combined = {
+        enabled: false,
+        reason: 'not-both-effective (requires extraction AND personalLearning)',
+      };
     }
 
     for (const uid of [...new Set(users)]) {
-      const userResult = { userId: uid, conversations: 0, proposals: 0, persisted: 0, failedRows: 0, pointersAdvanced: 0 };
+      const userResult = {
+        userId: uid,
+        conversations: 0,
+        proposals: 0,
+        persisted: 0,
+        failedRows: 0,
+        pointersAdvanced: 0,
+      };
       // MM-48: resolve this user's effective pass state (ceiling AND user
       // pref). No passPrefs (the default): passEnabled stays as computed
       // above, behaviour unchanged.
@@ -337,7 +403,8 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         }
       }
       // MM-48 discipline: the combined path follows the EFFECTIVE state.
-      userPassEnabled.combined = combinedEnabled && userPassEnabled.extraction && userPassEnabled.personalLearning;
+      userPassEnabled.combined =
+        combinedEnabled && userPassEnabled.extraction && userPassEnabled.personalLearning;
       // MM-58: the extraction prompt identity for this user's memo key.
       // No promptStore injected (pre-MM-39 wiring): undefined => the key is
       // the pre-MM-58 construction, behaviour unchanged.
@@ -346,7 +413,10 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         try {
           extractionPromptHash = await promptStore.promptHash(uid, 'memory-extraction');
         } catch (e) {
-          summary.errors.push({ userId: uid, error: `memory-extraction promptHash lookup failed: ${e.message}` });
+          summary.errors.push({
+            userId: uid,
+            error: `memory-extraction promptHash lookup failed: ${e.message}`,
+          });
         }
       }
       try {
@@ -358,7 +428,12 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         // fabricated on the meter (D2).
         let results = [];
         if (!userPassEnabled.combined) {
-          results = await ingestAdapter.proposeLessons({ modelLayer, userId: uid, conversations: turns, promptHash: extractionPromptHash });
+          results = await ingestAdapter.proposeLessons({
+            modelLayer,
+            userId: uid,
+            conversations: turns,
+            promptHash: extractionPromptHash,
+          });
         }
 
         // proposeLessons DROPS deterministically-filtered conversations from
@@ -414,12 +489,27 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
           for (const [cid, rawTurns] of byConv) {
             // MM-101 ordering guardrail: clean each turn BEFORE shaping, so
             // the combined call benefits from paste-stripping.
-            const cleanedTurns = rawTurns.map((t) => ({ ...t, content: hygiene.cleanTurn(t.content, hygieneOpts) }));
+            const cleanedTurns = rawTurns.map((t) => ({
+              ...t,
+              content: hygiene.cleanTurn(t.content, hygieneOpts),
+            }));
             const shaped = cleanedTurns
-              .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${String(t.content).replace(/\s+/g, ' ').trim()}`)
+              .map(
+                (t) =>
+                  `[${t.role === 'user' ? 'User' : 'Agent'}]: ${String(t.content).replace(/\s+/g, ' ').trim()}`,
+              )
               .join('\n');
-            const messages = buildCombinedMessages({ extractionText, personalText, transcript: shaped });
-            const res = await callCombinedOnce(modelLayer, { input: shaped, messages, userId: uid, promptHash });
+            const messages = buildCombinedMessages({
+              extractionText,
+              personalText,
+              transcript: shaped,
+            });
+            const res = await callCombinedOnce(modelLayer, {
+              input: shaped,
+              messages,
+              userId: uid,
+              promptHash,
+            });
             const verdict = res && res.verdict;
             if (verdict && verdict.disabled) {
               // D4: visible degradation, no cost. A CONFIG-gap disable
@@ -429,63 +519,115 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
               // errors entry, pointer does NOT advance (next nightly
               // re-reads at combined price).
               if (verdict.reason === 'combined-call-failed') {
-                summary.errors.push({ userId: uid, conv: cid, pass: 'combined', error: verdict.reason_detail || 'combined call failed after one retry' });
+                summary.errors.push({
+                  userId: uid,
+                  conv: cid,
+                  pass: 'combined',
+                  error: verdict.reason_detail || 'combined call failed after one retry',
+                });
                 combinedBlocked.add(cid);
               } else {
-                summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', reason: verdict.reason || 'zero-llm-no-transport' });
+                summary.reasons.push({
+                  userId: uid,
+                  conv: cid,
+                  pass: 'combined',
+                  reason: verdict.reason || 'zero-llm-no-transport',
+                });
                 processedConvs.add(cid);
               }
               userResult.conversations++;
               continue;
             }
             if (verdict && verdict.skipped) {
-              summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', reason: verdict.reason });
+              summary.reasons.push({
+                userId: uid,
+                conv: cid,
+                pass: 'combined',
+                reason: verdict.reason,
+              });
               processedConvs.add(cid);
               userResult.conversations++;
               continue;
             }
             const firstTs = (cleanedTurns[0] && cleanedTurns[0].createdAt) || new Date();
-            const date = (firstTs instanceof Date ? firstTs : new Date(firstTs)).toISOString().split('T')[0];
-            const batchRef = { source: { conversation_id: cid, date }, batch_id: `combined-${cid}` };
+            const date = (firstTs instanceof Date ? firstTs : new Date(firstTs))
+              .toISOString()
+              .split('T')[0];
+            const batchRef = {
+              source: { conversation_id: cid, date },
+              batch_id: `combined-${cid}`,
+            };
 
             let allOk = true;
             // Extraction section -> the proposalToRow path (same consumer).
-            for (const p of (verdict.sections.extraction && verdict.sections.extraction.proposals) || []) {
+            for (const p of (verdict.sections.extraction &&
+              verdict.sections.extraction.proposals) ||
+              []) {
               const row = proposalToRow(p, batchRef);
               if (!row) continue;
-              userResult.proposals++; summary.proposals++;
+              userResult.proposals++;
+              summary.proposals++;
               try {
                 await store.appendRow(uid, row);
-                userResult.persisted++; summary.persisted++;
+                userResult.persisted++;
+                summary.persisted++;
               } catch (e) {
                 allOk = false;
-                userResult.failedRows++; summary.failedRows++;
-                summary.errors.push({ userId: uid, conv: cid, pass: 'combined', section: 'extraction', error: e.message });
+                userResult.failedRows++;
+                summary.failedRows++;
+                summary.errors.push({
+                  userId: uid,
+                  conv: cid,
+                  pass: 'combined',
+                  section: 'extraction',
+                  error: e.message,
+                });
               }
             }
             // Personal section -> the personal row shape, gates post-hoc (D5).
             const personal = personalSectionProposals(verdict.sections.personal, cleanedTurns);
             for (const reason of personal.reasons) {
-              summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', section: 'personal', reason });
+              summary.reasons.push({
+                userId: uid,
+                conv: cid,
+                pass: 'combined',
+                section: 'personal',
+                reason,
+              });
             }
             for (const p of personal.proposals) {
               const row = proposalToRow(p, batchRef);
               if (!row) continue;
-              userResult.proposals++; summary.proposals++;
+              userResult.proposals++;
+              summary.proposals++;
               try {
                 await store.appendRow(uid, row);
-                userResult.persisted++; summary.persisted++;
+                userResult.persisted++;
+                summary.persisted++;
               } catch (e) {
                 allOk = false;
-                userResult.failedRows++; summary.failedRows++;
-                summary.errors.push({ userId: uid, conv: cid, pass: 'combined', section: 'personal', error: e.message });
+                userResult.failedRows++;
+                summary.failedRows++;
+                summary.errors.push({
+                  userId: uid,
+                  conv: cid,
+                  pass: 'combined',
+                  section: 'personal',
+                  error: e.message,
+                });
               }
             }
             // Section-level reasons must surface (D2/D5 honesty).
             for (const section of ['extraction', 'personal']) {
               const sec = verdict.sections[section];
               if (sec && sec.reason) {
-                summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', section, reason: sec.reason });
+                summary.reasons.push({
+                  userId: uid,
+                  conv: cid,
+                  pass: 'combined',
+                  section,
+                  reason: sec.reason,
+                });
               }
             }
             if (allOk) processedConvs.add(cid);
@@ -507,20 +649,22 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
             for (const p of batch.proposals || []) {
               const row = proposalToRow(p, batch);
               if (!row) continue;
-              userResult.proposals++; summary.proposals++;
+              userResult.proposals++;
+              summary.proposals++;
               try {
                 await store.appendRow(uid, row);
-                userResult.persisted++; summary.persisted++;
+                userResult.persisted++;
+                summary.persisted++;
               } catch (e) {
                 allOk = false;
-                userResult.failedRows++; summary.failedRows++;
+                userResult.failedRows++;
+                summary.failedRows++;
                 summary.errors.push({ userId: uid, conv: convId, error: e.message });
               }
             }
             if (convId && allOk) processedConvs.add(convId);
             userResult.conversations++;
           }
-
         }
 
         // ── MM-39 (BE-2): the two new passes over the SAME conversations ──
@@ -533,7 +677,10 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         // spent). D4: with combinedModel unconfigured there is no fallback,
         // so personalLearning is suppressed for a combined-covered conversation
         // (the combined verdict degrades visibly instead).
-        if (userPassEnabled.agentImprovement || (userPassEnabled.personalLearning && !userPassEnabled.combined)) {
+        if (
+          userPassEnabled.agentImprovement ||
+          (userPassEnabled.personalLearning && !userPassEnabled.combined)
+        ) {
           for (const [cid, convTurns] of byConv) {
             // MM-104 (D8): a conversation whose combined call failed is blocked;
             // the pointer must not advance, so no pass runs over it this run.
@@ -543,11 +690,23 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
               // combined is active; running it separately would double-spend.
               if (passName === 'personalLearning' && userPassEnabled.combined) continue;
               if (!userPassEnabled[passName]) continue; // recorded once in summary.passes above
-              const pass = passName === 'agentImprovement' ? agentImprovementPass : personalLearningPass;
+              const pass =
+                passName === 'agentImprovement' ? agentImprovementPass : personalLearningPass;
               try {
-                const res = await pass.run({ userId: uid, conversationId: cid, turns: convTurns, modelLayer });
+                const res = await pass.run({
+                  userId: uid,
+                  conversationId: cid,
+                  turns: convTurns,
+                  modelLayer,
+                });
                 for (const r of (res && res.reasons) || []) {
-                  summary.reasons.push({ userId: uid, conv: cid, pass: passName, phase: r.phase, reason: r.reason });
+                  summary.reasons.push({
+                    userId: uid,
+                    conv: cid,
+                    pass: passName,
+                    phase: r.phase,
+                    reason: r.reason,
+                  });
                 }
                 let lessons = ((res && res.proposals) || []).map((p) => p.lesson);
                 // Distill fold (design decision): fold only when the
@@ -557,30 +716,57 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
                   // prompt identity (same slot the moment tier memoises on):
                   // the fold verdict rotates when that prompt is revised.
                   let ph;
-                  try { ph = await promptStore.promptHash(uid, 'agent-improvement'); }
-                  catch (_) { ph = undefined; } // no identity: the pre-MM-89 key construction
-                  const folded = await distillRunner({ userId: uid, lessons, modelLayer, promptHash: ph });
+                  try {
+                    ph = await promptStore.promptHash(uid, 'agent-improvement');
+                  } catch (_) {
+                    ph = undefined;
+                  } // no identity: the pre-MM-89 key construction
+                  const folded = await distillRunner({
+                    userId: uid,
+                    lessons,
+                    modelLayer,
+                    promptHash: ph,
+                  });
                   if (folded && Array.isArray(folded.lessons)) {
-                    summary.reasons.push({ userId: uid, conv: cid, pass: passName, phase: 'distill', reason: folded.reason || 'distill-done' });
+                    summary.reasons.push({
+                      userId: uid,
+                      conv: cid,
+                      pass: passName,
+                      phase: 'distill',
+                      reason: folded.reason || 'distill-done',
+                    });
                     lessons = folded.lessons;
                   }
                 }
                 const kept = new Set(lessons);
                 let allOk = true;
                 const firstTs = (convTurns[0] && convTurns[0].createdAt) || new Date();
-                const date = (firstTs instanceof Date ? firstTs : new Date(firstTs)).toISOString().split('T')[0];
+                const date = (firstTs instanceof Date ? firstTs : new Date(firstTs))
+                  .toISOString()
+                  .split('T')[0];
                 for (const p of (res && res.proposals) || []) {
                   if (!kept.has(p.lesson)) continue; // folded away: not persisted
-                  const row = proposalToRow(p, { source: { conversation_id: cid, date }, batch_id: `${passName}-${cid}` });
+                  const row = proposalToRow(p, {
+                    source: { conversation_id: cid, date },
+                    batch_id: `${passName}-${cid}`,
+                  });
                   if (!row) continue;
-                  userResult.proposals++; summary.proposals++;
+                  userResult.proposals++;
+                  summary.proposals++;
                   try {
                     await store.appendRow(uid, row);
-                    userResult.persisted++; summary.persisted++;
+                    userResult.persisted++;
+                    summary.persisted++;
                   } catch (e) {
                     allOk = false;
-                    userResult.failedRows++; summary.failedRows++;
-                    summary.errors.push({ userId: uid, conv: cid, pass: passName, error: e.message });
+                    userResult.failedRows++;
+                    summary.failedRows++;
+                    summary.errors.push({
+                      userId: uid,
+                      conv: cid,
+                      pass: passName,
+                      error: e.message,
+                    });
                   }
                 }
                 if (allOk) processedConvs.add(cid);
@@ -618,13 +804,21 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         try {
           const g = await ensureLinkGrowth();
           const r = await g.runPass({ userId: uid });
-          summary.linkGrowth.push({ userId: uid, cooccur: r.cooccur, link: r.link, errors: r.errors });
+          summary.linkGrowth.push({
+            userId: uid,
+            cooccur: r.cooccur,
+            link: r.link,
+            errors: r.errors,
+          });
         } catch (e) {
           summary.linkGrowth.push({ userId: uid, error: e.message });
         }
       }
     } else if (users.length) {
-      summary.linkGrowth = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.linkGrowth)' };
+      summary.linkGrowth = {
+        enabled: false,
+        reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.linkGrowth)',
+      };
     }
 
     // MM-67 (BE-13): the nightly alias-merge sub-pass (all requested users).
@@ -636,13 +830,22 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         try {
           const am = await ensureAliasMerge();
           const r = await am.runPass({ userId: uid });
-          summary.aliasMerge.push({ userId: uid, proposed: r.proposed, merged: r.merged, skipped: r.skipped, errors: r.errors });
+          summary.aliasMerge.push({
+            userId: uid,
+            proposed: r.proposed,
+            merged: r.merged,
+            skipped: r.skipped,
+            errors: r.errors,
+          });
         } catch (e) {
           summary.aliasMerge.push({ userId: uid, error: e.message });
         }
       }
     } else if (users.length) {
-      summary.aliasMerge = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)' };
+      summary.aliasMerge = {
+        enabled: false,
+        reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)',
+      };
     }
 
     if (modelLayer && modelLayer.meter) summary.meter = modelLayer.meter.snapshot();
@@ -671,4 +874,11 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
   return { runPass, proposalToRow };
 }
 
-module.exports = { createIngestionLoop, proposalToRow, rowId, slugify, _personalSectionProposals: personalSectionProposals, _combinedCallFailed: combinedCallFailed };
+module.exports = {
+  createIngestionLoop,
+  proposalToRow,
+  rowId,
+  slugify,
+  _personalSectionProposals: personalSectionProposals,
+  _combinedCallFailed: combinedCallFailed,
+};

@@ -25,7 +25,8 @@ const SCHEMA_TYPES = {
   'page-projection': 'page-projection.product-a.json,page-projection.product-b.json',
   'search-request': 'search-request.product-a.json,search-request.product-b.json',
   'search-hit': 'search-hit.product-a.json,search-hit.product-b.json',
-  'lifecycle-action': 'lifecycle-action.product-a.json,lifecycle-action.product-b.json,lifecycle-action.product-b.refile.json',
+  'lifecycle-action':
+    'lifecycle-action.product-a.json,lifecycle-action.product-b.json,lifecycle-action.product-b.refile.json',
   'ingestion-batch': 'ingestion-batch.product-a.json,ingestion-batch.product-b.json',
   // MM-38 (BE-1): prompt revisions are a Product-B store surface (userId is
   // first-class there); Product A has no per-user prompt store, so one
@@ -53,7 +54,7 @@ function typeOf(v) {
 function typeMatches(declared, v) {
   const t = typeOf(v);
   if (Array.isArray(declared)) return declared.some((d) => typeMatches(d, v));
-  if (declared === 'integer') return t === 'integer' || t === 'number' && Number.isInteger(v);
+  if (declared === 'integer') return t === 'integer' || (t === 'number' && Number.isInteger(v));
   return t === declared;
 }
 
@@ -104,8 +105,10 @@ function validate(schema, value, root, ptr, errors) {
   }
 
   if (typeOf(value) === 'number' || typeOf(value) === 'integer') {
-    if (schema.minimum !== undefined && value < schema.minimum) fail(`value ${value} < minimum ${schema.minimum}`);
-    if (schema.maximum !== undefined && value > schema.maximum) fail(`value ${value} > maximum ${schema.maximum}`);
+    if (schema.minimum !== undefined && value < schema.minimum)
+      fail(`value ${value} < minimum ${schema.minimum}`);
+    if (schema.maximum !== undefined && value > schema.maximum)
+      fail(`value ${value} > maximum ${schema.maximum}`);
   }
 
   if (typeOf(value) === 'object') {
@@ -151,5 +154,7 @@ for (const [type, files] of Object.entries(SCHEMA_TYPES)) {
   }
 }
 
-console.log(`\n${checks} examples checked against ${Object.keys(SCHEMA_TYPES).length} schemas: ${checks - failures} ok, ${failures} failed.`);
+console.log(
+  `\n${checks} examples checked against ${Object.keys(SCHEMA_TYPES).length} schemas: ${checks - failures} ok, ${failures} failed.`,
+);
 process.exit(failures ? 1 : 0);
