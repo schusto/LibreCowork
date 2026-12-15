@@ -67,6 +67,10 @@ const TYPICAL_TOKENS = Object.freeze({
  */
 function createRebuild(deps = {}) {
   const { store, modelLayer, ingestAdapter, promptStore, ingestLoop, passes } = deps;
+  // MM-65 follow-up (Erik 2026-12-15, rebuild gap): the rebuild must produce
+  // the SAME graph state as the nightly. linkGrowth/aliasMerge ride in `passes`
+  // (the same object the nightly's loop reads its toggles from); the pass
+  // factories are optional injections, created lazily below.
 
   if (!ingestAdapter || typeof ingestAdapter.readConversations !== 'function') {
     throw new Error('rebuild: ingestAdapter with readConversations is required');
@@ -316,7 +320,21 @@ function createRebuild(deps = {}) {
       summaries.push(userSummary);
     }
 
-    return {
+    // MM-65 follow-up (Erik 2026-12-15, rebuild gap): the graph passes, same
+    // order and same toggle discipline as the nightly (ingest-loop.js): link
+    // growth first (it appends the link/cooccur rows), then alias merge (it
+    // folds same-subject pages, which the projection then resolves). Both are
+    // DEFAULT OFF; a disabled run records the reason and touches nothing. A
+    // failure never fails the rebuild: it is recorded in the summary.
+    const linkGrowthEnabled = () => {
+      if (passCfg && typeof passCfg.linkGrowth === 'boolean') return passCfg.linkGrowth;
+      return false;
+    };
+    const aliasMergeEnabled = () => {
+      if (passCfg && typeof passCfg.aliasMerge === 'boolean') return passCfg.aliasMerge;
+      return false;
+    };
+    const summary = {
       status: 'done',
       mode: 'run',
       users: summaries,
@@ -324,6 +342,74 @@ function createRebuild(deps = {}) {
       note: 'Rebuild re-ran ingestion over full history under current effective prompts; ' +
         'memoised conversations cost zero new calls; ledger writes are idempotent.',
     };
+    const uniqueUsers = [...new Set(users)];
+    if (uniqueUsers.length && linkGrowthEnabled()) {
+      summary.linkGrowth = [];
+      for (const uid of uniqueUsers) {
+        try {
+          const { createLinkGrowth } = require('./link-growth.js');
+          const g = passCfg.linkGrowthPass || createLinkGrowth({ store, modelLayer });
+          const r = await g.runPass({ userId: uid });
+          summary.linkGrowth.push({ userId: uid, cooccur: r.cooccur, link: r.link, errors: r.errors });
+        } catch (e) {
+          summary.linkGrowth.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (uniqueUsers.length) {
+      summary.linkGrowth = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.linkGrowth)' };
+    }
+    if (uniqueUsers.length && aliasMergeEnabled()) {
+      summary.aliasMerge = [];
+      for (const uid of uniqueUsers) {
+        try {
+          const { createAliasMerge } = require('./alias-merge.js');
+          const m = passCfg.aliasMergePass || createAliasMerge({ store });
+          const r = await m.runPass({ userId: uid });
+          summary.aliasMerge.push({ userId: uid, ...r });
+        } catch (e) {
+          summary.aliasMerge.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (uniqueUsers.length) {
+      summary.aliasMerge = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)' };
+    }
+
+    // 5) Republish every page so see_also is DERIVED from the fresh ledger
+    //    (republishPage builds see_also via buildSeeAlso — mcp-tools.js). The
+    //    nightly relies on republish-on-resolve; the rebuild writes rows
+    //    directly, so it must republish explicitly or the projections stay
+    //    stale after a rebuild. Best-effort: a page that fails to republish
+    //    is recorded, never fatal.
+    if (uniqueUsers.length && (linkGrowthEnabled() || aliasMergeEnabled())) {
+      summary.republished = { ok: 0, failed: [] };
+      for (const uid of uniqueUsers) {
+        try {
+          const pages = await store.listPages(uid, {});
+          // republishPage lives inside createMcpTools' closure and the rebuild
+          // cannot reach it; the projection is deterministic buildSeeAlso over
+          // the ledger (the same derivation republishPage uses), so write it
+          // straight onto each page. Explicit (non-related/cooccur) entries
+          // win on collisions, mirroring republishPage's merge order.
+          const { buildSeeAlso } = require('../core/see-also.js');
+          const rows = await store.listRows(uid, {});
+          const derived = buildSeeAlso(rows);
+          for (const p of pages) {
+            try {
+              const links = derived[p.slug] || [];
+              const explicit = (p.see_also || []).filter(
+                (l) => l && l.type !== 'related' && l.type !== 'cooccur',
+              );
+              await store.upsertPage(uid, { ...p, see_also: [...explicit, ...links] });
+              summary.republished.ok++;
+            } catch (e) { summary.republished.failed.push({ slug: p.slug, error: e.message }); }
+          }
+        } catch (e) {
+          summary.republished = { ok: summary.republished ? summary.republished.ok : 0, failed: [{ userId: uid, error: e.message }] };
+        }
+      }
+    }
+
+    return summary;
   }
 
   return { estimate, run, planFor, listUserIds: () => ingestAdapter.listUserIds(), _TYPICAL_TOKENS: TYPICAL_TOKENS };

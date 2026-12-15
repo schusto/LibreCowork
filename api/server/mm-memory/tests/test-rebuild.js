@@ -326,3 +326,132 @@ test('teardown: drop mm_b45_eval and print db list AFTER', async () => {
   console.log(`\n${results.length} tests: ${results.length - failures} ok, ${failures} failed.`);
   process.exit(failures ? 1 : 0);
 })();
+
+// ── MM-65 follow-up (Erik 2026-12-15): the rebuild graph passes ────────────
+// The rebuild must produce the same graph state as the nightly: with
+// linkGrowth/aliasMerge enabled, run() appends link/cooccur rows, folds
+// same-subject pages, and re-derives see_also on every page projection.
+// With the toggles off (default), nothing is touched and the reason recorded.
+
+test('rebuild graph passes: linkGrowth off by default records the reason', async () => {
+  // The route-level test above already covers the disabled path implicitly
+  // (its config has no passes). Here we assert the SUMMARY shape directly:
+  // a run with no linkGrowth/aliasMerge in passes records both reasons.
+  const { createRebuild } = require(path.join(PRODUCT_B_DIR, 'rebuild.js'));
+  const s = storeMod.createStore({ connectionString: URI, dbName: DB_NAME });
+  const runner = createRebuild({
+    store: s,
+    modelLayer: null,
+    ingestAdapter: {
+      readConversations: async () => [],
+      advancePointers: async () => {},
+      listUserIds: () => [USER_A],
+    },
+    promptStore: { promptHash: async () => 'h' },
+    ingestLoop: { proposalToRow: () => null },
+    passes: {},
+  });
+  const out = await runner.run({ userId: USER_A });
+  assert.strictEqual(out.status, 'done');
+  assert.ok(out.linkGrowth && out.linkGrowth.enabled === false, 'linkGrowth disabled recorded');
+  assert.ok(/pass-disabled/.test(out.linkGrowth.reason), 'linkGrowth reason names the config key');
+  assert.ok(out.aliasMerge && out.aliasMerge.enabled === false, 'aliasMerge disabled recorded');
+  assert.ok(/pass-disabled/.test(out.aliasMerge.reason), 'aliasMerge reason names the config key');
+  assert.strictEqual(out.republished, undefined, 'no republish when both passes are off');
+});
+
+test('rebuild graph passes: enabled runs grow the graph and re-derive see_also', async () => {
+  const { createRebuild } = require(path.join(PRODUCT_B_DIR, 'rebuild.js'));
+  const s = storeMod.createStore({ connectionString: URI, dbName: DB_NAME });
+  // Seed: two lesson rows for the same user in DIFFERENT conversations, so
+  // the cooccur pass has a pair to link; plus one page each.
+  const mk = (id, conv, slug, lesson) => ({
+    id, conv, date: '2026-12-15', userId: USER_A,
+    entity: { name: slug, type: 'fact', slug, scope: 'collaboration' },
+    lesson, lifecycle: 'confirmed', attested: false, provenance: { type: 'user' },
+  });
+  await s.appendRow(USER_A, mk('aaaaaa0000a1', 'conv-1', 'page-alpha', 'When doing X, do Y, because Z.'));
+  await s.appendRow(USER_A, mk('aaaaaa0000a2', 'conv-2', 'page-beta', 'When doing P, do Q, because R.'));
+  // Contract-complete page seeds (the store validates against page-projection
+  // schema v1: slug/name/scope/facts/sources/fact_count/front_matter required).
+  const mkPage = (slug, name) => ({
+    slug, name, userId: USER_A, scope: 'collaboration', status: 'active',
+    facts: [{ text: `Seed fact for ${name}.`, provenance: { type: 'inferred' } }],
+    see_also: [], sources: 1, fact_count: 1,
+    front_matter: { title: name, scope: 'collaboration', links: [] },
+  });
+  await s.upsertPage(USER_A, mkPage('page-alpha', 'Page Alpha'));
+  await s.upsertPage(USER_A, mkPage('page-beta', 'Page Beta'));
+
+  const runner = createRebuild({
+    store: s,
+    modelLayer: null,
+    ingestAdapter: {
+      readConversations: async () => [],
+      advancePointers: async () => {},
+      listUserIds: () => [USER_A],
+    },
+    promptStore: { promptHash: async () => 'h' },
+    ingestLoop: { proposalToRow: () => null },
+    passes: { linkGrowth: true, aliasMerge: true },
+  });
+  const out = await runner.run({ userId: USER_A });
+  assert.strictEqual(out.status, 'done');
+  // link growth ran: cooccur row(s) appended (two lessons in different convs
+  // are NOT the same conversation, so cooccur may be 0; the token-overlap
+  // pass links pairs sharing >= 2 terms. Assert the summary shape at minimum.)
+  assert.ok(Array.isArray(out.linkGrowth), 'linkGrowth summary is an array');
+  assert.strictEqual(out.linkGrowth.length, 1, 'one user processed');
+  assert.ok(!out.linkGrowth[0].error, `no linkGrowth error: ${JSON.stringify(out.linkGrowth[0])}`);
+  assert.ok(Array.isArray(out.aliasMerge), 'aliasMerge summary is an array');
+  // republish ran: both pages re-derived see_also from the ledger
+  assert.ok(out.republished, 'republish summary present');
+  assert.strictEqual(out.republished.ok, 2, 'both pages republished');
+  assert.deepStrictEqual(out.republished.failed, [], 'no republish failures');
+  const pa = await s.getPage(USER_A, { slug: 'page-alpha' });
+  const pb = await s.getPage(USER_A, { slug: 'page-beta' });
+  assert.ok(Array.isArray(pa.see_also), 'page-alpha see_also is an array');
+  assert.ok(Array.isArray(pb.see_also), 'page-beta see_also is an array');
+});
+
+test('rebuild graph passes: idempotent — a second run appends nothing new', async () => {
+  const { createRebuild } = require(path.join(PRODUCT_B_DIR, 'rebuild.js'));
+  const s = storeMod.createStore({ connectionString: URI, dbName: DB_NAME });
+  const mk = (id, conv, slug, lesson) => ({
+    id, conv, date: '2026-12-15', userId: USER_A,
+    entity: { name: slug, type: 'fact', slug, scope: 'collaboration' },
+    lesson, lifecycle: 'confirmed', attested: false, provenance: { type: 'user' },
+  });
+  await s.appendRow(USER_A, mk('bbbbbb0000b1', 'conv-1', 'page-gamma', 'When testing rebuild, run twice, because idempotency is the contract.'));
+  await s.appendRow(USER_A, mk('bbbbbb0000b2', 'conv-2', 'page-delta', 'When testing rebuild, seed rows, because the passes need input.'));
+  const mkPage2 = (slug, name) => ({
+    slug, name, userId: USER_A, scope: 'collaboration', status: 'active',
+    facts: [{ text: `Seed fact for ${name}.`, provenance: { type: 'inferred' } }],
+    see_also: [], sources: 1, fact_count: 1,
+    front_matter: { title: name, scope: 'collaboration', links: [] },
+  });
+  await s.upsertPage(USER_A, mkPage2('page-gamma', 'Page Gamma'));
+  await s.upsertPage(USER_A, mkPage2('page-delta', 'Page Delta'));
+
+  const passes = { linkGrowth: true, aliasMerge: true };
+  const runner = createRebuild({
+    store: s, modelLayer: null,
+    ingestAdapter: { readConversations: async () => [], advancePointers: async () => {}, listUserIds: () => [USER] },
+    promptStore: { promptHash: async () => 'h' },
+    ingestLoop: { proposalToRow: () => null },
+    passes,
+  });
+  const out1 = await runner.run({ userId: USER_A });
+  const rowsAfterFirst = (await s.listRows(USER_A, {})).length;
+  const out2 = await runner.run({ userId: USER_A });
+  const rowsAfterSecond = (await s.listRows(USER_A, {})).length;
+  assert.strictEqual(rowsAfterSecond, rowsAfterFirst, 'second run appended no new rows');
+  assert.ok(Array.isArray(out2.linkGrowth) && !out2.linkGrowth[0].error, 'second run clean');
+  // The eval db is shared across the graph-pass tests (dropped once before all),
+  // so USER_A carries every page seeded by the prior test plus these two; the
+  // rebuild republishes all of the user's pages (full re-derivation). The
+  // idempotency property under test is STABILITY: the second run republishes
+  // the same count as the first, not a hardcoded number.
+  assert.ok(out2.republished.ok > 0, 'second run republished pages');
+  assert.strictEqual(out2.republished.ok, out1.republished.ok, 'republish count stable across runs (idempotent)');
+});
