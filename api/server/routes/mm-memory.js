@@ -64,6 +64,13 @@ function ensureReady(req) {
       connectionString: conn,
       dbName: mm.dbName || 'mm_memory',
     });
+    // MM-79: create the (userId,id) UNIQUE index and query indexes. Without
+    // this, appendRow's duplicate-replay idempotency (Mongo 11000 catch)
+    // never fires and replays land as duplicate ledger rows. Fire-and-forget
+    // like the sibling init() calls below: never fail the request path on an
+    // index error, but DO log it. createIndexes is idempotent.
+    store.init().catch((e) =>
+      console.error('[mm-memory] store index init failed (idempotency degraded until indexes exist):', e.message));
     // MM-68 (BE-14): config-gated semantic leg construction. The embeddings
     // block (memory.mm.embeddings) must be explicitly enabled AND the store
     // must expose a db handle; any failure degrades to keyword-only (the
@@ -645,6 +652,10 @@ function ensureRebuild(req) {
     stateDbName: dbName,
   });
   const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../mm-memory/product-b/ingest-passes');
+  // MM-65 follow-up (Erik 2026-12-15, rebuild gap): the graph-pass toggles
+  // ride the same config surface as the nightly (memory.mm.ingest.passes), so
+  // a rebuild honours linkGrowth/aliasMerge exactly as the loop does.
+  const passesCfg = (mm && mm.ingest && mm.ingest.passes) || {};
   rebuildRunner = createRebuild({
     store,
     modelLayer,
@@ -655,6 +666,8 @@ function ensureRebuild(req) {
       agentImprovementPass: createAgentImprovementPass({ promptStore: ps }),
       personalLearningPass: createPersonalLearningPass({ promptStore: ps }),
       runDistillSubPass,
+      linkGrowth: passesCfg.linkGrowth === true,
+      aliasMerge: passesCfg.aliasMerge === true,
     },
   });
   return rebuildRunner;
