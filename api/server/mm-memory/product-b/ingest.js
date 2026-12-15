@@ -51,9 +51,9 @@ const CONV_COLLECTION = 'conversations';
 const MSG_COLLECTION = 'messages';
 
 // Signal-filter thresholds (deterministic; no model call).
-const MIN_USER_TURNS = 3;       // fewer than this many user turns -> skip
-const MIN_USER_CHARS = 60;      // fewer than this many user chars -> skip
-const TOOL_HEAVY_RATIO = 0.6;   // >60% of agent turns tool-ish -> skip
+const MIN_USER_TURNS = 3; // fewer than this many user turns -> skip
+const MIN_USER_CHARS = 60; // fewer than this many user chars -> skip
+const TOOL_HEAVY_RATIO = 0.6; // >60% of agent turns tool-ish -> skip
 
 // ── text extraction (LibreChat message shape) ────────────────────────────────
 
@@ -109,7 +109,10 @@ function signalFilter(turns) {
     const toolCount = agentTurns.filter((t) => isToolOutput(t.content)).length;
     const ratio = toolCount / agentTurns.length;
     if (ratio > TOOL_HEAVY_RATIO) {
-      return { skip: true, reason: `tool-heavy (${Math.round(ratio * 100)}% of agent turns are raw tool output > ${Math.round(TOOL_HEAVY_RATIO * 100)}%)` };
+      return {
+        skip: true,
+        reason: `tool-heavy (${Math.round(ratio * 100)}% of agent turns are raw tool output > ${Math.round(TOOL_HEAVY_RATIO * 100)}%)`,
+      };
     }
   }
 
@@ -196,9 +199,7 @@ function createIngestAdapter(opts = {}) {
     if (injectedClient) return injectedClient;
     if (!ownedClient) {
       const { MongoClient } = require(resolveDriverPath());
-      ownedClient = new MongoClient(
-        options.connectionString || 'mongodb://127.0.0.1:27017',
-      );
+      ownedClient = new MongoClient(options.connectionString || 'mongodb://127.0.0.1:27017');
     }
     return ownedClient;
   }
@@ -216,8 +217,12 @@ function createIngestAdapter(opts = {}) {
     }
   }
 
-  function libDb() { return client().db(dbName); }
-  function stateCol() { return client().db(stateDbName).collection(stateCollName); }
+  function libDb() {
+    return client().db(dbName);
+  }
+  function stateCol() {
+    return client().db(stateDbName).collection(stateCollName);
+  }
 
   /** Idempotent index creation for the pointer collection. Call once at startup. */
   async function initState() {
@@ -285,7 +290,8 @@ function createIngestAdapter(opts = {}) {
     const since = opts.since instanceof Date ? opts.since : null;
     const maxConvos = Number.isFinite(opts.limit) ? opts.limit : limit;
 
-    const convos = await libDb().collection(convCollName)
+    const convos = await libDb()
+      .collection(convCollName)
       .find({ user: userId, isArchived: { $ne: true } })
       .sort({ updatedAt: -1 })
       .limit(maxConvos)
@@ -301,7 +307,8 @@ function createIngestAdapter(opts = {}) {
       const msgQuery = { conversationId: convId };
       if (cutoff) msgQuery.createdAt = { $gt: cutoff };
 
-      const msgs = await libDb().collection(msgCollName)
+      const msgs = await libDb()
+        .collection(msgCollName)
         .find(msgQuery)
         .sort({ createdAt: 1 })
         .toArray();
@@ -388,12 +395,16 @@ function createIngestAdapter(opts = {}) {
       const filter = signalFilter(turns);
       if (filter.skip) continue; // deterministic skip: no model call, no batch
 
-      const firstTs = turns[0].createdAt instanceof Date ? turns[0].createdAt : new Date(turns[0].createdAt);
+      const firstTs =
+        turns[0].createdAt instanceof Date ? turns[0].createdAt : new Date(turns[0].createdAt);
       const date = firstTs.toISOString().split('T')[0];
 
       // Deterministic shaping: one line per turn, role-tagged.
       const shaped = turns
-        .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${String(t.content).replace(/\s+/g, ' ').trim()}`)
+        .map(
+          (t) =>
+            `[${t.role === 'user' ? 'User' : 'Agent'}]: ${String(t.content).replace(/\s+/g, ' ').trim()}`,
+        )
         .join('\n');
 
       const batch = {
@@ -408,7 +419,11 @@ function createIngestAdapter(opts = {}) {
         verification: { quote_verified: false, verifier: 'none' },
       };
 
-      const { verdict } = await modelLayer.call('extraction', { input: shaped, userId, promptHash });
+      const { verdict } = await modelLayer.call('extraction', {
+        input: shaped,
+        userId,
+        promptHash,
+      });
 
       let reason = null;
       if (verdict && verdict.disabled) {
@@ -417,9 +432,7 @@ function createIngestAdapter(opts = {}) {
       } else if (verdict && verdict.skipped) {
         reason = verdict.reason || 'signal-filter-skipped';
       } else if (verdict && Array.isArray(verdict.proposals)) {
-        batch.proposals = verdict.proposals
-          .map((p) => mapProposal(p))
-          .filter(Boolean);
+        batch.proposals = verdict.proposals.map((p) => mapProposal(p)).filter(Boolean);
         if (batch.proposals.length === 0) reason = 'no-proposals-returned';
       } else {
         reason = 'no-verdict';
@@ -427,7 +440,9 @@ function createIngestAdapter(opts = {}) {
 
       const errors = validateBatch(batch);
       if (errors.length) {
-        throw new Error(`proposeLessons: batch for ${convId} failed contract validation: ${errors.join('; ')}`);
+        throw new Error(
+          `proposeLessons: batch for ${convId} failed contract validation: ${errors.join('; ')}`,
+        );
       }
       out.push({ batch, reason });
     }
@@ -445,20 +460,35 @@ function createIngestAdapter(opts = {}) {
     if (p.provenance && typeof p.provenance === 'object' && p.provenance.type) {
       proposal.provenance = { type: p.provenance.type };
       // Invariant (§5.6): unproven sources are never attested at ingestion.
-      proposal.provenance.type = proposal.provenance.type === 'attested' ? 'inferred' : proposal.provenance.type;
+      proposal.provenance.type =
+        proposal.provenance.type === 'attested' ? 'inferred' : proposal.provenance.type;
     }
-    if (p.entity_hint && typeof p.entity_hint === 'object' &&
-        p.entity_hint.name && p.entity_hint.type && p.entity_hint.scope) {
-      proposal.entity_hint = { name: p.entity_hint.name, type: p.entity_hint.type, scope: p.entity_hint.scope };
-      if (typeof p.entity_hint.subject === 'string') proposal.entity_hint.subject = p.entity_hint.subject;
+    if (
+      p.entity_hint &&
+      typeof p.entity_hint === 'object' &&
+      p.entity_hint.name &&
+      p.entity_hint.type &&
+      p.entity_hint.scope
+    ) {
+      proposal.entity_hint = {
+        name: p.entity_hint.name,
+        type: p.entity_hint.type,
+        scope: p.entity_hint.scope,
+      };
+      if (typeof p.entity_hint.subject === 'string')
+        proposal.entity_hint.subject = p.entity_hint.subject;
     }
     return proposal;
   }
 
   return {
-    connect, close, initState,
-    getPointer, setPointer,
-    readConversations, advancePointers,
+    connect,
+    close,
+    initState,
+    getPointer,
+    setPointer,
+    readConversations,
+    advancePointers,
     proposeLessons,
     listUserIds, // MM-45 (BE-7): the rebuild endpoint's scope:"all" needs it
     // Exposed for tests:

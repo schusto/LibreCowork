@@ -33,24 +33,38 @@ const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
 // ── fixture (synthetic, contract-shaped) ────────────────────────────────────
 
 function lessonRow(over) {
-  return Object.assign({
-    id: 'b79b79b7979',
-    conv: 'conv-2026-0001',
-    date: '2026-12-01',
-    entity: { name: 'example-method', type: 'task-type', slug: 'example-method', scope: 'collaboration' },
-    lesson: 'Synthetic lesson text for MM-79 index wiring test.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'assumption',
-  }, over || {});
+  return Object.assign(
+    {
+      id: 'b79b79b7979',
+      conv: 'conv-2026-0001',
+      date: '2026-12-01',
+      entity: {
+        name: 'example-method',
+        type: 'task-type',
+        slug: 'example-method',
+        scope: 'collaboration',
+      },
+      lesson: 'Synthetic lesson text for MM-79 index wiring test.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'assumption',
+    },
+    over || {},
+  );
 }
 
 // ── tiny test harness (same shape as the other product-b suites) ────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── lifecycle: connect, record db list ──────────────────────────────────────
 
@@ -78,7 +92,9 @@ test('WITHOUT init(): replayed appendRow (same userId+id) lands as DUPLICATE row
   await db.collection('mm_ledger_gapdemo').insertOne(Object.assign({}, row, { userId: 'user-a' }));
   // No unique index on this collection -> Mongo accepts the replay silently.
   // appendRow's 11000 catch never fires; the duplicate simply lands.
-  const count = await db.collection('mm_ledger_gapdemo').countDocuments({ userId: 'user-a', id: 'b79000000001' });
+  const count = await db
+    .collection('mm_ledger_gapdemo')
+    .countDocuments({ userId: 'user-a', id: 'b79000000001' });
   eq(count, 2, 'GAP: without the unique index the replay duplicated (this is the defect)');
 });
 
@@ -95,7 +111,9 @@ test('WITH init(): replayed appendRow returns the existing row, single stored ro
   const second = await s.appendRow('user-a', row); // unique index -> 11000 -> idempotent path
   ok(second, 'second append did not throw (idempotent path)');
   eq(second.id, first.id, 'second call returns the existing row');
-  const count = await db.collection('mm_ledger').countDocuments({ userId: 'user-a', id: 'b79000000002' });
+  const count = await db
+    .collection('mm_ledger')
+    .countDocuments({ userId: 'user-a', id: 'b79000000002' });
   eq(count, 1, 'exactly one stored row after replay (re-running is free)');
 });
 
@@ -105,8 +123,12 @@ test('wiring: mcp-server.js main path calls store.init() after buildStore', asyn
   const fs = require('fs');
   const src = fs.readFileSync(path.join(PRODUCT_B_DIR, 'mcp-server.js'), 'utf8');
   const mainBlock = src.slice(src.indexOf('if (require.main === module)'));
-  ok(/store\.init\(\)/.test(mainBlock),
-    'mcp-server.js require.main block must await store.init() after buildStore');
+  // Prettier (MM-82) reflows the call to a chained `store\n  .init()` form;
+  // match both the single-line and the chain-across-lines shape.
+  ok(
+    /store\s*\.\s*init\s*\(\s*\)/.test(mainBlock),
+    'mcp-server.js require.main block must await store.init() after buildStore',
+  );
 });
 
 // ── teardown ────────────────────────────────────────────────────────────────
@@ -115,7 +137,11 @@ test('teardown: drop mm_b79_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b79_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

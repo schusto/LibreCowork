@@ -23,11 +23,19 @@ const Module = require('module');
 const MM_DIR = path.resolve(__dirname, '..');
 const SERVER_DIR = path.resolve(MM_DIR, '..');
 
-let pass = 0, fail = 0;
+let pass = 0,
+  fail = 0;
 const failures = [];
 async function test(name, fn) {
-  try { await fn(); pass++; console.log(`  ok  ${name}`); }
-  catch (e) { fail++; failures.push(name); console.log(`FAIL  ${name}\n      ${e.message}`); }
+  try {
+    await fn();
+    pass++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    fail++;
+    failures.push(name);
+    console.log(`FAIL  ${name}\n      ${e.message}`);
+  }
 }
 
 // ── module stubs for the real router file's unresolvable imports ───────────
@@ -56,7 +64,9 @@ function makeRouterRecorder() {
     patch: (...a) => routes.push({ method: 'patch', tuple: a }),
     put: (...a) => routes.push({ method: 'put', tuple: a }),
     delete: (...a) => routes.push({ method: 'delete', tuple: a }),
-    use: (...a) => { routes.push({ method: 'use', tuple: a }); },
+    use: (...a) => {
+      routes.push({ method: 'use', tuple: a });
+    },
   };
   return router;
 }
@@ -74,7 +84,9 @@ const inert = (req, res, next) => next();
 const inertAsync = () => async (req, res, next) => next();
 
 // configMiddleware stub: leaves req.config as the test set it (may be undefined).
-function configMiddlewareStub(req, res, next) { next(); }
+function configMiddlewareStub(req, res, next) {
+  next();
+}
 const MIDDLEWARE_STUB = { requireJwtAuth: inert, configMiddleware: configMiddlewareStub };
 stubModule(path.join(SERVER_DIR, 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
@@ -120,10 +132,12 @@ stubModule('~/models', {
 // ── load the REAL router file ───────────────────────────────────────────────
 const MEMORIES_ROUTE = path.resolve(SERVER_DIR, 'routes', 'memories.js');
 if (!require('fs').existsSync(MEMORIES_ROUTE)) {
-  console.log('SKIP: routes/memories.js not present in this tree (canonical carries no host routes).');
+  console.log(
+    'SKIP: routes/memories.js not present in this tree (canonical carries no host routes).',
+  );
   process.exit(0);
 }
-const memoriesRouter = require(MEMORIES_ROUTE);
+require(MEMORIES_ROUTE); // presence check only: loading the route module is the assertion
 const mmFreeze = require(path.resolve(MM_DIR, 'product-b', 'mmFreeze.js'));
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -132,8 +146,15 @@ function makeRes() {
     statusCode: 200,
     body: null,
     headersSent: false,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; res.headersSent = true; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      res.headersSent = true;
+      return res;
+    },
   };
   return res;
 }
@@ -154,7 +175,12 @@ async function runChain(tuple, req) {
   const fns = [...flat(useFns), ...flat(routeFns)];
   let i = 0;
   const next = (err) => {
-    if (err) { res.statusCode = 500; res.body = { error: String(err) }; res.headersSent = true; return; }
+    if (err) {
+      res.statusCode = 500;
+      res.body = { error: String(err) };
+      res.headersSent = true;
+      return;
+    }
     if (i >= fns.length || res.headersSent) return;
     const fn = fns[i++];
     return fn(req, res, next);
@@ -182,8 +208,11 @@ async function main() {
     try {
       const req = { user: { id: 'u1' }, body: { key: 'test_key', value: 'v' }, query: {} }; // no config at all
       const res = await runChain(route.tuple, req);
-      assert.strictEqual(res.statusCode, 409,
-        `expected 409 MM_ACTIVE when process freeze is set and req.config is missing, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+      assert.strictEqual(
+        res.statusCode,
+        409,
+        `expected 409 MM_ACTIVE when process freeze is set and req.config is missing, got ${res.statusCode}: ${JSON.stringify(res.body)}`,
+      );
       assert.strictEqual(res.body && res.body.error, 'MM_ACTIVE');
     } finally {
       mmFreeze.setMmFreezeForTests(false);
@@ -192,18 +221,35 @@ async function main() {
 
   await test('(ii) req.config mm enabled, process flag NOT set => 409 MM_ACTIVE', async () => {
     mmFreeze.setMmFreezeForTests(false);
-    const req = { user: { id: 'u1' }, body: { key: 'test_key', value: 'v' }, query: {},
-      config: { memory: { mm: { enabled: true } } } };
+    const req = {
+      user: { id: 'u1' },
+      body: { key: 'test_key', value: 'v' },
+      query: {},
+      config: { memory: { mm: { enabled: true } } },
+    };
     const res = await runChain(route.tuple, req);
-    assert.strictEqual(res.statusCode, 409, `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+    assert.strictEqual(
+      res.statusCode,
+      409,
+      `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`,
+    );
     assert.strictEqual(res.body && res.body.error, 'MM_ACTIVE');
   });
 
   await test('(iii) neither source frozen => write passes the guard (no 409)', async () => {
     mmFreeze.setMmFreezeForTests(false);
-    const req = { user: { id: 'u1' }, body: { key: 'test_key', value: 'v' }, query: {}, config: {} };
+    const req = {
+      user: { id: 'u1' },
+      body: { key: 'test_key', value: 'v' },
+      query: {},
+      config: {},
+    };
     const res = await runChain(route.tuple, req);
-    assert.notStrictEqual(res.statusCode, 409, `guard must pass through when MM is off, got 409: ${JSON.stringify(res.body)}`);
+    assert.notStrictEqual(
+      res.statusCode,
+      409,
+      `guard must pass through when MM is off, got 409: ${JSON.stringify(res.body)}`,
+    );
     assert(!res.body || res.body.error !== 'MM_ACTIVE');
   });
 
@@ -214,7 +260,11 @@ async function main() {
     try {
       const req = { user: { id: 'u1' }, params: { key: 'test_key' }, query: {} }; // no config
       const res = await runChain(delRoute.tuple, req);
-      assert.strictEqual(res.statusCode, 409, `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+      assert.strictEqual(
+        res.statusCode,
+        409,
+        `expected 409, got ${res.statusCode}: ${JSON.stringify(res.body)}`,
+      );
       assert.strictEqual(res.body && res.body.error, 'MM_ACTIVE');
     } finally {
       mmFreeze.setMmFreezeForTests(false);
@@ -222,8 +272,14 @@ async function main() {
   });
 
   console.log(`\n${pass} passed, ${fail} failed`);
-  if (fail > 0) { console.log('Failures:\n  ' + failures.join('\n  ')); process.exit(1); }
+  if (fail > 0) {
+    console.log('Failures:\n  ' + failures.join('\n  '));
+    process.exit(1);
+  }
   process.exit(0);
 }
 
-main().catch((e) => { console.error('SUITE ERROR:', e); process.exit(1); });
+main().catch((e) => {
+  console.error('SUITE ERROR:', e);
+  process.exit(1);
+});

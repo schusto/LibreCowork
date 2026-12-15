@@ -26,23 +26,81 @@
 // wholesale via MEMORY_SEARCH_CONFIG={"stopwords":[...]}. The core contains no
 // language-specific logic beyond this one default list.
 const DEFAULT_CONFIG = Object.freeze({
-  rrfK: 60,                    // RRF constant (the standard value)
+  rrfK: 60, // RRF constant (the standard value)
   legWeights: { semantic: 1, keyword: 1 },
   stopwords: Object.freeze([
-    'the', 'a', 'an', 'and', 'or', 'but', 'of', 'to', 'in', 'on', 'for', 'with',
-    'is', 'are', 'was', 'were', 'be', 'been', 'being', 'this', 'that', 'these',
-    'those', 'it', 'its', 'as', 'at', 'by', 'from', 'into', 'about', 'how',
-    'what', 'when', 'where', 'why', 'which', 'who', 'do', 'does', 'did', 'can',
-    'will', 'would', 'should', 'could', 'not', 'no', 'yes', 'if', 'then', 'than',
-    'so', 'we', 'you', 'i', 'he', 'she', 'they', 'them', 'his', 'her', 'our',
-    'your', 'their',
+    'the',
+    'a',
+    'an',
+    'and',
+    'or',
+    'but',
+    'of',
+    'to',
+    'in',
+    'on',
+    'for',
+    'with',
+    'is',
+    'are',
+    'was',
+    'were',
+    'be',
+    'been',
+    'being',
+    'this',
+    'that',
+    'these',
+    'those',
+    'it',
+    'its',
+    'as',
+    'at',
+    'by',
+    'from',
+    'into',
+    'about',
+    'how',
+    'what',
+    'when',
+    'where',
+    'why',
+    'which',
+    'who',
+    'do',
+    'does',
+    'did',
+    'can',
+    'will',
+    'would',
+    'should',
+    'could',
+    'not',
+    'no',
+    'yes',
+    'if',
+    'then',
+    'than',
+    'so',
+    'we',
+    'you',
+    'i',
+    'he',
+    'she',
+    'they',
+    'them',
+    'his',
+    'her',
+    'our',
+    'your',
+    'their',
   ]),
-  minTokenLength: 3,           // tokens shorter than this carry no signal
-  assumptionFactor: 0.7,       // lifecycle=assumption penalty (weighted down, never dropped)
-  sourceWeightFloor: 0.7,      // inferred-row weight at sources=1
-  sourceWeightStep: 0.15,      // log2 step: s=1 -> 0.70, s=2 -> 0.85, s>=3 -> 1.00
-  attestedWeight: 1,           // attested bypass value
-  defaultLimit: 10,            // contract maximum
+  minTokenLength: 3, // tokens shorter than this carry no signal
+  assumptionFactor: 0.7, // lifecycle=assumption penalty (weighted down, never dropped)
+  sourceWeightFloor: 0.7, // inferred-row weight at sources=1
+  sourceWeightStep: 0.15, // log2 step: s=1 -> 0.70, s=2 -> 0.85, s>=3 -> 1.00
+  attestedWeight: 1, // attested bypass value
+  defaultLimit: 10, // contract maximum
 });
 
 function loadConfig() {
@@ -74,7 +132,7 @@ function tokenize(text, cfg) {
   // C9 parity proof holds for Swedish content.
   return text
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, " ")
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
     .split(/\s+/)
     .map((t) => t.trim())
     .filter((t) => t.length >= minLen && !stop.has(t));
@@ -105,7 +163,11 @@ function fuse(semanticHits, keywordHits, opts = {}) {
   // Ties now break by id ascending, so identical index state yields a
   // byte-identical ranking (same determinism doctrine as the adapter's
   // {score: -1, slug: 1} sort).
-  const byIdAsc = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const byIdAsc = (a, b) => {
+    if (a.id < b.id) return -1;
+    if (a.id > b.id) return 1;
+    return 0;
+  };
 
   const merged = new Map();
   const legs = [
@@ -123,7 +185,7 @@ function fuse(semanticHits, keywordHits, opts = {}) {
       merged.set(id, entry);
     });
   });
-  return [...merged.values()].sort((a, b) => (b.score - a.score) || byIdAsc(a, b));
+  return [...merged.values()].sort((a, b) => b.score - a.score || byIdAsc(a, b));
 }
 
 // ── rankWeight ───────────────────────────────────────────────────────────────
@@ -138,8 +200,7 @@ function fuse(semanticHits, keywordHits, opts = {}) {
 function rankWeight(row) {
   const cfg = loadConfig();
   const r = row || {};
-  const attested = r.attested === true ||
-    (r.provenance && r.provenance.type === 'attested');
+  const attested = r.attested === true || (r.provenance && r.provenance.type === 'attested');
   let base;
   if (attested) {
     base = cfg.attestedWeight;
@@ -167,8 +228,14 @@ function defaultKeywordSearch(query, limit, documents, cfg) {
     const d = doc || {};
     const haystack = [
       Array.isArray(d.keywords) ? d.keywords.join(' ') : '',
-      d.name, d.summary, d.slug, d.applies_when,
-    ].filter(Boolean).join(' ').toLowerCase();
+      d.name,
+      d.summary,
+      d.slug,
+      d.applies_when,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
     const overlap = tokens.reduce((n, t) => n + (haystack.includes(t) ? 1 : 0), 0);
     if (overlap > 0) out.push({ id, score: overlap });
   }
@@ -182,18 +249,26 @@ function passesFilters(doc, filters) {
   if (f.attestedOnly === true && d.attested !== true) return false;
   if (f.lifecycle && d.lifecycle !== f.lifecycle) return false;
   if (Array.isArray(f.scopes) && f.scopes.length && !f.scopes.includes(d.scope)) return false;
-  if (Array.isArray(f.tags) && f.tags.length && !f.tags.every((t) => (d.tags || []).includes(t))) return false;
+  if (Array.isArray(f.tags) && f.tags.length && !f.tags.every((t) => (d.tags || []).includes(t)))
+    return false;
   if (f.userId && d.userId && d.userId !== f.userId) return false;
   return true;
 }
 
 // ── SearchHit projection (contract v1 §5.4) ──────────────────────────────────
+// Which legs matched, as the contract label. Extracted from a nested
+// ternary (no-nested-ternary); same three-way logic, same order.
+function matchedViaLabel(matchedVia) {
+  if (matchedVia.length === 2) return 'semantic+keyword';
+  return matchedVia[0] === 0 ? 'semantic' : 'keyword';
+}
+
 function projectHit(doc, fusedScore, matchedVia, related) {
   const d = doc || {};
   const hit = {
     slug: d.slug,
     name: d.name || d.slug,
-    matched_via: matchedVia.length === 2 ? 'semantic+keyword' : (matchedVia[0] === 0 ? 'semantic' : 'keyword'),
+    matched_via: matchedViaLabel(matchedVia),
     score: fusedScore,
   };
   // MM-65 (BE-12): additive contract change - an OPTIONAL `related` field
@@ -235,9 +310,10 @@ function projectHit(doc, fusedScore, matchedVia, related) {
 async function hybridSearch(request, deps = {}) {
   const cfg = loadConfig();
   const req = request || {};
-  const limit = Number.isInteger(req.limit) && req.limit >= 1
-    ? Math.min(req.limit, cfg.defaultLimit)
-    : cfg.defaultLimit;
+  const limit =
+    Number.isInteger(req.limit) && req.limit >= 1
+      ? Math.min(req.limit, cfg.defaultLimit)
+      : cfg.defaultLimit;
   const documents = deps.documents && typeof deps.documents === 'object' ? deps.documents : {};
 
   // Leg 1: semantic (injected vector engine; never constructed here).
@@ -327,7 +403,8 @@ async function hybridSearch(request, deps = {}) {
     // related/cooccur see_also edges (slug -> edges); a hit carries them in
     // the optional `related` field. Supersede edges keep their existing
     // shadow-entry path above and are never traversed here.
-    const relatedMap = deps.relatedEdges && typeof deps.relatedEdges === 'object' ? deps.relatedEdges : null;
+    const relatedMap =
+      deps.relatedEdges && typeof deps.relatedEdges === 'object' ? deps.relatedEdges : null;
     const related = relatedMap ? relatedMap[f.id] : null;
     hits.push(projectHit(doc, f.score, f.matchedVia, related));
     if (hits.length >= limit) break;
@@ -357,7 +434,9 @@ async function suggestRefileTargets(store, textOrSlug, opts = {}) {
   if (typeof o.userId !== 'string' || !o.userId) {
     throw new Error('suggestRefileTargets: opts.userId is required');
   }
-  const term = String(textOrSlug || '').toLowerCase().trim();
+  const term = String(textOrSlug || '')
+    .toLowerCase()
+    .trim();
   if (term.length < 2) return [];
   const tokens = term.split(/\s+/).filter((t) => t.length >= 2);
   if (!tokens.length) return [];
@@ -383,4 +462,12 @@ async function suggestRefileTargets(store, textOrSlug, opts = {}) {
   return scored.slice(0, limit);
 }
 
-module.exports = { fuse, rankWeight, hybridSearch, tokenize, defaultKeywordSearch, loadConfig, suggestRefileTargets };
+module.exports = {
+  fuse,
+  rankWeight,
+  hybridSearch,
+  tokenize,
+  defaultKeywordSearch,
+  loadConfig,
+  suggestRefileTargets,
+};

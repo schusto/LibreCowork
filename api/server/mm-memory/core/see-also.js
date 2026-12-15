@@ -32,9 +32,17 @@ function pairKey(a, b) {
 const cooccurId = (a, b, conv) =>
   crypto.createHash('md5').update(`cooccur|${a}|${b}|${conv}`).digest('hex').slice(0, 12);
 const linkId = (a, b) =>
-  crypto.createHash('md5').update(`link|${pairKey(a, b)}`).digest('hex').slice(0, 12);
+  crypto
+    .createHash('md5')
+    .update(`link|${pairKey(a, b)}`)
+    .digest('hex')
+    .slice(0, 12);
 const linkRejectId = (a, b) =>
-  crypto.createHash('md5').update(`link_reject|${pairKey(a, b)}`).digest('hex').slice(0, 12);
+  crypto
+    .createHash('md5')
+    .update(`link_reject|${pairKey(a, b)}`)
+    .digest('hex')
+    .slice(0, 12);
 
 /**
  * buildSeeAlso(ledgerRows) -> { [slug]: see_also[] }
@@ -93,8 +101,10 @@ function buildSeeAlso(ledgerRows) {
   // Stable sort: type then to (and why as final tiebreak) — byte-identical
   // output for the same ledger, regardless of input order.
   for (const slug of Object.keys(map)) {
-    map[slug].sort((x, y) =>
-      x.type.localeCompare(y.type) || x.to.localeCompare(y.to) || x.why.localeCompare(y.why));
+    map[slug].sort(
+      (x, y) =>
+        x.type.localeCompare(y.type) || x.to.localeCompare(y.to) || x.why.localeCompare(y.why),
+    );
   }
   return map;
 }
@@ -121,9 +131,7 @@ function buildSeeAlso(ledgerRows) {
 function mergeSeeAlso(existingPage, derivedLinks, slug) {
   const existing = (existingPage && existingPage.see_also) || [];
   const derived = Array.isArray(derivedLinks) ? derivedLinks : [];
-  const explicit = existing.filter(
-    (l) => l && l.type !== 'related' && l.type !== 'cooccur',
-  );
+  const explicit = existing.filter((l) => l && l.type !== 'related' && l.type !== 'cooccur');
   const explicitRel = existing.filter(
     (l) => l && (l.type === 'related' || l.type === 'cooccur') && l.to && l.to !== slug,
   );
@@ -135,8 +143,10 @@ function mergeSeeAlso(existingPage, derivedLinks, slug) {
     seenKeys.add(key);
     links.push(l);
   }
-  links.sort((x, y) =>
-    String(x.type).localeCompare(String(y.type)) || String(x.to).localeCompare(String(y.to)));
+  links.sort(
+    (x, y) =>
+      String(x.type).localeCompare(String(y.type)) || String(x.to).localeCompare(String(y.to)),
+  );
   return links;
 }
 

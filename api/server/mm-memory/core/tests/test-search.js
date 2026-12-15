@@ -26,17 +26,24 @@ const SCHEMA_DIR = path.join(__dirname, '..', '..', 'contract', 'v1', 'schemas')
 function findAjv() {
   const candidates = [];
   if (process.env.MM_AJV_PATH) candidates.push(process.env.MM_AJV_PATH);
-  try { candidates.push(path.dirname(require.resolve('ajv'))); } catch (_) {}
+  try {
+    candidates.push(path.dirname(require.resolve('ajv')));
+  } catch (_) {
+    /* candidate failed to load; keep scanning */
+  }
   for (const t of [
     'mcp/kaneo/node_modules/ajv',
     'mcp/web-recipe/node_modules/ajv',
     'mcp/desktop-commander/node_modules/ajv',
-  ]) candidates.push(path.join(REPO_ROOT, t));
+  ])
+    candidates.push(path.join(REPO_ROOT, t));
   for (const c of candidates) {
     try {
       const AjvCtor = require(c);
       return new (AjvCtor.default || AjvCtor)({ strict: false, allErrors: true });
-    } catch (_) {}
+    } catch (_) {
+      /* candidate failed to load; keep scanning */
+    }
   }
   return null;
 }
@@ -44,12 +51,16 @@ function findAjv() {
 const ajv = findAjv();
 function compileAjv(schemaFile, key) {
   const schema = JSON.parse(fs.readFileSync(path.join(SCHEMA_DIR, schemaFile), 'utf8'));
-  const { $schema, ...rest } = schema;
+  const { $schema: _schema, ...rest } = schema;
   ajv.addSchema(rest, key);
   return ajv.getSchema(key);
 }
-const validateHit = ajv ? compileAjv('search-hit.schema.json', 'mm-contract/v1/search-hit.schema.json') : null;
-const validateRequest = ajv ? compileAjv('search-request.schema.json', 'mm-contract/v1/search-request.schema.json') : null;
+const validateHit = ajv
+  ? compileAjv('search-hit.schema.json', 'mm-contract/v1/search-hit.schema.json')
+  : null;
+const validateRequest = ajv
+  ? compileAjv('search-request.schema.json', 'mm-contract/v1/search-request.schema.json')
+  : null;
 
 function assertValidHit(hit, label) {
   if (!validateHit) return; // no ajv available: structural bar only
@@ -65,17 +76,29 @@ function assertValidRequest(req, label) {
 // ── Test harness ────────────────────────────────────────────────────────────
 const results = [];
 function test(name, fn) {
-  try { fn(); results.push({ name, ok: true }); }
-  catch (e) { results.push({ name, ok: false, err: e.message }); }
+  try {
+    fn();
+    results.push({ name, ok: true });
+  } catch (e) {
+    results.push({ name, ok: false, err: e.message });
+  }
 }
 const asyncTests = [];
-function atest(name, fn) { asyncTests.push({ name, fn }); }
-function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
+function atest(name, fn) {
+  asyncTests.push({ name, fn });
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
 function assertEq(actual, expected, msg) {
-  if (actual !== expected) throw new Error(`${msg || 'mismatch'}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  if (actual !== expected)
+    throw new Error(
+      `${msg || 'mismatch'}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+    );
 }
 function assertClose(actual, expected, msg) {
-  if (Math.abs(actual - expected) > 1e-12) throw new Error(`${msg || 'mismatch'}: expected ${expected}, got ${actual}`);
+  if (Math.abs(actual - expected) > 1e-12)
+    throw new Error(`${msg || 'mismatch'}: expected ${expected}, got ${actual}`);
 }
 
 // ── Fixtures (synthetic) ────────────────────────────────────────────────────
@@ -83,7 +106,10 @@ function assertClose(actual, expected, msg) {
 function docRow(slug, over = {}) {
   return {
     slug,
-    name: slug.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' '),
+    name: slug
+      .split('-')
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join(' '),
     type: 'task-type',
     scope: 'collaboration',
     lifecycle: 'confirmed',
@@ -98,8 +124,16 @@ function docRow(slug, over = {}) {
 // ── 1. RRF fusion ───────────────────────────────────────────────────────────
 test('RRF: hand-computed two-leg example matches the formula with k=60', () => {
   // semantic: a(0), b(1), c(2)   keyword: c(0), d(1), a(2)
-  const sem = [{ id: 'a', score: 0.9 }, { id: 'b', score: 0.8 }, { id: 'c', score: 0.7 }];
-  const kw = [{ id: 'c', score: 3 }, { id: 'd', score: 2 }, { id: 'a', score: 1 }];
+  const sem = [
+    { id: 'a', score: 0.9 },
+    { id: 'b', score: 0.8 },
+    { id: 'c', score: 0.7 },
+  ];
+  const kw = [
+    { id: 'c', score: 3 },
+    { id: 'd', score: 2 },
+    { id: 'a', score: 1 },
+  ];
   const out = search.fuse(sem, kw, { k: 60 });
   // a: 1/61 + 1/63   c: 1/63 + 1/61 (same)   b: 1/62   d: 1/62
   const a = out.find((h) => h.id === 'a');
@@ -113,11 +147,18 @@ test('RRF: hand-computed two-leg example matches the formula with k=60', () => {
   assert(out[0].id === 'a' || out[0].id === 'c', 'a and c tie at the top');
   assert(out[0].score > out[2].score, 'fused top outranks single-leg entries');
   const aOut = out.find((h) => h.id === 'a');
-  assert(Array.isArray(aOut.matchedVia) && aOut.matchedVia.length === 2, 'matchedVia records both legs');
+  assert(
+    Array.isArray(aOut.matchedVia) && aOut.matchedVia.length === 2,
+    'matchedVia records both legs',
+  );
 });
 
 test('RRF: custom k changes the score ratios as expected', () => {
-  const sem = [{ id: 'x', score: 0.9 }, { id: 'y', score: 0.8 }, { id: 'z', score: 0.7 }];
+  const sem = [
+    { id: 'x', score: 0.9 },
+    { id: 'y', score: 0.8 },
+    { id: 'z', score: 0.7 },
+  ];
   const kw = [{ id: 'z', score: 9 }];
   const outK60 = search.fuse(sem, kw, { k: 60 });
   const outK1 = search.fuse(sem, kw, { k: 1 });
@@ -138,7 +179,10 @@ test('RRF: leg weights scale each leg contribution', () => {
 });
 
 test('RRF: empty leg preserves the other leg order', () => {
-  const sem = [{ id: 'a', score: 0.9 }, { id: 'b', score: 0.5 }];
+  const sem = [
+    { id: 'a', score: 0.9 },
+    { id: 'b', score: 0.5 },
+  ];
   const out = search.fuse(sem, [], { k: 60 });
   assertEq(out.map((h) => h.id).join(','), 'a,b', 'order preserved');
   assertEq(out[0].matchedVia.length, 1, 'matchedVia has one leg');
@@ -150,16 +194,41 @@ test('RRF: empty leg preserves the other leg order', () => {
 
 // ── 2. rankWeight ───────────────────────────────────────────────────────────
 test('rankWeight: attested row is not penalised by source count', () => {
-  const attested1 = search.rankWeight({ attested: true, provenance: { type: 'attested' }, sources: 1, lifecycle: 'confirmed' });
-  const attested5 = search.rankWeight({ attested: true, provenance: { type: 'attested' }, sources: 5, lifecycle: 'confirmed' });
+  const attested1 = search.rankWeight({
+    attested: true,
+    provenance: { type: 'attested' },
+    sources: 1,
+    lifecycle: 'confirmed',
+  });
+  const attested5 = search.rankWeight({
+    attested: true,
+    provenance: { type: 'attested' },
+    sources: 5,
+    lifecycle: 'confirmed',
+  });
   assertEq(attested1, attested5, 'attested weight independent of sources');
   assertEq(attested1, 1, 'attested weight is the baseline 1');
 });
 
 test('rankWeight: inferred row is penalised, <= 1, strictly below attested', () => {
-  const inf1 = search.rankWeight({ attested: false, provenance: { type: 'inferred' }, sources: 1, lifecycle: 'confirmed' });
-  const inf3 = search.rankWeight({ attested: false, provenance: { type: 'inferred' }, sources: 3, lifecycle: 'confirmed' });
-  const att1 = search.rankWeight({ attested: true, provenance: { type: 'attested' }, sources: 1, lifecycle: 'confirmed' });
+  const inf1 = search.rankWeight({
+    attested: false,
+    provenance: { type: 'inferred' },
+    sources: 1,
+    lifecycle: 'confirmed',
+  });
+  const inf3 = search.rankWeight({
+    attested: false,
+    provenance: { type: 'inferred' },
+    sources: 3,
+    lifecycle: 'confirmed',
+  });
+  const att1 = search.rankWeight({
+    attested: true,
+    provenance: { type: 'attested' },
+    sources: 1,
+    lifecycle: 'confirmed',
+  });
   assert(inf1 <= 1, 'inferred weight never above 1');
   assert(inf3 <= 1, 'inferred weight never above 1 at sources=3');
   assert(inf1 < att1, 'single-source inferred ranks below attested');
@@ -169,14 +238,29 @@ test('rankWeight: inferred row is penalised, <= 1, strictly below attested', () 
 
 test('rankWeight: penalise-only, never boosts above baseline', () => {
   for (const s of [1, 2, 5, 100]) {
-    const w = search.rankWeight({ attested: false, provenance: { type: 'inferred' }, sources: s, lifecycle: 'confirmed' });
+    const w = search.rankWeight({
+      attested: false,
+      provenance: { type: 'inferred' },
+      sources: s,
+      lifecycle: 'confirmed',
+    });
     assert(w <= 1, `sources=${s} weight ${w} must be <= 1`);
   }
 });
 
 test('rankWeight: assumption rows take a penalty but are never zeroed', () => {
-  const confirmed = search.rankWeight({ attested: false, provenance: { type: 'inferred' }, sources: 2, lifecycle: 'confirmed' });
-  const assumption = search.rankWeight({ attested: false, provenance: { type: 'inferred' }, sources: 2, lifecycle: 'assumption' });
+  const confirmed = search.rankWeight({
+    attested: false,
+    provenance: { type: 'inferred' },
+    sources: 2,
+    lifecycle: 'confirmed',
+  });
+  const assumption = search.rankWeight({
+    attested: false,
+    provenance: { type: 'inferred' },
+    sources: 2,
+    lifecycle: 'assumption',
+  });
   assert(assumption > 0, 'assumption still surfaces');
   assert(assumption < confirmed, 'assumption ranks below confirmed peer');
 });
@@ -186,12 +270,15 @@ atest('vector engine: injected function is called with (query, limit)', async ()
   const calls = [];
   const fakeEngine = async (query, limit) => {
     calls.push({ query, limit });
-    return [{ id: 'page-a', score: 0.9 }, { id: 'page-b', score: 0.4 }];
+    return [
+      { id: 'page-a', score: 0.9 },
+      { id: 'page-b', score: 0.4 },
+    ];
   };
   const docs = { 'page-a': docRow('page-a'), 'page-b': docRow('page-b') };
   const out = await search.hybridSearch(
     { query: 'synthetic query', limit: 5 },
-    { vectorSearch: fakeEngine, documents: docs }
+    { vectorSearch: fakeEngine, documents: docs },
   );
   assertEq(calls.length, 1, 'engine called once');
   assertEq(calls[0].query, 'synthetic query', 'query passed through');
@@ -211,7 +298,7 @@ atest('degrade: malformed MEMORY_SEARCH_CONFIG falls back to defaults', async ()
   try {
     const out = await search.hybridSearch(
       { query: 'bridge', limit: 3 },
-      { documents: { 'bridge-x': docRow('bridge-x', { keywords: ['bridge'] }) } }
+      { documents: { 'bridge-x': docRow('bridge-x', { keywords: ['bridge'] }) } },
     );
     assert(Array.isArray(out.hits), 'still returns hits with malformed config');
   } finally {
@@ -222,8 +309,14 @@ atest('degrade: malformed MEMORY_SEARCH_CONFIG falls back to defaults', async ()
 // ── 4. Keyword default scorer ───────────────────────────────────────────────
 atest('keyword default scorer: language-neutral tokenization + config stopwords', async () => {
   const docs = {
-    'bridge-inspection': docRow('bridge-inspection', { keywords: ['bridge', 'inspection'], summary: 'The bridge inspection schedule changed.' }),
-    'recipe-cake': docRow('recipe-cake', { keywords: ['cake'], summary: 'A cake for the bridge club.' }),
+    'bridge-inspection': docRow('bridge-inspection', {
+      keywords: ['bridge', 'inspection'],
+      summary: 'The bridge inspection schedule changed.',
+    }),
+    'recipe-cake': docRow('recipe-cake', {
+      keywords: ['cake'],
+      summary: 'A cake for the bridge club.',
+    }),
   };
   delete process.env.MEMORY_SEARCH_CONFIG;
   const outEn = await search.hybridSearch({ query: 'the bridge', limit: 5 }, { documents: docs });
@@ -233,10 +326,15 @@ atest('keyword default scorer: language-neutral tokenization + config stopwords'
   // a query consisting only of it matches nothing. A hardcoded list could not
   // do this.
   const svDocs = {
-    'brygga-guide': docRow('brygga-guide', { keywords: ['brygga'], summary: 'Brygga och bro over vattnet.' }),
+    'brygga-guide': docRow('brygga-guide', {
+      keywords: ['brygga'],
+      summary: 'Brygga och bro over vattnet.',
+    }),
     'other-page': docRow('other-page', { keywords: ['unrelated'], summary: 'Nothing here.' }),
   };
-  process.env.MEMORY_SEARCH_CONFIG = JSON.stringify({ stopwords: ['the', 'a', 'an', 'och', 'bro'] });
+  process.env.MEMORY_SEARCH_CONFIG = JSON.stringify({
+    stopwords: ['the', 'a', 'an', 'och', 'bro'],
+  });
   try {
     const outSv = await search.hybridSearch({ query: 'bro', limit: 5 }, { documents: svDocs });
     assertEq(outSv.hits.length, 0, 'configured stopword-only query matches nothing');
@@ -254,8 +352,11 @@ atest('keyword leg: injected function wins over the default scorer', async () =>
     { query: 'anything', limit: 3 },
     {
       documents: docs,
-      keywordSearch: async (query, limit) => { kwCalls.push({ query, limit }); return [{ id: 'page-a', score: 2 }]; },
-    }
+      keywordSearch: async (query, limit) => {
+        kwCalls.push({ query, limit });
+        return [{ id: 'page-a', score: 2 }];
+      },
+    },
   );
   assertEq(kwCalls.length, 1, 'injected keyword leg called');
   assertEq(kwCalls[0].query, 'anything', 'keyword leg gets the raw query');
@@ -273,11 +374,17 @@ atest('superseded: hidden by default, shadows present when include_superseded=fa
   ];
   const out = await search.hybridSearch(
     { query: 'board', limit: 5 },
-    { vectorSearch: engine, documents: docs,
-      supersedeEdges: [{ loser: 'board-old', winner: 'board-new' }] }
+    {
+      vectorSearch: engine,
+      documents: docs,
+      supersedeEdges: [{ loser: 'board-old', winner: 'board-new' }],
+    },
   );
   assert(!out.hits.some((h) => h.slug === 'board-old'), 'superseded page hidden from main list');
-  assert(out.hits.some((h) => h.slug === 'board-new'), 'winner still present');
+  assert(
+    out.hits.some((h) => h.slug === 'board-new'),
+    'winner still present',
+  );
   const shadow = (out.shadows || []).find((s) => s.loser_slug === 'board-old');
   assert(shadow, 'loser appears as a labelled shadow entry');
   assertEq(shadow.winner_slug, 'board-new', 'shadow names its winner');
@@ -294,10 +401,17 @@ atest('superseded: include_superseded=true promotes losers into the main list', 
   ];
   const out = await search.hybridSearch(
     { query: 'board', limit: 5, include_superseded: true },
-    { vectorSearch: engine, documents: docs }
+    { vectorSearch: engine, documents: docs },
   );
-  assert(out.hits.some((h) => h.slug === 'board-old'), 'loser promoted into main list');
-  assertEq(out.hits.find((h) => h.slug === 'board-old').lifecycle, 'superseded', 'lifecycle mark preserved');
+  assert(
+    out.hits.some((h) => h.slug === 'board-old'),
+    'loser promoted into main list',
+  );
+  assertEq(
+    out.hits.find((h) => h.slug === 'board-old').lifecycle,
+    'superseded',
+    'lifecycle mark preserved',
+  );
 });
 
 // ── 6. Filters ──────────────────────────────────────────────────────────────
@@ -306,12 +420,18 @@ atest('filters: attested-only drops unattested rows', async () => {
     'fact-a': docRow('fact-a', { attested: true, provenance: { type: 'attested' } }),
     'fact-b': docRow('fact-b', { attested: false, provenance: { type: 'inferred' } }),
   };
-  const engine = async () => [{ id: 'fact-a', score: 0.9 }, { id: 'fact-b', score: 0.8 }];
+  const engine = async () => [
+    { id: 'fact-a', score: 0.9 },
+    { id: 'fact-b', score: 0.8 },
+  ];
   const out = await search.hybridSearch(
     { query: 'fact', limit: 5, filters: { attestedOnly: true } },
-    { vectorSearch: engine, documents: docs }
+    { vectorSearch: engine, documents: docs },
   );
-  assert(out.hits.some((h) => h.slug === 'fact-a'), 'attested row survives');
+  assert(
+    out.hits.some((h) => h.slug === 'fact-a'),
+    'attested row survives',
+  );
   assert(!out.hits.some((h) => h.slug === 'fact-b'), 'inferred row filtered out');
 });
 
@@ -320,12 +440,18 @@ atest('filters: lifecycle mark filter', async () => {
     'p-confirm': docRow('p-confirm', { lifecycle: 'confirmed' }),
     'p-assume': docRow('p-assume', { lifecycle: 'assumption' }),
   };
-  const engine = async () => [{ id: 'p-confirm', score: 0.9 }, { id: 'p-assume', score: 0.85 }];
+  const engine = async () => [
+    { id: 'p-confirm', score: 0.9 },
+    { id: 'p-assume', score: 0.85 },
+  ];
   const out = await search.hybridSearch(
     { query: 'p', limit: 5, filters: { lifecycle: 'confirmed' } },
-    { vectorSearch: engine, documents: docs }
+    { vectorSearch: engine, documents: docs },
   );
-  assert(out.hits.every((h) => h.lifecycle === 'confirmed'), 'only confirmed rows returned');
+  assert(
+    out.hits.every((h) => h.lifecycle === 'confirmed'),
+    'only confirmed rows returned',
+  );
   assert(!out.hits.some((h) => h.slug === 'p-assume'), 'assumption filtered out');
 });
 
@@ -334,15 +460,21 @@ atest('filters: entity (scope/tags) filter', async () => {
     'e-collab': docRow('e-collab', { scope: 'collaboration', tags: ['alpha'] }),
     'e-person': docRow('e-person', { scope: 'person', tags: ['beta'] }),
   };
-  const engine = async () => [{ id: 'e-collab', score: 0.9 }, { id: 'e-person', score: 0.85 }];
+  const engine = async () => [
+    { id: 'e-collab', score: 0.9 },
+    { id: 'e-person', score: 0.85 },
+  ];
   const out = await search.hybridSearch(
     { query: 'e', limit: 5, filters: { scopes: ['collaboration'] } },
-    { vectorSearch: engine, documents: docs }
+    { vectorSearch: engine, documents: docs },
   );
-  assert(out.hits.every((h) => h.scope === 'collaboration'), 'only collaboration scope');
+  assert(
+    out.hits.every((h) => h.scope === 'collaboration'),
+    'only collaboration scope',
+  );
   const out2 = await search.hybridSearch(
     { query: 'e', limit: 5, filters: { tags: ['beta'] } },
-    { vectorSearch: engine, documents: docs }
+    { vectorSearch: engine, documents: docs },
   );
   // SearchHit carries no tags field (contract §5.4); the filter's effect is
   // the returned slug set.
@@ -352,16 +484,22 @@ atest('filters: entity (scope/tags) filter', async () => {
 // ── 7. score_threshold: semantic leg only ───────────────────────────────────
 atest('score_threshold applies to the semantic leg only', async () => {
   const docs = { 'page-a': docRow('page-a'), 'page-b': docRow('page-b') };
-  const engine = async () => [{ id: 'page-a', score: 0.9 }, { id: 'page-b', score: 0.2 }];
+  const engine = async () => [
+    { id: 'page-a', score: 0.9 },
+    { id: 'page-b', score: 0.2 },
+  ];
   const kw = async () => [{ id: 'page-b', score: 5 }]; // keyword leg has no 0-1 scale
   const out = await search.hybridSearch(
     { query: 'page', limit: 5, score_threshold: 0.45 },
-    { vectorSearch: engine, documents: docs, keywordSearch: kw }
+    { vectorSearch: engine, documents: docs, keywordSearch: kw },
   );
   // page-b was dropped from the semantic leg (0.2 < 0.45) but re-enters via
   // the threshold-free keyword leg; matched_via below proves which leg it came
   // from. A semantic-only re-entry would show as 'semantic'.
-  assert(out.hits.some((h) => h.slug === 'page-b'), 'keyword leg is threshold-free');
+  assert(
+    out.hits.some((h) => h.slug === 'page-b'),
+    'keyword leg is threshold-free',
+  );
   const b = out.hits.find((h) => h.slug === 'page-b');
   assertEq(b.matched_via, 'keyword', 'matched_via reflects keyword-only contribution');
   const a = out.hits.find((h) => h.slug === 'page-a');
@@ -375,14 +513,21 @@ atest('contract: SearchRequest fixtures and SearchHit outputs validate via ajv',
     assertValidRequest(req, f);
   }
   const docs = {
-    'export-pipeline': docRow('export-pipeline', { attested: true, provenance: { type: 'attested' } }),
+    'export-pipeline': docRow('export-pipeline', {
+      attested: true,
+      provenance: { type: 'attested' },
+    }),
     'board-old': docRow('board-old', { lifecycle: 'superseded' }),
     'board-new': docRow('board-new'),
   };
-  const engine = async () => [{ id: 'export-pipeline', score: 0.9 }, { id: 'board-old', score: 0.8 }, { id: 'board-new', score: 0.6 }];
+  const engine = async () => [
+    { id: 'export-pipeline', score: 0.9 },
+    { id: 'board-old', score: 0.8 },
+    { id: 'board-new', score: 0.6 },
+  ];
   const out = await search.hybridSearch(
     { query: 'pipeline board', limit: 5 },
-    { vectorSearch: engine, documents: docs }
+    { vectorSearch: engine, documents: docs },
   );
   for (const h of out.hits) assertValidHit(h, `hit ${h.slug}`);
   for (const s of out.shadows || []) {
@@ -392,13 +537,17 @@ atest('contract: SearchRequest fixtures and SearchHit outputs validate via ajv',
     assert(/^[a-z0-9][a-z0-9-]{0,59}$/.test(s.winner_slug), 'winner_slug pattern');
   }
   for (const h of out.hits) {
-    assert(['semantic', 'keyword', 'semantic+keyword'].includes(h.matched_via), `matched_via enum: ${h.matched_via}`);
+    assert(
+      ['semantic', 'keyword', 'semantic+keyword'].includes(h.matched_via),
+      `matched_via enum: ${h.matched_via}`,
+    );
   }
 });
 
 // ── Static (sync) tests ─────────────────────────────────────────────────────
 test('dependency closure: search.js imports no engine/product/network module', () => {
-  const BANNED = /(^|[\/_-])(qdrant|sqlite|mongo|llm|openai|anthropic|ollama|http|https|fetch|net|axios|embed|personal|hybrid-search|work-graph)([\/_.-]|$)/i;
+  const BANNED =
+    /(^|[/_-])(qdrant|sqlite|mongo|llm|openai|anthropic|ollama|http|https|fetch|net|axios|embed|personal|hybrid-search|work-graph)([/._-]|$)/i;
   const closure = new Set();
   const queue = [path.join(CORE_DIR, 'search.js')];
   while (queue.length) {
@@ -408,25 +557,33 @@ test('dependency closure: search.js imports no engine/product/network module', (
     const src = fs.readFileSync(f, 'utf8');
     for (const m of src.matchAll(/require\((['"])([^'"]+)\1\)/g)) {
       const spec = m[2];
-      if (spec.startsWith('.')) queue.push(path.resolve(path.dirname(f), spec.endsWith('.js') ? spec : spec + '.js'));
+      if (spec.startsWith('.'))
+        queue.push(path.resolve(path.dirname(f), spec.endsWith('.js') ? spec : spec + '.js'));
     }
   }
   for (const f of closure) {
     assert(!BANNED.test(f), `dependency closure contains banned module: ${f}`);
     const src = fs.readFileSync(f, 'utf8');
-    assert(!/\bfetch\s*\(|\bhttps?\.request\s*\(|XMLHttpRequest/.test(src), `network call found in ${f}`);
+    assert(
+      !/\bfetch\s*\(|\bhttps?\.request\s*\(|XMLHttpRequest/.test(src),
+      `network call found in ${f}`,
+    );
   }
 });
 
 test('score semantics: fused scores are not bounded to 0-1 and are ordered', () => {
   const out = search.fuse(
-    [{ id: 'a', score: 0.9 }, { id: 'b', score: 0.5 }],
+    [
+      { id: 'a', score: 0.9 },
+      { id: 'b', score: 0.5 },
+    ],
     [{ id: 'a', score: 2 }],
-    { k: 2, weights: { semantic: 10, keyword: 10 } }
+    { k: 2, weights: { semantic: 10, keyword: 10 } },
   );
   const top = out[0].score;
   assert(top > 1, `with big k-weights fused score may exceed 1 (got ${top})`);
-  for (let i = 1; i < out.length; i++) assert(out[i - 1].score >= out[i].score, 'sorted best-first');
+  for (let i = 1; i < out.length; i++)
+    assert(out[i - 1].score >= out[i].score, 'sorted best-first');
 });
 
 test('stopwords are config-only: default list lives in DEFAULT_CONFIG, overridable via env', () => {
@@ -434,9 +591,16 @@ test('stopwords are config-only: default list lives in DEFAULT_CONFIG, overridab
   // C7 pattern: a neutral default list may exist ONCE, inside the config
   // defaults block; anything beyond that (logic-level lists, language-specific
   // branches) is a violation.
-  const listLiterals = src.match(/\[\s*["'][a-z]+["']\s*,\s*["'][a-z]+["']\s*,\s*["'][a-z]+["']\s*,/g) || [];
-  assert(listLiterals.length <= 1, `more than one array literal that looks like a word list: ${listLiterals.length}`);
-  assert(/MEMORY_SEARCH_CONFIG/.test(src), 'stopword list must be overridable via MEMORY_SEARCH_CONFIG env JSON');
+  const listLiterals =
+    src.match(/\[\s*["'][a-z]+["']\s*,\s*["'][a-z]+["']\s*,\s*["'][a-z]+["']\s*,/g) || [];
+  assert(
+    listLiterals.length <= 1,
+    `more than one array literal that looks like a word list: ${listLiterals.length}`,
+  );
+  assert(
+    /MEMORY_SEARCH_CONFIG/.test(src),
+    'stopword list must be overridable via MEMORY_SEARCH_CONFIG env JSON',
+  );
   // Behavioral proof lives in the keyword-scorer test: a config list changes
   // results, which a hardcoded list could not do.
 });
@@ -454,7 +618,6 @@ atest('leg weights: deps.weights reaches fusion (the route yaml path)', async ()
     { id: 'alpha-one', score: 0.9 },
     { id: 'beta-two', score: 0.85 },
   ];
-  const kwEngineDocs = { 'alpha-one': docA, 'beta-two': docB };
   // Equal weights (the default policy): semantic rank 1 (alpha) leads.
   const equal = await search.hybridSearch(
     { query: 'alpha beta', limit: 5 },
@@ -482,13 +645,20 @@ atest('leg weights: deps.weights reaches fusion (the route yaml path)', async ()
 // ── Run: sync tests already recorded; async tests in order ─────────────────
 (async () => {
   for (const t of asyncTests) {
-    try { await t.fn(); results.push({ name: t.name, ok: true }); }
-    catch (e) { results.push({ name: t.name, ok: false, err: e.message }); }
+    try {
+      await t.fn();
+      results.push({ name: t.name, ok: true });
+    } catch (e) {
+      results.push({ name: t.name, ok: false, err: e.message });
+    }
   }
   let failed = 0;
   for (const r of results) {
     if (r.ok) console.log(`ok   ${r.name}`);
-    else { failed++; console.log(`FAIL ${r.name}\n     ${r.err}`); }
+    else {
+      failed++;
+      console.log(`FAIL ${r.name}\n     ${r.err}`);
+    }
   }
   console.log(`\n${results.length} tests: ${results.length - failed} ok, ${failed} failed.`);
   process.exit(failed ? 1 : 0);

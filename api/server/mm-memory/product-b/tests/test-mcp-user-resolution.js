@@ -51,9 +51,15 @@ const U2 = 'bbbbbbbbbbbbbbbb';
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── child-process scenario runner ───────────────────────────────────────────
 // A child seeds mm_b80_eval's users collection for its scenario, calls
@@ -67,9 +73,14 @@ function runScenario(scenario) {
   const env = Object.assign({}, process.env, { MM_HOST_DB_NAME: DB_NAME });
   delete env.MM_USER_ID; // scenarios set their own
   const r = spawnSync(process.execPath, [__filename, scenario], {
-    env, encoding: 'utf8', timeout: 60000,
+    env,
+    encoding: 'utf8',
+    timeout: 60000,
   });
-  ok(r.status === 0, `scenario ${scenario} child failed (exit ${r.status}):\n${r.stdout}\n${r.stderr}`);
+  ok(
+    r.status === 0,
+    `scenario ${scenario} child failed (exit ${r.status}):\n${r.stdout}\n${r.stderr}`,
+  );
   const out = {};
   let captured = [];
   for (const line of r.stdout.split('\n')) {
@@ -110,7 +121,11 @@ test('MM-80 (ii): EXACTLY ONE user resolves to it, logged once to stderr', () =>
   eq(r.resolved, U1, 'single user must resolve to that user');
   eq(r.resolved2, U1, 'cached resolution must return the same id');
   const singleLines = r.captured.filter((l) => l.includes('single-user host'));
-  eq(singleLines.length, 1, `exactly one single-user stderr line, got ${singleLines.length}: ${JSON.stringify(r.captured)}`);
+  eq(
+    singleLines.length,
+    1,
+    `exactly one single-user stderr line, got ${singleLines.length}: ${JSON.stringify(r.captured)}`,
+  );
   ok(singleLines[0].includes(U1), `stderr line names the resolved user: ${singleLines[0]}`);
 });
 
@@ -121,10 +136,17 @@ test('MM-80 (iii): MM_USER_ID set with TWO users present uses MM_USER_ID', () =>
 
 test('MM-80 (iv): TWO users + MM_USER_ID unset => resolution FAILS (null), operator line on stderr', () => {
   const r = runScenario('multi');
-  eq(r.resolved, 'null', 'multi-user host without MM_USER_ID must NOT resolve to a user (old defect: first document)');
+  eq(
+    r.resolved,
+    'null',
+    'multi-user host without MM_USER_ID must NOT resolve to a user (old defect: first document)',
+  );
   eq(r.resolved2, 'null', 'failure is sticky');
   const opLines = r.captured.filter((l) => l.includes('MM_USER_ID'));
-  ok(opLines.length >= 1, `operator-facing stderr line expected, got: ${JSON.stringify(r.captured)}`);
+  ok(
+    opLines.length >= 1,
+    `operator-facing stderr line expected, got: ${JSON.stringify(r.captured)}`,
+  );
 });
 
 test('MM-80 (v): failed resolution => tool returns the agent-safe MM-60 error', async () => {
@@ -135,7 +157,10 @@ test('MM-80 (v): failed resolution => tool returns the agent-safe MM-60 error', 
   const res = await mcpServer.handleToolsCall('search', { query: 'alpha' }, ctx);
   ok(res.isError, 'search must error when resolution failed');
   const text = res.content[0].text;
-  ok(text.includes('memory tools are not available'), `agent-safe MM-60 text expected, got: ${text}`);
+  ok(
+    text.includes('memory tools are not available'),
+    `agent-safe MM-60 text expected, got: ${text}`,
+  );
   // Agent-safe: no env var names, no config advice (same assertions as the
   // existing MM-60 test, re-applied here on the multi-user failure text).
   ok(!text.includes('MM_USER_ID'), 'error must not leak the MM_USER_ID env var name');
@@ -204,7 +229,10 @@ async function runChildScenario(scenario) {
     // it pollute the child's real stderr.
     const lines = [];
     const origWrite = process.stderr.write.bind(process.stderr);
-    process.stderr.write = (chunk) => { lines.push(String(chunk)); return true; };
+    process.stderr.write = (chunk) => {
+      lines.push(String(chunk));
+      return true;
+    };
     let id, id2;
     try {
       id = await mcpServer.resolveUserId({ store });

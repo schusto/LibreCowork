@@ -54,7 +54,11 @@ Module._resolveFilename = function (request, ...rest) {
   return origResolve.call(this, request, ...rest);
 };
 function fakeExpress() {
-  const router = { routes: [], get: (...a) => router.routes.push(a), post: (...a) => router.routes.push(a) };
+  const router = {
+    routes: [],
+    get: (...a) => router.routes.push(a),
+    post: (...a) => router.routes.push(a),
+  };
   const app = { use: () => app };
   app.Router = () => router;
   return app;
@@ -64,9 +68,15 @@ function realRequireJwtAuth(req, res, next) {
   next();
 }
 let config = null;
-function realConfigMiddleware(req, res, next) { req.config = config; next(); }
+function realConfigMiddleware(req, res, next) {
+  req.config = config;
+  next();
+}
 stubModule('express', fakeExpress());
-const MIDDLEWARE_STUB = { requireJwtAuth: realRequireJwtAuth, configMiddleware: realConfigMiddleware };
+const MIDDLEWARE_STUB = {
+  requireJwtAuth: realRequireJwtAuth,
+  configMiddleware: realConfigMiddleware,
+};
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
@@ -92,9 +102,20 @@ stubModule(path.join(PRODUCT_B_DIR, 'transport.js'), {
   createExtractionTransport: () => transportStub,
 });
 
-const ROUTE_FILE = path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js');
+const ROUTE_FILE = path.resolve(
+  MM_DIR,
+  '..',
+  '..',
+  '..',
+  'api',
+  'server',
+  'routes',
+  'mm-memory.js',
+);
 if (!require('fs').existsSync(ROUTE_FILE)) {
-  console.log('SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes).');
+  console.log(
+    'SKIP: routes/mm-memory.js not present in this tree (canonical carries no host routes).',
+  );
   process.exit(0);
 }
 const routeMod = require(ROUTE_FILE);
@@ -114,21 +135,66 @@ const USER_A = 'b45-synthetic-user';
 const USER_B = 'b45-synthetic-user-2';
 
 function userMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: true, sender: 'User', text, createdAt: when, messageId: `${convId}-u-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: true,
+    sender: 'User',
+    text,
+    createdAt: when,
+    messageId: `${convId}-u-${when.getTime()}`,
+  };
 }
 function agentMsg(convId, parts, when) {
-  return { conversationId: convId, isCreatedByUser: false, sender: 'Test Agent', text: '', content: parts.map((t) => ({ type: 'text', text: t })), createdAt: when, messageId: `${convId}-a-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: false,
+    sender: 'Test Agent',
+    text: '',
+    content: parts.map((t) => ({ type: 'text', text: t })),
+    createdAt: when,
+    messageId: `${convId}-a-${when.getTime()}`,
+  };
 }
 function convoDoc(userId, convId, title, updatedAt) {
-  return { conversationId: convId, user: userId, title, createdAt: T0, updatedAt, isArchived: false, endpoint: 'test' };
+  return {
+    conversationId: convId,
+    user: userId,
+    title,
+    createdAt: T0,
+    updatedAt,
+    isArchived: false,
+    endpoint: 'test',
+  };
 }
 function richConvMessages(convId) {
   return [
-    userMsg(convId, 'Please read the design doc before you propose any schema changes, we align on the contract first.', ts(0)),
-    agentMsg(convId, ['Understood. I will read the design doc and align the proposal with the contract before changing any schema.'], ts(1)),
-    userMsg(convId, 'Good. Also remember that the ledger is the source of truth; markdown is only a generated export.', ts(2)),
-    agentMsg(convId, ['Noted: the ledger is the source of truth and markdown is a generated read-only export.'], ts(3)),
-    userMsg(convId, 'One more thing: every row must carry userId so scoping stays enforceable in code.', ts(4)),
+    userMsg(
+      convId,
+      'Please read the design doc before you propose any schema changes, we align on the contract first.',
+      ts(0),
+    ),
+    agentMsg(
+      convId,
+      [
+        'Understood. I will read the design doc and align the proposal with the contract before changing any schema.',
+      ],
+      ts(1),
+    ),
+    userMsg(
+      convId,
+      'Good. Also remember that the ledger is the source of truth; markdown is only a generated export.',
+      ts(2),
+    ),
+    agentMsg(
+      convId,
+      ['Noted: the ledger is the source of truth and markdown is a generated read-only export.'],
+      ts(3),
+    ),
+    userMsg(
+      convId,
+      'One more thing: every row must carry userId so scoping stays enforceable in code.',
+      ts(4),
+    ),
   ];
 }
 
@@ -136,9 +202,15 @@ function richConvMessages(convId) {
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── minimal req/res + full-chain replay ─────────────────────────────────────
 
@@ -147,8 +219,15 @@ function makeRes() {
     statusCode: 200,
     body: null,
     headersSent: false,
-    status(c) { res.statusCode = c; return res; },
-    json(b) { res.body = b; res.headersSent = true; return res; },
+    status(c) {
+      res.statusCode = c;
+      return res;
+    },
+    json(b) {
+      res.body = b;
+      res.headersSent = true;
+      return res;
+    },
   };
   return res;
 }
@@ -191,14 +270,20 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
 
   evalDb = client.db(DB_NAME);
   await evalDb.dropDatabase();
-  await evalDb.collection('conversations').insertMany([
-    convoDoc(USER_A, 'b45-conv-1', 'Synthetic rebuild conversation one', ts(4)),
-    convoDoc(USER_B, 'b45-conv-2', 'Synthetic rebuild conversation two', ts(4)),
-  ]);
-  await evalDb.collection('messages').insertMany([
-    ...richConvMessages('b45-conv-1'),
-    ...richConvMessages('b45-conv-2').map((m) => Object.assign({}, m, { conversationId: 'b45-conv-2' })),
-  ]);
+  await evalDb
+    .collection('conversations')
+    .insertMany([
+      convoDoc(USER_A, 'b45-conv-1', 'Synthetic rebuild conversation one', ts(4)),
+      convoDoc(USER_B, 'b45-conv-2', 'Synthetic rebuild conversation two', ts(4)),
+    ]);
+  await evalDb
+    .collection('messages')
+    .insertMany([
+      ...richConvMessages('b45-conv-1'),
+      ...richConvMessages('b45-conv-2').map((m) =>
+        Object.assign({}, m, { conversationId: 'b45-conv-2' }),
+      ),
+    ]);
 
   // The route's env-driven construction: everything points at the eval db.
   process.env.MM_MONGO_URI = URI;
@@ -262,9 +347,21 @@ test('run with confirm: unchanged prompts = zero NEW model calls after warm-up',
   // Rebuild again with UNCHANGED prompts: every verdict is a memo hit.
   const before = transportStub.calls;
   const second = await callRebuild({ confirm: true }, ADMIN);
-  eq(second.statusCode, 200, `expected 200, got ${second.statusCode}: ${JSON.stringify(second.body)}`);
-  eq(transportStub.calls - before, 0, 'unchanged prompts over unchanged transcripts: ZERO new transport calls');
-  eq(second.body.users[0].persisted, first.body.users[0].persisted, 'ledger rows replay idempotently (same count, no duplicates)');
+  eq(
+    second.statusCode,
+    200,
+    `expected 200, got ${second.statusCode}: ${JSON.stringify(second.body)}`,
+  );
+  eq(
+    transportStub.calls - before,
+    0,
+    'unchanged prompts over unchanged transcripts: ZERO new transport calls',
+  );
+  eq(
+    second.body.users[0].persisted,
+    first.body.users[0].persisted,
+    'ledger rows replay idempotently (same count, no duplicates)',
+  );
 });
 
 test('all-users scope is gated by the same admin + confirm gate', async () => {
@@ -278,20 +375,35 @@ test('all-users scope is gated by the same admin + confirm gate', async () => {
   const res = await callRebuild({ confirm: true, scope: 'all' }, ADMIN);
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
   const ids = res.body.users.map((u) => u.userId).sort();
-  ok(ids.includes(USER_A) && ids.includes(USER_B), `both synthetic users rebuilt: ${JSON.stringify(ids)}`);
+  ok(
+    ids.includes(USER_A) && ids.includes(USER_B),
+    `both synthetic users rebuilt: ${JSON.stringify(ids)}`,
+  );
 });
 
 test('pointers/state consistent after run (full reprocess, pointers re-stamped)', async () => {
-  const p1 = await evalDb.collection('mm_ingest_state').findOne({ userId: USER_A, conversationId: 'b45-conv-1' });
+  const p1 = await evalDb
+    .collection('mm_ingest_state')
+    .findOne({ userId: USER_A, conversationId: 'b45-conv-1' });
   ok(p1 && p1.lastIngestedAt, 'caller pointer stamped after rebuild');
-  const p2 = await evalDb.collection('mm_ingest_state').findOne({ userId: USER_B, conversationId: 'b45-conv-2' });
+  const p2 = await evalDb
+    .collection('mm_ingest_state')
+    .findOne({ userId: USER_B, conversationId: 'b45-conv-2' });
   ok(p2 && p2.lastIngestedAt, 'other-user pointer stamped (all-users run)');
   // The pointer equals the latest message time of the conversation: a
   // rebuild reprocessed the FULL history, so nothing after the pointer
   // remains unread.
-  const latest = await evalDb.collection('messages')
-    .find({ conversationId: 'b45-conv-1' }).sort({ createdAt: -1 }).limit(1).toArray();
-  eq(new Date(p1.lastIngestedAt).getTime(), latest[0].createdAt.getTime(), 'pointer covers the full history');
+  const latest = await evalDb
+    .collection('messages')
+    .find({ conversationId: 'b45-conv-1' })
+    .sort({ createdAt: -1 })
+    .limit(1)
+    .toArray();
+  eq(
+    new Date(p1.lastIngestedAt).getTime(),
+    latest[0].createdAt.getTime(),
+    'pointer covers the full history',
+  );
   // Ledger rows exist and carry the rebuild's synthetic lesson, scoped per user.
   const rowsA = await evalDb.collection('mm_ledger').countDocuments({ userId: USER_A });
   const rowsB = await evalDb.collection('mm_ledger').countDocuments({ userId: USER_B });
@@ -305,7 +417,11 @@ test('teardown: drop mm_b45_eval and print db list AFTER', async () => {
   await evalDb.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b45_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);
@@ -366,18 +482,36 @@ test('rebuild graph passes: enabled runs grow the graph and re-derive see_also',
   // Seed: two lesson rows for the same user in DIFFERENT conversations, so
   // the cooccur pass has a pair to link; plus one page each.
   const mk = (id, conv, slug, lesson) => ({
-    id, conv, date: '2026-12-15', userId: USER_A,
+    id,
+    conv,
+    date: '2026-12-15',
+    userId: USER_A,
     entity: { name: slug, type: 'fact', slug, scope: 'collaboration' },
-    lesson, lifecycle: 'confirmed', attested: false, provenance: { type: 'user' },
+    lesson,
+    lifecycle: 'confirmed',
+    attested: false,
+    provenance: { type: 'user' },
   });
-  await s.appendRow(USER_A, mk('aaaaaa0000a1', 'conv-1', 'page-alpha', 'When doing X, do Y, because Z.'));
-  await s.appendRow(USER_A, mk('aaaaaa0000a2', 'conv-2', 'page-beta', 'When doing P, do Q, because R.'));
+  await s.appendRow(
+    USER_A,
+    mk('aaaaaa0000a1', 'conv-1', 'page-alpha', 'When doing X, do Y, because Z.'),
+  );
+  await s.appendRow(
+    USER_A,
+    mk('aaaaaa0000a2', 'conv-2', 'page-beta', 'When doing P, do Q, because R.'),
+  );
   // Contract-complete page seeds (the store validates against page-projection
   // schema v1: slug/name/scope/facts/sources/fact_count/front_matter required).
   const mkPage = (slug, name) => ({
-    slug, name, userId: USER_A, scope: 'collaboration', status: 'active',
+    slug,
+    name,
+    userId: USER_A,
+    scope: 'collaboration',
+    status: 'active',
     facts: [{ text: `Seed fact for ${name}.`, provenance: { type: 'inferred' } }],
-    see_also: [], sources: 1, fact_count: 1,
+    see_also: [],
+    sources: 1,
+    fact_count: 1,
     front_matter: { title: name, scope: 'collaboration', links: [] },
   });
   await s.upsertPage(USER_A, mkPage('page-alpha', 'Page Alpha'));
@@ -418,16 +552,44 @@ test('rebuild graph passes: idempotent — a second run appends nothing new', as
   const { createRebuild } = require(path.join(PRODUCT_B_DIR, 'rebuild.js'));
   const s = storeMod.createStore({ connectionString: URI, dbName: DB_NAME });
   const mk = (id, conv, slug, lesson) => ({
-    id, conv, date: '2026-12-15', userId: USER_A,
+    id,
+    conv,
+    date: '2026-12-15',
+    userId: USER_A,
     entity: { name: slug, type: 'fact', slug, scope: 'collaboration' },
-    lesson, lifecycle: 'confirmed', attested: false, provenance: { type: 'user' },
+    lesson,
+    lifecycle: 'confirmed',
+    attested: false,
+    provenance: { type: 'user' },
   });
-  await s.appendRow(USER_A, mk('bbbbbb0000b1', 'conv-1', 'page-gamma', 'When testing rebuild, run twice, because idempotency is the contract.'));
-  await s.appendRow(USER_A, mk('bbbbbb0000b2', 'conv-2', 'page-delta', 'When testing rebuild, seed rows, because the passes need input.'));
+  await s.appendRow(
+    USER_A,
+    mk(
+      'bbbbbb0000b1',
+      'conv-1',
+      'page-gamma',
+      'When testing rebuild, run twice, because idempotency is the contract.',
+    ),
+  );
+  await s.appendRow(
+    USER_A,
+    mk(
+      'bbbbbb0000b2',
+      'conv-2',
+      'page-delta',
+      'When testing rebuild, seed rows, because the passes need input.',
+    ),
+  );
   const mkPage2 = (slug, name) => ({
-    slug, name, userId: USER_A, scope: 'collaboration', status: 'active',
+    slug,
+    name,
+    userId: USER_A,
+    scope: 'collaboration',
+    status: 'active',
     facts: [{ text: `Seed fact for ${name}.`, provenance: { type: 'inferred' } }],
-    see_also: [], sources: 1, fact_count: 1,
+    see_also: [],
+    sources: 1,
+    fact_count: 1,
     front_matter: { title: name, scope: 'collaboration', links: [] },
   });
   await s.upsertPage(USER_A, mkPage2('page-gamma', 'Page Gamma'));
@@ -435,8 +597,13 @@ test('rebuild graph passes: idempotent — a second run appends nothing new', as
 
   const passes = { linkGrowth: true, aliasMerge: true };
   const runner = createRebuild({
-    store: s, modelLayer: null,
-    ingestAdapter: { readConversations: async () => [], advancePointers: async () => {}, listUserIds: () => [USER] },
+    store: s,
+    modelLayer: null,
+    ingestAdapter: {
+      readConversations: async () => [],
+      advancePointers: async () => {},
+      listUserIds: () => [USER_A],
+    },
     promptStore: { promptHash: async () => 'h' },
     ingestLoop: { proposalToRow: () => null },
     passes,
@@ -453,5 +620,9 @@ test('rebuild graph passes: idempotent — a second run appends nothing new', as
   // idempotency property under test is STABILITY: the second run republishes
   // the same count as the first, not a hardcoded number.
   assert.ok(out2.republished.ok > 0, 'second run republished pages');
-  assert.strictEqual(out2.republished.ok, out1.republished.ok, 'republish count stable across runs (idempotent)');
+  assert.strictEqual(
+    out2.republished.ok,
+    out1.republished.ok,
+    'republish count stable across runs (idempotent)',
+  );
 });

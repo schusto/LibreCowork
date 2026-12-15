@@ -57,21 +57,37 @@ const FABRICATED_QUOTE = 'the build was verified and released on friday';
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
-function eq(a, b, msg) { assert.deepStrictEqual(a, b, msg); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
+function eq(a, b, msg) {
+  assert.deepStrictEqual(a, b, msg);
+}
 
 // ── fixtures (synthetic, contract-shaped) ───────────────────────────────────
 
 function assumptionRow(over) {
-  return Object.assign({
-    conv: CONV_ID,
-    date: '2026-12-01',
-    entity: { name: 'example-method', type: 'task-type', slug: 'example-method', scope: 'collaboration', applies_when: 'closing a task card', keywords: ['build', 'verify'] },
-    lesson: 'Example Method: verify before claiming fixed.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'assumption',
-  }, over || {});
+  return Object.assign(
+    {
+      conv: CONV_ID,
+      date: '2026-12-01',
+      entity: {
+        name: 'example-method',
+        type: 'task-type',
+        slug: 'example-method',
+        scope: 'collaboration',
+        applies_when: 'closing a task card',
+        keywords: ['build', 'verify'],
+      },
+      lesson: 'Example Method: verify before claiming fixed.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'assumption',
+    },
+    over || {},
+  );
 }
 
 // ── setup ───────────────────────────────────────────────────────────────────
@@ -95,21 +111,62 @@ test('setup: connect, drop isolated db, print db list BEFORE, seed store + host 
   // the fabricated-quote cases must fail on their own merits, so no
   // recurrence sibling may carry the identical statement (a two-source row
   // would promote even with a broken quote check, masking the defect).
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000a1', lesson: 'Example Method: verify before claiming fixed.' }));
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000b1', lesson: 'Example Method: release notes need a synthetic sign-off.' }));
+  await store.appendRow(
+    USER_A,
+    assumptionRow({ id: 'aaaaaa0000a1', lesson: 'Example Method: verify before claiming fixed.' }),
+  );
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000b1',
+      lesson: 'Example Method: release notes need a synthetic sign-off.',
+    }),
+  );
 
   // The host (LibreChat-shaped) conversations/messages collections inside the
   // SAME isolated db: the reader is ownership-checked (user: userId in the
   // query), so a foreign conversation yields the same not-found error.
   const now = new Date();
   await db.collection('conversations').insertMany([
-    { _id: 'c1', conversationId: CONV_ID, title: 'Synthetic build chat', user: USER_A, isArchived: false, updatedAt: now },
-    { _id: 'c2', conversationId: 'conv-2026-0079', title: 'Foreign synthetic chat', user: USER_B, isArchived: false, updatedAt: now },
+    {
+      _id: 'c1',
+      conversationId: CONV_ID,
+      title: 'Synthetic build chat',
+      user: USER_A,
+      isArchived: false,
+      updatedAt: now,
+    },
+    {
+      _id: 'c2',
+      conversationId: 'conv-2026-0079',
+      title: 'Foreign synthetic chat',
+      user: USER_B,
+      isArchived: false,
+      updatedAt: now,
+    },
   ]);
   await db.collection('messages').insertMany([
-    { conversationId: CONV_ID, sender: 'user', isCreatedByUser: true, createdAt: now, text: TRUE_QUOTE },
-    { conversationId: CONV_ID, sender: 'assistant', isCreatedByUser: false, createdAt: now, content: [{ type: 'text', text: 'Understood: verifying before any claim.' }] },
-    { conversationId: 'conv-2026-0079', sender: 'user', isCreatedByUser: true, createdAt: now, text: TRUE_QUOTE },
+    {
+      conversationId: CONV_ID,
+      sender: 'user',
+      isCreatedByUser: true,
+      createdAt: now,
+      text: TRUE_QUOTE,
+    },
+    {
+      conversationId: CONV_ID,
+      sender: 'assistant',
+      isCreatedByUser: false,
+      createdAt: now,
+      content: [{ type: 'text', text: 'Understood: verifying before any claim.' }],
+    },
+    {
+      conversationId: 'conv-2026-0079',
+      sender: 'user',
+      isCreatedByUser: true,
+      createdAt: now,
+      text: TRUE_QUOTE,
+    },
   ]);
 
   // The module under test: resolve tools with the conversation-db factory
@@ -123,8 +180,17 @@ test('setup: connect, drop isolated db, print db list BEFORE, seed store + host 
 // ── confirm: fabricated quote ───────────────────────────────────────────────
 
 test('confirm with a FABRICATED quote: NOT attested, verifier quote-mismatch, no promotion', async () => {
-  const res = await tools.resolve_assumption({ userId: USER_A, id: 'aaaaaa0000a1', decision: 'confirm', quote: FABRICATED_QUOTE });
-  eq(res.outcome.promoted, false, `fabricated quote must not promote: ${JSON.stringify(res.outcome)}`);
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000a1',
+    decision: 'confirm',
+    quote: FABRICATED_QUOTE,
+  });
+  eq(
+    res.outcome.promoted,
+    false,
+    `fabricated quote must not promote: ${JSON.stringify(res.outcome)}`,
+  );
   const row = await store.getRow(USER_A, { id: 'aaaaaa0000a1' });
   eq(row.lifecycle, 'assumption', 'row stays an assumption');
   ok(row.attested !== true, 'no attested flag on a fabricated quote');
@@ -133,7 +199,12 @@ test('confirm with a FABRICATED quote: NOT attested, verifier quote-mismatch, no
 // ── confirm: true verbatim quote ────────────────────────────────────────────
 
 test('confirm with the TRUE verbatim quote: attested, verifier verbatim-match, promoted', async () => {
-  const res = await tools.resolve_assumption({ userId: USER_A, id: 'aaaaaa0000a1', decision: 'confirm', quote: TRUE_QUOTE });
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000a1',
+    decision: 'confirm',
+    quote: TRUE_QUOTE,
+  });
   eq(res.outcome.promoted, true, `verbatim quote promotes: ${JSON.stringify(res.outcome)}`);
   const row = await store.getRow(USER_A, { id: 'aaaaaa0000a1' });
   eq(row.lifecycle, 'confirmed', 'row confirmed');
@@ -146,8 +217,21 @@ test('correct with a FABRICATED quote: new row lands as assumption, NOT attested
   // Recurrence pair: even with two sources the correction must NOT promote
   // when the quote does not match the transcript (attestation is the only
   // path that confirms a correction; recurrence promotes confirm only).
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000b1', lesson: 'Example Method: release notes need a synthetic sign-off.' }));
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000b2', conv: 'conv-2026-0078', lesson: 'Example Method: release notes need a synthetic sign-off.' }));
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000b1',
+      lesson: 'Example Method: release notes need a synthetic sign-off.',
+    }),
+  );
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000b2',
+      conv: 'conv-2026-0078',
+      lesson: 'Example Method: release notes need a synthetic sign-off.',
+    }),
+  );
   const res = await tools.resolve_assumption({
     userId: USER_A,
     id: 'aaaaaa0000b1',
@@ -160,14 +244,24 @@ test('correct with a FABRICATED quote: new row lands as assumption, NOT attested
   ok(fresh, 'new row persisted');
   eq(fresh.lifecycle, 'assumption', 'unverified correction lands as an assumption, not confirmed');
   ok(fresh.attested !== true, 'no attested flag on a fabricated quote');
-  eq(fresh.provenance.type, 'user', 'provenance stays unattested (user, not attested) without a verified quote');
+  eq(
+    fresh.provenance.type,
+    'user',
+    'provenance stays unattested (user, not attested) without a verified quote',
+  );
 });
 
 // ── correct: true verbatim quote ────────────────────────────────────────────
 
 test('correct with the TRUE verbatim quote: new row attested and confirmed', async () => {
   // Fresh single-source target: the previous correct test tombstoned b1/b2.
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000b4', lesson: 'Example Method: the verbatim correct probe fact.' }));
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000b4',
+      lesson: 'Example Method: the verbatim correct probe fact.',
+    }),
+  );
   const res = await tools.resolve_assumption({
     userId: USER_A,
     id: 'aaaaaa0000b4',
@@ -185,22 +279,52 @@ test('correct with the TRUE verbatim quote: new row attested and confirmed', asy
 // ── whitespace normalization ────────────────────────────────────────────────
 
 test('quote matching normalizes whitespace: the true quote with different spacing still attests', async () => {
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000c1', lesson: 'Example Method: the spacing probe fact.', conv: CONV_ID }));
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000c2', lesson: 'Example Method: the spacing probe fact.', conv: 'conv-2026-0078' }));
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000c1',
+      lesson: 'Example Method: the spacing probe fact.',
+      conv: CONV_ID,
+    }),
+  );
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000c2',
+      lesson: 'Example Method: the spacing probe fact.',
+      conv: 'conv-2026-0078',
+    }),
+  );
   const res = await tools.resolve_assumption({
     userId: USER_A,
     id: 'aaaaaa0000c1',
     decision: 'confirm',
     quote: '  please   always\tverify the build\nbefore you claim it is fixed  ',
   });
-  eq(res.outcome.promoted, true, `whitespace-normalized verbatim quote promotes: ${JSON.stringify(res.outcome)}`);
+  eq(
+    res.outcome.promoted,
+    true,
+    `whitespace-normalized verbatim quote promotes: ${JSON.stringify(res.outcome)}`,
+  );
 });
 
 // ── fail closed: no libDb factory ───────────────────────────────────────────
 
 test('no conversation reader injected: a quote fails to non-attested and NEVER throws', async () => {
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000d1', lesson: 'Example Method: the fail-closed probe fact.', conv: CONV_ID }));
-  const res = await toolsNoLib.resolve_assumption({ userId: USER_A, id: 'aaaaaa0000d1', decision: 'confirm', quote: TRUE_QUOTE });
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000d1',
+      lesson: 'Example Method: the fail-closed probe fact.',
+      conv: CONV_ID,
+    }),
+  );
+  const res = await toolsNoLib.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000d1',
+    decision: 'confirm',
+    quote: TRUE_QUOTE,
+  });
   eq(res.outcome.promoted, false, 'unverifiable quote does not promote');
   const row = await store.getRow(USER_A, { id: 'aaaaaa0000d1' });
   eq(row.lifecycle, 'assumption', 'row stays an assumption');
@@ -210,8 +334,20 @@ test('no conversation reader injected: a quote fails to non-attested and NEVER t
 // ── fail closed: foreign conversation ───────────────────────────────────────
 
 test('row whose conv belongs to another user: quote fails to non-attested, no existence leak', async () => {
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000e1', lesson: 'Example Method: the foreign-conv probe fact.', conv: 'conv-2026-0079' }));
-  const res = await tools.resolve_assumption({ userId: USER_A, id: 'aaaaaa0000e1', decision: 'confirm', quote: TRUE_QUOTE });
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000e1',
+      lesson: 'Example Method: the foreign-conv probe fact.',
+      conv: 'conv-2026-0079',
+    }),
+  );
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000e1',
+    decision: 'confirm',
+    quote: TRUE_QUOTE,
+  });
   eq(res.outcome.promoted, false, 'foreign conversation cannot attest');
   const row = await store.getRow(USER_A, { id: 'aaaaaa0000e1' });
   eq(row.lifecycle, 'assumption', 'row stays an assumption');
@@ -221,9 +357,27 @@ test('row whose conv belongs to another user: quote fails to non-attested, no ex
 // ── unchanged: no quote at all ──────────────────────────────────────────────
 
 test('no quote supplied: unchanged non-attested path (recurrence still promotes)', async () => {
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000f1', lesson: 'Example Method: the no-quote probe fact.', conv: CONV_ID }));
-  await store.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000f2', lesson: 'Example Method: the no-quote probe fact.', conv: 'conv-2026-0078' }));
-  const res = await tools.resolve_assumption({ userId: USER_A, id: 'aaaaaa0000f1', decision: 'confirm' });
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000f1',
+      lesson: 'Example Method: the no-quote probe fact.',
+      conv: CONV_ID,
+    }),
+  );
+  await store.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000f2',
+      lesson: 'Example Method: the no-quote probe fact.',
+      conv: 'conv-2026-0078',
+    }),
+  );
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000f1',
+    decision: 'confirm',
+  });
   eq(res.outcome.promoted, true, 'two-source recurrence promotes without any quote');
   const row = await store.getRow(USER_A, { id: 'aaaaaa0000f1' });
   eq(row.lifecycle, 'confirmed', 'row confirmed by recurrence');
@@ -236,7 +390,11 @@ test('teardown: drop mm_b77_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  eq(
+    JSON.stringify(dbsBefore),
+    JSON.stringify(dbsAfter),
+    'database list identical before/after: live Mongo untouched',
+  );
   ok(!dbsAfter.includes(DB_NAME), 'mm_b77_eval is gone');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);

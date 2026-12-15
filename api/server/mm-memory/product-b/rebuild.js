@@ -115,7 +115,10 @@ function createRebuild(deps = {}) {
   /** The extraction pass's deterministic shaping (ingest.js proposeLessons). */
   function shapeExtraction(convTurns) {
     return convTurns
-      .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${String(t.content).replace(/\s+/g, ' ').trim()}`)
+      .map(
+        (t) =>
+          `[${t.role === 'user' ? 'User' : 'Agent'}]: ${String(t.content).replace(/\s+/g, ' ').trim()}`,
+      )
       .join('\n');
   }
 
@@ -153,13 +156,19 @@ function createRebuild(deps = {}) {
       let hit = false;
       if (modelLayer && modelLayer.cache && typeof modelLayer.cache.get === 'function') {
         try {
-          const shaped = typeof modelLayer.shapeInput === 'function' ? modelLayer.shapeInput(input) : input;
+          const shaped =
+            typeof modelLayer.shapeInput === 'function' ? modelLayer.shapeInput(input) : input;
           const key = memoKey(tier, shaped, promptHash);
           const v = await modelLayer.cache.get(key);
           hit = !!(v && typeof v === 'object' && v.verdict);
-        } catch (_) { hit = false; }
+        } catch (_) {
+          hit = false;
+        }
       }
-      if (hit) { bucket.memoHits++; return; }
+      if (hit) {
+        bucket.memoHits++;
+        return;
+      }
       bucket.memoMisses++;
       plan.estimated_new_calls++;
       plan.estimated_tokens.input += tokens.input;
@@ -170,9 +179,13 @@ function createRebuild(deps = {}) {
     for (const [, convTurns] of byConv) {
       // Extraction pass: the adapter's deterministic signal filter decides.
       if (!signalFilter(convTurns).skip) {
-        await probe('extraction', shapeExtraction(convTurns), hashes['memory-extraction'],
+        await probe(
+          'extraction',
+          shapeExtraction(convTurns),
+          hashes['memory-extraction'],
           plan.extraction,
-          { input: TYPICAL_TOKENS.extraction_input, output: TYPICAL_TOKENS.extraction_output });
+          { input: TYPICAL_TOKENS.extraction_input, output: TYPICAL_TOKENS.extraction_output },
+        );
       }
       // The two BE-2 passes: minimal floor (substantive user turn), then one
       // call each. Moment extraction is per-moment in the real pass; the
@@ -180,10 +193,14 @@ function createRebuild(deps = {}) {
       // (documented assumption, over- or under-counts by the moment count).
       if (!passFilter(convTurns).skip) {
         const shaped = shapeExtraction(convTurns);
-        await probe('moment', shaped, hashes['agent-improvement'], plan.passes.agentImprovement,
-          { input: TYPICAL_TOKENS.pass_input, output: TYPICAL_TOKENS.pass_output });
-        await probe('personal', shaped, hashes['personal-learning'], plan.passes.personalLearning,
-          { input: TYPICAL_TOKENS.pass_input, output: TYPICAL_TOKENS.pass_output });
+        await probe('moment', shaped, hashes['agent-improvement'], plan.passes.agentImprovement, {
+          input: TYPICAL_TOKENS.pass_input,
+          output: TYPICAL_TOKENS.pass_output,
+        });
+        await probe('personal', shaped, hashes['personal-learning'], plan.passes.personalLearning, {
+          input: TYPICAL_TOKENS.pass_input,
+          output: TYPICAL_TOKENS.pass_output,
+        });
       }
     }
     return plan;
@@ -201,7 +218,8 @@ function createRebuild(deps = {}) {
       scope: opts.scope === 'all' ? 'all' : 'user',
       plan,
       requires_confirmation: true,
-      note: 'POST /api/mm-memory/rebuild with { confirm: true } to execute. ' +
+      note:
+        'POST /api/mm-memory/rebuild with { confirm: true } to execute. ' +
         'Memoised conversations (unchanged prompts over unchanged transcripts) cost zero new calls.',
     };
   }
@@ -221,7 +239,7 @@ function createRebuild(deps = {}) {
     else if (typeof opts.userId === 'string' && opts.userId) users = [opts.userId];
     else throw new Error('rebuild: userId (or userIds) is required');
 
-    const passCfg = (passes && typeof passes === 'object') ? passes : {};
+    const passCfg = passes && typeof passes === 'object' ? passes : {};
     const aiPass = passCfg.agentImprovementPass || null;
     const plPass = passCfg.personalLearningPass || null;
     const distill = passCfg.runDistillSubPass || null;
@@ -235,8 +253,12 @@ function createRebuild(deps = {}) {
       const signalFilter = ingestAdapter._signalFilter;
 
       const userSummary = {
-        userId: uid, conversations: byConv.size, proposals: 0, persisted: 0,
-        failedRows: 0, pointersReStamped: 0,
+        userId: uid,
+        conversations: byConv.size,
+        proposals: 0,
+        persisted: 0,
+        failedRows: 0,
+        pointersReStamped: 0,
       };
       const processed = new Set();
 
@@ -244,26 +266,36 @@ function createRebuild(deps = {}) {
       //    shaped exactly like ingest.js proposeLessons, then the model
       //    layer (memoised), then the loop's own row shaper + appendRow.
       for (const [convId, convTurns] of byConv) {
-        if (signalFilter(convTurns).skip) { processed.add(convId); continue; }
-        const firstTs = convTurns[0].createdAt instanceof Date ? convTurns[0].createdAt : new Date(convTurns[0].createdAt);
+        if (signalFilter(convTurns).skip) {
+          processed.add(convId);
+          continue;
+        }
+        const firstTs =
+          convTurns[0].createdAt instanceof Date
+            ? convTurns[0].createdAt
+            : new Date(convTurns[0].createdAt);
         const date = firstTs.toISOString().split('T')[0];
         const { verdict } = await modelLayer.call('extraction', {
-          input: shapeExtraction(convTurns), userId: uid, promptHash: hashes['memory-extraction'],
+          input: shapeExtraction(convTurns),
+          userId: uid,
+          promptHash: hashes['memory-extraction'],
         });
-        const proposals = (verdict && !verdict.disabled && !verdict.skipped && Array.isArray(verdict.proposals))
-          ? verdict.proposals : [];
+        const proposals =
+          verdict && !verdict.disabled && !verdict.skipped && Array.isArray(verdict.proposals)
+            ? verdict.proposals
+            : [];
         let allOk = true;
         for (const p of proposals) {
-          const row = ingestLoop.proposalToRow(
-            typeof p === 'string' ? { lesson: p } : p,
-            { source: { conversation_id: convId, date }, batch_id: `rebuild-${convId}` },
-          );
+          const row = ingestLoop.proposalToRow(typeof p === 'string' ? { lesson: p } : p, {
+            source: { conversation_id: convId, date },
+            batch_id: `rebuild-${convId}`,
+          });
           if (!row) continue;
           userSummary.proposals++;
           try {
             await store.appendRow(uid, row);
             userSummary.persisted++;
-          } catch (e) {
+          } catch (_e) {
             allOk = false;
             userSummary.failedRows++;
           }
@@ -278,32 +310,50 @@ function createRebuild(deps = {}) {
       //    discipline (proposalToRow -> store.appendRow) and the same
       //    distill fold rule (>= 2 agent-improvement lessons).
       for (const [convId, convTurns] of byConv) {
-        for (const [passName, pass] of [['agentImprovement', aiPass], ['personalLearning', plPass]]) {
+        for (const [passName, pass] of [
+          ['agentImprovement', aiPass],
+          ['personalLearning', plPass],
+        ]) {
           if (!pass) continue;
           try {
-            const res = await pass.run({ userId: uid, conversationId: convId, turns: convTurns, modelLayer });
+            const res = await pass.run({
+              userId: uid,
+              conversationId: convId,
+              turns: convTurns,
+              modelLayer,
+            });
             let lessons = ((res && res.proposals) || []).map((p) => p.lesson);
             if (passName === 'agentImprovement' && lessons.length >= 2 && distill) {
-              const folded = await distill({ userId: uid, lessons, modelLayer, promptHash: hashes['agent-improvement'] });
+              const folded = await distill({
+                userId: uid,
+                lessons,
+                modelLayer,
+                promptHash: hashes['agent-improvement'],
+              });
               if (folded && Array.isArray(folded.lessons)) lessons = folded.lessons;
             }
             const kept = new Set(lessons);
             const firstTs = (convTurns[0] && convTurns[0].createdAt) || new Date();
-            const date = (firstTs instanceof Date ? firstTs : new Date(firstTs)).toISOString().split('T')[0];
+            const date = (firstTs instanceof Date ? firstTs : new Date(firstTs))
+              .toISOString()
+              .split('T')[0];
             for (const p of (res && res.proposals) || []) {
               if (!kept.has(p.lesson)) continue; // folded away: not persisted
-              const row = ingestLoop.proposalToRow(p, { source: { conversation_id: convId, date }, batch_id: `rebuild-${passName}-${convId}` });
+              const row = ingestLoop.proposalToRow(p, {
+                source: { conversation_id: convId, date },
+                batch_id: `rebuild-${passName}-${convId}`,
+              });
               if (!row) continue;
               userSummary.proposals++;
               try {
                 await store.appendRow(uid, row);
                 userSummary.persisted++;
-              } catch (e) {
+              } catch (_e) {
                 userSummary.failedRows++;
                 processed.delete(convId); // a failed row blocks the pointer re-stamp
               }
             }
-          } catch (e) {
+          } catch (_e) {
             userSummary.failedRows++;
             processed.delete(convId);
           }
@@ -338,8 +388,9 @@ function createRebuild(deps = {}) {
       status: 'done',
       mode: 'run',
       users: summaries,
-      meter: (modelLayer && modelLayer.meter) ? modelLayer.meter.snapshot() : null,
-      note: 'Rebuild re-ran ingestion over full history under current effective prompts; ' +
+      meter: modelLayer && modelLayer.meter ? modelLayer.meter.snapshot() : null,
+      note:
+        'Rebuild re-ran ingestion over full history under current effective prompts; ' +
         'memoised conversations cost zero new calls; ledger writes are idempotent.',
     };
     const uniqueUsers = [...new Set(users)];
@@ -350,13 +401,21 @@ function createRebuild(deps = {}) {
           const { createLinkGrowth } = require('./link-growth.js');
           const g = passCfg.linkGrowthPass || createLinkGrowth({ store, modelLayer });
           const r = await g.runPass({ userId: uid });
-          summary.linkGrowth.push({ userId: uid, cooccur: r.cooccur, link: r.link, errors: r.errors });
+          summary.linkGrowth.push({
+            userId: uid,
+            cooccur: r.cooccur,
+            link: r.link,
+            errors: r.errors,
+          });
         } catch (e) {
           summary.linkGrowth.push({ userId: uid, error: e.message });
         }
       }
     } else if (uniqueUsers.length) {
-      summary.linkGrowth = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.linkGrowth)' };
+      summary.linkGrowth = {
+        enabled: false,
+        reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.linkGrowth)',
+      };
     }
     if (uniqueUsers.length && aliasMergeEnabled()) {
       summary.aliasMerge = [];
@@ -371,7 +430,10 @@ function createRebuild(deps = {}) {
         }
       }
     } else if (uniqueUsers.length) {
-      summary.aliasMerge = { enabled: false, reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)' };
+      summary.aliasMerge = {
+        enabled: false,
+        reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)',
+      };
     }
 
     // 5) Republish every page so see_also is DERIVED from the fresh ledger.
@@ -396,10 +458,15 @@ function createRebuild(deps = {}) {
               const links = mergeSeeAlso(p, derived[p.slug] || [], p.slug);
               await store.upsertPage(uid, { ...p, see_also: links });
               summary.republished.ok++;
-            } catch (e) { summary.republished.failed.push({ slug: p.slug, error: e.message }); }
+            } catch (e) {
+              summary.republished.failed.push({ slug: p.slug, error: e.message });
+            }
           }
         } catch (e) {
-          summary.republished = { ok: summary.republished ? summary.republished.ok : 0, failed: [{ userId: uid, error: e.message }] };
+          summary.republished = {
+            ok: summary.republished ? summary.republished.ok : 0,
+            failed: [{ userId: uid, error: e.message }],
+          };
         }
       }
     }
@@ -407,7 +474,13 @@ function createRebuild(deps = {}) {
     return summary;
   }
 
-  return { estimate, run, planFor, listUserIds: () => ingestAdapter.listUserIds(), _TYPICAL_TOKENS: TYPICAL_TOKENS };
+  return {
+    estimate,
+    run,
+    planFor,
+    listUserIds: () => ingestAdapter.listUserIds(),
+    _TYPICAL_TOKENS: TYPICAL_TOKENS,
+  };
 }
 
 module.exports = { createRebuild, TYPICAL_TOKENS };

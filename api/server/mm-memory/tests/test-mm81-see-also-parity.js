@@ -47,41 +47,61 @@ const USER = 'b81-synthetic-user';
 // ── fixtures (synthetic; contract v1 shapes) ────────────────────────────────
 
 function lessonRow(over) {
-  return Object.assign({
-    conv: 'conv-b81-0001',
-    date: '2026-12-18',
-    entity: { name: 'Alpha Team', type: 'project', slug: 'alpha-team', scope: 'collaboration', keywords: ['planning'] },
-    lesson: 'Synthetic lesson about planning cadence.',
-    provenance: { type: 'inferred' },
-    lifecycle: 'confirmed',
-  }, over || {});
+  return Object.assign(
+    {
+      conv: 'conv-b81-0001',
+      date: '2026-12-18',
+      entity: {
+        name: 'Alpha Team',
+        type: 'project',
+        slug: 'alpha-team',
+        scope: 'collaboration',
+        keywords: ['planning'],
+      },
+      lesson: 'Synthetic lesson about planning cadence.',
+      provenance: { type: 'inferred' },
+      lifecycle: 'confirmed',
+    },
+    over || {},
+  );
 }
 
 function page(over) {
-  return Object.assign({
-    slug: 'alpha-team',
-    name: 'Alpha Team',
-    userId: USER,
-    scope: 'collaboration',
-    status: 'active',
-    facts: [{ text: 'Synthetic lesson about planning cadence.', provenance: { type: 'inferred' } }],
-    see_also: [],
-    sources: 1,
-    fact_count: 1,
-    front_matter: { title: 'Alpha Team', scope: 'collaboration', links: [] },
-  }, over || {});
+  return Object.assign(
+    {
+      slug: 'alpha-team',
+      name: 'Alpha Team',
+      userId: USER,
+      scope: 'collaboration',
+      status: 'active',
+      facts: [
+        { text: 'Synthetic lesson about planning cadence.', provenance: { type: 'inferred' } },
+      ],
+      see_also: [],
+      sources: 1,
+      fact_count: 1,
+      front_matter: { title: 'Alpha Team', scope: 'collaboration', links: [] },
+    },
+    over || {},
+  );
 }
 
 // ── tiny test harness (same shape as the other suites) ──────────────────────
 
 const results = [];
 let failures = 0;
-function test(name, fn) { results.push([name, fn]); }
-function ok(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
+function test(name, fn) {
+  results.push([name, fn]);
+}
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'assertion failed');
+}
 
 // ── lifecycle: connect, guard, drop, seed ───────────────────────────────────
 
-let client, s, dbsBefore = [];
+let client,
+  s,
+  dbsBefore = [];
 
 test('connect to live Mongo, record db list BEFORE, drop and seed mm_b81_eval', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -97,46 +117,96 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b81_eval', 
   await s.appendRow(USER, lessonRow({ id: 'b81a00000001' }));
 
   // The ledger edge alpha-team <-> beta-project (undirected, both sides).
-  await s.appendRow(USER, { id: 'b81a00000002', kind: 'link', a: 'alpha-team', b: 'beta-project', an: 'Alpha Team', bn: 'Beta Project', why: 'token-overlap: planning', date: '2026-12-18' });
+  await s.appendRow(USER, {
+    id: 'b81a00000002',
+    kind: 'link',
+    a: 'alpha-team',
+    b: 'beta-project',
+    an: 'Alpha Team',
+    bn: 'Beta Project',
+    why: 'token-overlap: planning',
+    date: '2026-12-18',
+  });
   // A cooccur edge alpha-team <-> zeta-team (second derived entry, so the
   // sort axis is exercised; 'z' keeps the alias union's survivor at
   // 'alpha-team' — aliasMap keeps the lexicographically smaller slug).
-  await s.appendRow(USER, { id: 'b81a00000005', kind: 'cooccur', a: 'alpha-team', b: 'zeta-team', conv: 'conv-b81-0004', n: 2, date: '2026-12-18' });
+  await s.appendRow(USER, {
+    id: 'b81a00000005',
+    kind: 'cooccur',
+    a: 'alpha-team',
+    b: 'zeta-team',
+    conv: 'conv-b81-0004',
+    n: 2,
+    date: '2026-12-18',
+  });
   // beta-project carries its own page (the rebuild republishes EVERY page of
   // the user; without this seed the alias-merge pass folds it away and the
   // republish path never sees it).
-  await s.upsertPage(USER, page({
-    slug: 'beta-project', name: 'Beta Project',
-    facts: [{ text: 'Synthetic lesson about planning cadence.', provenance: { type: 'inferred' } }],
-    front_matter: { title: 'Beta Project', scope: 'collaboration', links: [] },
-  }));
+  await s.upsertPage(
+    USER,
+    page({
+      slug: 'beta-project',
+      name: 'Beta Project',
+      facts: [
+        { text: 'Synthetic lesson about planning cadence.', provenance: { type: 'inferred' } },
+      ],
+      front_matter: { title: 'Beta Project', scope: 'collaboration', links: [] },
+    }),
+  );
 
   // The page state that exercises every divergence axis:
   //  - stale related entry to the SAME derived edge, different why (dedupe);
   //  - explicit related entry with no ledger edge (explicitRel keeps it);
   //  - explicit non-related entry (supersedes).
-  await s.upsertPage(USER, page({
-    see_also: [
-      { type: 'related', to: 'beta-project', why: 'stale hand-written why' },
-      { type: 'related', to: 'gamma-notes', why: 'explicit wiki entry, no ledger edge' },
-      { type: 'supersedes', to: 'old-alpha', why: 'merged from old-alpha' },
-    ],
-    front_matter: { title: 'Alpha Team', scope: 'collaboration', links: [
-      { type: 'related', to: 'beta-project' },
-      { type: 'related', to: 'gamma-notes' },
-      { type: 'supersedes', to: 'old-alpha' },
-    ] },
-  }));
+  await s.upsertPage(
+    USER,
+    page({
+      see_also: [
+        { type: 'related', to: 'beta-project', why: 'stale hand-written why' },
+        { type: 'related', to: 'gamma-notes', why: 'explicit wiki entry, no ledger edge' },
+        { type: 'supersedes', to: 'old-alpha', why: 'merged from old-alpha' },
+      ],
+      front_matter: {
+        title: 'Alpha Team',
+        scope: 'collaboration',
+        links: [
+          { type: 'related', to: 'beta-project' },
+          { type: 'related', to: 'gamma-notes' },
+          { type: 'supersedes', to: 'old-alpha' },
+        ],
+      },
+    }),
+  );
 });
 
 test('both paths produce byte-identical see_also for the same ledger state', async () => {
   // ── Path A: resolve-driven republish (republishPage inside createMcpTools).
   // Two assumption rows with the same statement promote the two-source rule
   // and republish alpha-team (test-link-layer.js pattern).
-  await s.appendRow(USER, lessonRow({ id: 'b81a00000003', conv: 'conv-b81-0002', lifecycle: 'assumption', lesson: 'Synthetic promotion trigger fact for parity.' }));
-  await s.appendRow(USER, lessonRow({ id: 'b81a00000004', conv: 'conv-b81-0003', lifecycle: 'assumption', lesson: 'Synthetic promotion trigger fact for parity.' }));
+  await s.appendRow(
+    USER,
+    lessonRow({
+      id: 'b81a00000003',
+      conv: 'conv-b81-0002',
+      lifecycle: 'assumption',
+      lesson: 'Synthetic promotion trigger fact for parity.',
+    }),
+  );
+  await s.appendRow(
+    USER,
+    lessonRow({
+      id: 'b81a00000004',
+      conv: 'conv-b81-0003',
+      lifecycle: 'assumption',
+      lesson: 'Synthetic promotion trigger fact for parity.',
+    }),
+  );
   const tools = mcpTools.createMcpTools({ store: s });
-  const res = await tools.resolve_assumption({ userId: USER, id: 'b81a00000003', decision: 'confirm' });
+  const res = await tools.resolve_assumption({
+    userId: USER,
+    id: 'b81a00000003',
+    decision: 'confirm',
+  });
   ok(res.outcome.promoted === true, 'republish happened via resolve_assumption');
   const afterRepublish = await s.getPage(USER, { slug: 'alpha-team' });
 
@@ -176,8 +246,11 @@ test('both paths produce byte-identical see_also for the same ledger state', asy
   // nothing): dedupe left ONE beta-project entry, explicit-related survived,
   // supersedes survived, and the list is sorted by (type, to).
   const keys = b.map((e) => `${e.type}:${e.to}`);
-  assert.strictEqual(keys.filter((k) => k.endsWith(':beta-project')).length, 1,
-    `derived edge appears exactly once: ${JSON.stringify(keys)}`);
+  assert.strictEqual(
+    keys.filter((k) => k.endsWith(':beta-project')).length,
+    1,
+    `derived edge appears exactly once: ${JSON.stringify(keys)}`,
+  );
   ok(keys.includes('related:gamma-notes'), 'explicit related entry kept');
   ok(keys.includes('supersedes:old-alpha'), 'explicit non-related entry kept');
   const sorted = keys.slice().sort((x, y) => x.localeCompare(y));
@@ -186,7 +259,11 @@ test('both paths produce byte-identical see_also for the same ledger state', asy
   // collision the EXPLICIT entry wins - the stale page copy survives, the
   // derived `why` does not clobber it. Both paths agree on this.
   const beta = b.find((e) => e.to === 'beta-project');
-  assert.strictEqual(beta.why, 'stale hand-written why', 'explicit entry wins the (type,to) collision');
+  assert.strictEqual(
+    beta.why,
+    'stale hand-written why',
+    'explicit entry wins the (type,to) collision',
+  );
 });
 
 test('teardown: drop mm_b81_eval, print db list AFTER, assert unchanged', async () => {

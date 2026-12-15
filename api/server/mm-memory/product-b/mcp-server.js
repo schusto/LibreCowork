@@ -46,7 +46,12 @@
 
 const readline = require('readline');
 const crypto = require('crypto');
-const { createResolveTools, createConversationTools, LOAD_CONVERSATION_INPUT_SCHEMA, SEARCH_CONVERSATION_INPUT_SCHEMA } = require('./mcp-tools');
+const {
+  createResolveTools,
+  createConversationTools,
+  LOAD_CONVERSATION_INPUT_SCHEMA,
+  SEARCH_CONVERSATION_INPUT_SCHEMA,
+} = require('./mcp-tools');
 // MM-68 (BE-14): the Mongo-native semantic search leg (config-gated, DEFAULT
 // OFF; degrades to keyword-only, never throws).
 const { createSemanticLeg } = require('./embeddings');
@@ -92,7 +97,7 @@ let convDbClientPromise = null;
  * Cached per process. Tests inject their own factory via buildTools' third
  * argument instead of calling this.
  */
-async function getConvDb(store) {
+async function getConvDb(_store) {
   if (!convDbClientPromise) {
     convDbClientPromise = (async () => {
       let conn = process.env.MM_MONGO_URI;
@@ -128,7 +133,7 @@ let userIdResolutionFailed = false;
 async function resolveUserId(opts) {
   if (cachedUserId !== null) return cachedUserId;
   if (userIdResolutionFailed) return null;
-  const o = opts || {};
+  const _o = opts || {};
   if (process.env.MM_USER_ID) {
     cachedUserId = process.env.MM_USER_ID;
     return cachedUserId;
@@ -165,7 +170,8 @@ async function resolveUserId(opts) {
         }
       } else if (count > 1) {
         process.stderr.write(
-          `[mm-memory-mcp] ${count} users in the host database: MM_USER_ID must be set on a multi-user host\n`);
+          `[mm-memory-mcp] ${count} users in the host database: MM_USER_ID must be set on a multi-user host\n`,
+        );
       }
     } finally {
       await client.close();
@@ -233,7 +239,7 @@ const MM_READ_PAGE_SCHEMA = {
 const MM_LIST_ASSUMPTIONS_SCHEMA = {
   type: 'object',
   description:
-    'List the user\'s pending assumptions (recurrence-grouped). Each entry ' +
+    "List the user's pending assumptions (recurrence-grouped). Each entry " +
     'carries its source count and ready_to_promote flag. Read-only; the ids ' +
     'feed resolve_assumption.',
   properties: {
@@ -251,7 +257,7 @@ const MM_LIST_ASSUMPTIONS_SCHEMA = {
 const MM_RESOLVE_ASSUMPTION_SCHEMA = {
   type: 'object',
   description:
-    "Decide an assumption or act on one ledger row. Token-free: the decision " +
+    'Decide an assumption or act on one ledger row. Token-free: the decision ' +
     'is applied deterministically, no model call. confirm: fans out only for ' +
     'IDENTICAL statements (two-source rule / verbatim quote attests). ' +
     'reject / correct / refile / move target EXACTLY the row named by id; ' +
@@ -261,7 +267,8 @@ const MM_RESOLVE_ASSUMPTION_SCHEMA = {
     id: {
       type: 'string',
       minLength: 1,
-      description: 'The entry id from list_assumptions, or a page slug to resolve the newest live row.',
+      description:
+        'The entry id from list_assumptions, or a page slug to resolve the newest live row.',
     },
     decision: {
       type: 'string',
@@ -393,7 +400,9 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
       semanticLeg = createSemanticLeg({ db: store.db(), appConfig });
     }
   } catch (e) {
-    process.stderr.write(`[mm-memory-mcp] semantic leg not constructed (${e.message}); staying keyword-only\n`);
+    process.stderr.write(
+      `[mm-memory-mcp] semantic leg not constructed (${e.message}); staying keyword-only\n`,
+    );
     semanticLeg = null;
   }
   if (semanticLeg) {
@@ -408,15 +417,25 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
       const w = JSON.parse(process.env.MM_SEARCH_LEG_WEIGHTS);
       if (w && typeof w === 'object') searchConfig = { legWeights: w };
     }
-  } catch (_) { /* malformed env degrades to default equal weights, never throws */ }
+  } catch (_) {
+    /* malformed env degrades to default equal weights, never throws */
+  }
   // MM-77: the resolve path verifies supplied quotes against the transcript.
   // It needs the SAME host-db factory as the conversation tools below; the
   // factory is lazy (getConvDb caches the client), so passing it here costs
   // nothing when no quote is ever supplied.
   const resolveLibDb = typeof convDbFactory === 'function' ? convDbFactory : () => getConvDb(store);
-  const tools = createResolveTools(semanticLeg
-    ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder, searchConfig, libDb: resolveLibDb }
-    : { store, searchConfig, libDb: resolveLibDb });
+  const tools = createResolveTools(
+    semanticLeg
+      ? {
+          store,
+          vectorSearch: semanticLeg.vectorSearch,
+          embedder: semanticLeg.embedder,
+          searchConfig,
+          libDb: resolveLibDb,
+        }
+      : { store, searchConfig, libDb: resolveLibDb },
+  );
   // MM-56: conversation tools over the HOST db. convDbFactory (optional third
   // argument) lets tests inject an isolated db; production falls back to the
   // lazily-cached getConvDb. Existing two-argument callers keep working.
@@ -438,7 +457,9 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
       query: a.query,
       ...(Number.isInteger(a.limit) ? { limit: a.limit } : {}),
       ...(typeof a.score_threshold === 'number' ? { score_threshold: a.score_threshold } : {}),
-      ...(typeof a.include_superseded === 'boolean' ? { include_superseded: a.include_superseded } : {}),
+      ...(typeof a.include_superseded === 'boolean'
+        ? { include_superseded: a.include_superseded }
+        : {}),
     });
   }
 
@@ -507,8 +528,10 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
       err.validation = true;
       throw err;
     }
-    const entityName = (typeof a.entity_name === 'string' && a.entity_name.trim())
-      ? a.entity_name.trim() : 'agent-proposals';
+    const entityName =
+      typeof a.entity_name === 'string' && a.entity_name.trim()
+        ? a.entity_name.trim()
+        : 'agent-proposals';
     const slug = slugifyInline(entityName);
     const row = {
       id: randomHexId(),
@@ -521,7 +544,9 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
         scope: 'context',
         type: 'method',
         ...(typeof a.subject === 'string' && a.subject ? { subject: a.subject } : {}),
-        ...(typeof a.applies_when === 'string' && a.applies_when ? { applies_when: a.applies_when } : {}),
+        ...(typeof a.applies_when === 'string' && a.applies_when
+          ? { applies_when: a.applies_when }
+          : {}),
       },
       lifecycle: 'assumption',
       provenance: { type: 'inferred', name: 'agent' },
@@ -531,7 +556,9 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
     };
     const errors = checkLedgerRow(row);
     if (errors.length) {
-      const err = new Error(`store_learning: ledger row rejected by contract v1: ${errors.join('; ')}`);
+      const err = new Error(
+        `store_learning: ledger row rejected by contract v1: ${errors.join('; ')}`,
+      );
       err.validation = true;
       throw err;
     }
@@ -556,7 +583,9 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
       userId,
       query: a.query,
       ...(Number.isInteger(a.limit) ? { limit: a.limit } : {}),
-      ...(typeof a.exclude_conversation_id === 'string' ? { exclude_conversation_id: a.exclude_conversation_id } : {}),
+      ...(typeof a.exclude_conversation_id === 'string'
+        ? { exclude_conversation_id: a.exclude_conversation_id }
+        : {}),
     });
   }
 
@@ -572,15 +601,13 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
     },
     {
       name: 'read_page',
-      description:
-        'Read one memory page projection: facts, lifecycle and ledger rows for a slug.',
+      description: 'Read one memory page projection: facts, lifecycle and ledger rows for a slug.',
       inputSchema: MM_READ_PAGE_SCHEMA,
       handler: mmReadPage,
     },
     {
       name: 'list_assumptions',
-      description:
-        'List the user\'s pending assumptions (recurrence-grouped). Read-only.',
+      description: "List the user's pending assumptions (recurrence-grouped). Read-only.",
       inputSchema: MM_LIST_ASSUMPTIONS_SCHEMA,
       handler: mmListAssumptions,
     },
@@ -612,7 +639,7 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
     {
       name: 'search_conversation',
       description:
-        'Keyword search over the session user\'s non-archived conversations ' +
+        "Keyword search over the session user's non-archived conversations " +
         '(newest first, scan cap 300). Token-free, at most 10 results with ' +
         'bracketed snippets; empty results are valid.',
       inputSchema: SEARCH_CONVERSATION_INPUT_SCHEMA,
@@ -652,9 +679,6 @@ async function handleToolsCall(name, args, ctx) {
 function send(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
 }
-function ok(id, result) {
-  send({ jsonrpc: '2.0', id, result });
-}
 function rpcErr(id, code, message) {
   send({ jsonrpc: '2.0', id, error: { code, message } });
 }
@@ -671,7 +695,11 @@ async function handleLine(line, ctx, sendFn) {
   try {
     req = JSON.parse(trimmed);
   } catch (e) {
-    write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${e.message}` } });
+    write({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32700, message: `Parse error: ${e.message}` },
+    });
     return;
   }
   const { id, method, params = {} } = req;
@@ -694,7 +722,13 @@ async function handleLine(line, ctx, sendFn) {
         write({
           jsonrpc: '2.0',
           id,
-          result: { tools: (ctx.tools || []).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) },
+          result: {
+            tools: (ctx.tools || []).map(({ name, description, inputSchema }) => ({
+              name,
+              description,
+              inputSchema,
+            })),
+          },
         });
         break;
       case 'tools/call': {
@@ -716,7 +750,17 @@ async function handleLine(line, ctx, sendFn) {
   }
 }
 
-module.exports = { buildTools, handleToolsCall, handleLine, resolveUserId, buildStore, slugifyInline, randomHexId, getConvDb, resolveLibDbName };
+module.exports = {
+  buildTools,
+  handleToolsCall,
+  handleLine,
+  resolveUserId,
+  buildStore,
+  slugifyInline,
+  randomHexId,
+  getConvDb,
+  resolveLibDbName,
+};
 
 // ── main loop (stdin, one JSON object per line) ─────────────────────────────
 
@@ -727,8 +771,13 @@ if (require.main === module) {
   // (Mongo 11000 catch) never fires and replays land as duplicate ledger
   // rows. Index errors are logged, never fatal: the server still serves.
   // createIndexes is idempotent.
-  store.init().catch((e) =>
-    process.stderr.write(`[mm-memory-mcp] store index init failed (idempotency degraded until indexes exist): ${e.message}\n`));
+  store
+    .init()
+    .catch((e) =>
+      process.stderr.write(
+        `[mm-memory-mcp] store index init failed (idempotency degraded until indexes exist): ${e.message}\n`,
+      ),
+    );
   const tools = buildTools(store, resolveUserId);
   const ctx = { tools, store };
 
