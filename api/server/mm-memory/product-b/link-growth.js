@@ -24,8 +24,12 @@
 //   3. LLM pass (MM_LINK_LLM_PASS=1, DEFAULT OFF): judges the borderline pairs
 //      the deterministic pass did NOT emit (exactly one shared significant
 //      token). When the toggle is unset or != '1', this pass is structurally
-//      inert: no model call, ever. When on but no modelLayer is injected, it
-//      degrades to off (same discipline as ingest-loop's un-wired passes).
+//      inert: no model call, ever. MM-90: the judge runs through the core
+//      model layer's call('link', ...) contract (tier key linkJudgeModel,
+//      wired by MM-89) with the prompt-store slot 'link-judge'; the
+//      zero-LLM default holds: no linkJudgeModel configured => the layer
+//      returns a disabled verdict and the pass records WHY (MM-89 lesson:
+//      degradation is visible in the summary, never silent).
 //
 // Writes go through store.appendRow — the same append-only ledger discipline
 // as ingest-loop (contract v1 validated at the store boundary).
@@ -40,10 +44,28 @@ function llmPassEnabled() {
   return process.env.MM_LINK_LLM_PASS === '1';
 }
 
-function createLinkGrowth({ store, modelLayer } = {}) {
+// Extract the judge's raw text from a model-layer verdict: a string-proposals
+// verdict (the shape transport stubs return) or verdict.text, else null.
+// Same pattern as ingest-passes.js verdictText.
+function verdictText(verdict) {
+  if (!verdict) return null;
+  if (Array.isArray(verdict.proposals) && verdict.proposals.length && typeof verdict.proposals[0] === 'string') {
+    return verdict.proposals[0];
+  }
+  return typeof verdict.text === 'string' ? verdict.text : null;
+}
+
+function createLinkGrowth({ store, modelLayer, promptStore } = {}) {
   if (!store || typeof store.appendRow !== 'function' || typeof store.listRows !== 'function') {
     throw new Error('link-growth: a store with appendRow/listRows is required');
   }
+  // MM-90: the judge's prompt comes from the prompt-store slot 'link-judge'
+  // (the same per-user discipline as the ingestion passes). Without a store
+  // the judge is not constructed: the LLM pass records a visible degradation
+  // instead of guessing a prompt (MM-89 lesson).
+  const judgePromptStore = (promptStore
+    && typeof promptStore.getEffectiveText === 'function'
+    && typeof promptStore.promptHash === 'function') ? promptStore : null;
 
   /**
    * runPass({ userId }) -> { cooccur: {proposed, appended}, link: {proposed, appended, llm}, errors }
@@ -57,7 +79,7 @@ function createLinkGrowth({ store, modelLayer } = {}) {
     const userId = a.userId;
     const summary = {
       cooccur: { proposed: 0, appended: 0 },
-      link: { proposed: 0, appended: 0, llm: false },
+      link: { proposed: 0, appended: 0, llm: false, degraded: null },
       errors: [],
     };
 
@@ -145,7 +167,10 @@ function createLinkGrowth({ store, modelLayer } = {}) {
             why: `token-overlap: ${shared.join(' ')}`,
             date: new Date().toISOString().slice(0, 10),
           });
-        } else if (shared.length === 1 && llmPassEnabled() && modelLayer) {
+        } else if (shared.length === 1 && llmPassEnabled()) {
+          // MM-90: the borderline set is collected whenever the toggle is on;
+          // whether the judge can actually run is decided below, so the
+          // degraded reason can report the pair count honestly.
           borderline.push({ a: x, b: y, shared });
         }
       }
@@ -167,13 +192,30 @@ function createLinkGrowth({ store, modelLayer } = {}) {
     // Structurally inert unless MM_LINK_LLM_PASS=1 AND a modelLayer is
     // injected. When active it judges the borderline pairs and records the
     // verdicts as link / link_reject rows (same deterministic ids).
-    if (llmPassEnabled()) {
-      if (modelLayer && typeof modelLayer.complete === 'function' && borderline.length) {
+    if (llmPassEnabled() && borderline.length) {
+      // MM-90: the judge needs a model layer with call() AND a prompt store
+      // for the 'link-judge' slot. Either missing is a VISIBLE degradation
+      // (summary.link.degraded), never a silent no-op (MM-89 lesson).
+      if (!modelLayer || typeof modelLayer.call !== 'function' || !judgePromptStore) {
+        summary.link.degraded = {
+          pairs: borderline.length,
+          reason: !modelLayer || typeof modelLayer.call !== 'function'
+            ? 'MM_LINK_LLM_PASS=1 but no modelLayer.call injected; pass degraded to off'
+            : 'MM_LINK_LLM_PASS=1 but no promptStore with getEffectiveText/promptHash injected; pass degraded to off',
+        };
+      } else {
         summary.link.llm = true;
         try {
-          const prompt = 'Approve or reject each page pair as related. Reply JSON: [{"a":"...","b":"...","approve":true|false,"why":"..."}]\n' +
-            JSON.stringify(borderline.map((p) => ({ a: p.a, b: p.b, shared: p.shared })));
-          const raw = await modelLayer.complete(prompt, { userId });
+          const promptText = await judgePromptStore.getEffectiveText(userId, 'link-judge');
+          const promptHash = await judgePromptStore.promptHash(userId, 'link-judge');
+          const input = `${promptText}\n\nPAIRS\n${JSON.stringify(borderline.map((p) => ({ a: p.a, b: p.b, shared: p.shared })))}`;
+          const { verdict } = await modelLayer.call('link', { input, userId, promptHash });
+          if (verdict && verdict.disabled) {
+            // Genuinely disabled (e.g. no linkJudgeModel configured): the
+            // reason travels into the summary, the pass proposes nothing.
+            summary.link.degraded = { pairs: borderline.length, reason: verdict.reason || 'zero-llm (no linkJudgeModel configured)' };
+          }
+          const raw = verdictText(verdict);
           let verdicts = [];
           try { verdicts = JSON.parse(String(raw).match(/\[[\s\S]*\]/) ? String(raw).match(/\[[\s\S]*\]/)[0] : '[]'); } catch (_) { verdicts = []; }
           for (const v of Array.isArray(verdicts) ? verdicts : []) {
@@ -194,8 +236,6 @@ function createLinkGrowth({ store, modelLayer } = {}) {
         } catch (e) {
           summary.errors.push({ pass: 'llm', error: e.message });
         }
-      } else if (borderline.length) {
-        summary.errors.push({ pass: 'llm', error: 'MM_LINK_LLM_PASS=1 but no modelLayer.complete injected; pass degraded to off' });
       }
     }
 

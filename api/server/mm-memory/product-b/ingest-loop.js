@@ -146,7 +146,10 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
     if (passes && typeof passes.linkGrowth === 'boolean') return passes.linkGrowth;
     return passesCfg.linkGrowth === true;
   };
-  const ensureLinkGrowth = () => linkGrowthPass || createLinkGrowth({ store, modelLayer });
+  // MM-90: the LLM judge reads its prompt from the 'link-judge' prompt-store
+  // slot, so the loop passes its prompt store through. Without one the judge
+  // degrades VISIBLY (summary.link.degraded), never silently.
+  const ensureLinkGrowth = () => linkGrowthPass || createLinkGrowth({ store, modelLayer, promptStore });
 
   // MM-67 (BE-13): the nightly alias/subject-cluster merge sub-pass (the
   // person-alias pattern). Deterministic (zero-LLM: exact normalized subject

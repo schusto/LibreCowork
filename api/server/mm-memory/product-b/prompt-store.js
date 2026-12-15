@@ -11,9 +11,9 @@
 // method takes userId as its mandatory first argument; any operation without
 // a non-empty string userId throws before touching the database.
 //
-// Lazy seed: on the first READ for a user, the three slots are seeded from
-// the generic admin defaults (product-b/admin-defaults.js) — three rows for
-// that user, written at that point only. Enabling the module writes nothing
+// Lazy seed: on the first READ for a user, every slot is seeded from
+// the generic admin defaults (product-b/admin-defaults.js) — one row per
+// slot for that user, written at that point only. Enabling the module writes nothing
 // up front. The seed is idempotent under concurrent first access: a unique
 // index on {userId, slot, seq} makes the losing insert fail with E11000,
 // which is swallowed (the winner's row stands).
@@ -141,8 +141,8 @@ function createPromptStore(opts) {
   // ── seeding ───────────────────────────────────────────────────────────────
 
   /**
-   * seedIfAbsent(userId) — lazy per-user seed. Inserts the three default
-   * revisions (seq 0, createdBy 'seed') if the user has no rows yet.
+   * seedIfAbsent(userId) — lazy per-user seed. Inserts the default revisions
+   * (seq 0, createdBy 'seed') for every slot if the user has none yet.
    * Idempotent under concurrency: E11000 on any slot means another reader
    * won the race; the existing rows stand and are returned.
    */
@@ -208,7 +208,7 @@ function createPromptStore(opts) {
   // ── public surface ────────────────────────────────────────────────────────
 
   /**
-   * listSlots(userId) — the three slots with their current effective prompt.
+   * listSlots(userId) — every slot with its current effective prompt.
    * Returns [{ slot, text, source: 'default'|'revision', createdBy, validFrom }].
    * In read-only mode every entry resolves to the default text.
    */
@@ -231,7 +231,7 @@ function createPromptStore(opts) {
     requireSlot(slot);
     if (!adminEditable) {
       // Seed anyway: the lazy seed fires on the first READ regardless of
-      // mode, so a read-only deployment still materialises the user's three
+      // mode, so a read-only deployment still materialises the user's
       // default rows (the rows ARE the defaults; reads stay consistent).
       await seedIfAbsent(userId);
       return {

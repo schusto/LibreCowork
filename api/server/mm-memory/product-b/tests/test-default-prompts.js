@@ -36,7 +36,7 @@ const DB_GUARD = /^mm_b44_eval/;
 assert(DB_GUARD.test(DB_NAME), 'test db name must match the isolation guard');
 
 const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
-const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning'];
+const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning', 'link-judge']; // MM-90 adds link-judge
 
 // ── tiny test harness (same shape as product-b/tests) ───────────────────────
 
@@ -79,7 +79,7 @@ test('loader: defaults load from the prompts/ text files, content equals file te
 
 test('loader: the shipped prompts/ dir loads and matches the frozen ADMIN_DEFAULT_PROMPTS', () => {
   const loaded = defaultsMod.loadDefaults({ promptsDir: PROMPTS_DIR });
-  eq(Object.keys(loaded).sort(), [...SLOTS].sort(), 'exactly the three slots');
+  eq(Object.keys(loaded).sort(), [...SLOTS].sort(), 'exactly the registered slots');
   for (const slot of SLOTS) {
     eq(loaded[slot], defaultsMod.ADMIN_DEFAULT_PROMPTS[slot], `${slot}: shipped file matches module export`);
     ok(loaded[slot].length > 100, `${slot}: non-empty default text`);

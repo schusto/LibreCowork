@@ -163,12 +163,13 @@ test('the four prompt handlers are registered on the router', () => {
 });
 // ── read-only mode (default config) ─────────────────────────────────────────
 
-test('GET /prompts: three slots with the default effective text, overridable=false', async () => {
+test('GET /prompts: every slot with the default effective text, overridable=false', async () => {
   const res = await call(getHandler('/prompts'), {}, { userId: 'user-a', config: configRO });
   eq(res.statusCode, 200);
   eq(res.body.overridable, false, 'read-only deployment reports overridable=false');
+  // MM-90: the slot list comes from admin-defaults SLOTS (link-judge added).
   eq(res.body.prompts.map((p) => p.slot).sort(),
-    ['agent-improvement', 'memory-extraction', 'personal-learning']);
+    [...defaultsMod.SLOTS].sort());
   for (const p of res.body.prompts) {
     eq(p.text, defaultsMod.ADMIN_DEFAULT_PROMPTS[p.slot], 'effective text is the generic default');
     eq(p.source, 'default');

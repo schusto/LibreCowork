@@ -399,7 +399,8 @@ function createRebuild(deps = {}) {
       for (const uid of uniqueUsers) {
         try {
           const { createLinkGrowth } = require('./link-growth.js');
-          const g = passCfg.linkGrowthPass || createLinkGrowth({ store, modelLayer });
+          // MM-90: the judge's prompt-store slot rides through here too.
+          const g = passCfg.linkGrowthPass || createLinkGrowth({ store, modelLayer, promptStore });
           const r = await g.runPass({ userId: uid });
           summary.linkGrowth.push({
             userId: uid,

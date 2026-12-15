@@ -506,6 +506,8 @@ function ensureIngestion(mmCfg) {
       agentImprovementPass: createAgentImprovementPass({ promptStore: ingestionPromptStore }),
       personalLearningPass: createPersonalLearningPass({ promptStore: ingestionPromptStore }),
       runDistillSubPass,
+      // MM-90: the link-growth judge reads the 'link-judge' prompt-store
+      // slot; the loop's ensureLinkGrowth passes its promptStore through.
     },
   });
 

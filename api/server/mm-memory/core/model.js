@@ -44,6 +44,9 @@ const crypto = require('crypto');
 // work-graph pipeline) and the personal-learning pass. Each tier needs its
 // own configured model id, exactly like the original three; a pass with no
 // model id configured degrades to a disabled verdict, never to a guess.
+// MM-90 adds the link tier: the link-growth LLM judge (MM-65, gated by
+// MM_LINK_LLM_PASS). The route already wires linkJudgeModel through
+// memory.mm.tiers (MM-89); this key is what makes the tier callable at all.
 const TIER_KEYS = Object.freeze({
   extraction: 'extractionModel',
   'pair-check': 'pairCheckModel',
@@ -52,6 +55,7 @@ const TIER_KEYS = Object.freeze({
   distill: 'distillModel',
   baseline: 'baselineModel',
   personal: 'personalModel',
+  link: 'linkJudgeModel',
 });
 
 function loadTierConfig() {

@@ -4,7 +4,8 @@
 // out of this file into prompts/*.txt).
 //
 // The default texts live in product-b/prompts/:
-//   memory-extraction.txt, agent-improvement.txt, personal-learning.txt
+//   memory-extraction.txt, agent-improvement.txt, personal-learning.txt,
+//   link-judge.txt
 // One file per slot, generic and product-neutral (C8 gate): no names, no
 // deployment-specific strings. These are the texts a user's prompt store is
 // seeded with on first read (product-b/prompt-store.js); an admin-editable
@@ -15,6 +16,8 @@
 //   memory-extraction   — extract durable user memories from a transcript.
 //   agent-improvement   — extract lessons from an agent's own run.
 //   personal-learning   — extract statements the user makes about themselves.
+//   link-judge          — approve/reject borderline page pairs (MM-90, the
+//                         link-growth LLM judge; prerequisite for MM-70).
 //
 // PRECEDENCE (BE-6): a non-empty override string passed as
 // loadDefaults({ overrides }) — the memory.mm.prompts section of
@@ -27,7 +30,7 @@ const fs = require('fs');
 const path = require('path');
 
 const PROMPTS_DIR = path.join(__dirname, 'prompts');
-const SLOTS = Object.freeze(['memory-extraction', 'agent-improvement', 'personal-learning']);
+const SLOTS = Object.freeze(['memory-extraction', 'agent-improvement', 'personal-learning', 'link-judge']);
 
 /**
  * loadDefaults({ promptsDir?, overrides? }) — read the three slot defaults

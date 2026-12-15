@@ -34,7 +34,7 @@ const DB_GUARD = /^mm_b8_eval/;
 assert(DB_GUARD.test(DB_NAME), 'test db name must match the isolation guard');
 
 const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
-const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning'];
+const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning', 'link-judge']; // MM-90 adds link-judge
 
 // ── tiny test harness (same shape as product-b/tests) ───────────────────────
 
@@ -72,9 +72,9 @@ test('connect to live Mongo and record db list BEFORE', async () => {
 
 // ── admin defaults shape (C8 gate) ──────────────────────────────────────────
 
-test('admin defaults: three generic slots, non-empty strings, no personal content', () => {
+test('admin defaults: every slot generic, non-empty string, no personal content', () => {
   eq(Object.keys(defaultsMod.ADMIN_DEFAULT_PROMPTS).sort(), [...SLOTS].sort(),
-    'exactly the three prompt slots');
+    'exactly the registered prompt slots');
   for (const slot of SLOTS) {
     const text = defaultsMod.ADMIN_DEFAULT_PROMPTS[slot];
     ok(typeof text === 'string' && text.length > 100, `${slot}: default text present`);
@@ -107,20 +107,20 @@ test('admin defaults: three generic slots, non-empty strings, no personal conten
 
 // ── lazy seed ────────────────────────────────────────────────────────────────
 
-test('lazy seed: constructing and init writes NOTHING; first read seeds exactly 3 rows for that user', async () => {
+test('lazy seed: constructing and init writes NOTHING; first read seeds one row per slot for that user', async () => {
   eq(await db.collection('mm_prompts').countDocuments({}), 0,
     'collection empty before any read (enabling the module wrote nothing up front)');
   const slots = await ro.listSlots('seed-user');
-  eq(slots.map((s) => s.slot).sort(), [...SLOTS].sort(), 'listSlots returns the three slots');
-  eq(await db.collection('mm_prompts').countDocuments({ userId: 'seed-user' }), 3,
-    'first read seeded exactly three rows for seed-user');
+  eq(slots.map((s) => s.slot).sort(), [...SLOTS].sort(), 'listSlots returns every slot');
+  eq(await db.collection('mm_prompts').countDocuments({ userId: 'seed-user' }), SLOTS.length,
+    'first read seeded exactly one row per slot for seed-user');
   for (const entry of slots) {
     eq(entry.text, defaultsMod.ADMIN_DEFAULT_PROMPTS[entry.slot], 'seeded text is the admin default');
     eq(entry.source, 'default', 'read-only resolution reports the default source');
   }
   // The STORED rows are the seed rows: createdBy=seed, parseable validFrom.
   const seededDocs = await db.collection('mm_prompts').find({ userId: 'seed-user' }).toArray();
-  eq(seededDocs.length, 3, 'three stored seed rows');
+  eq(seededDocs.length, SLOTS.length, 'one stored seed row per slot');
   for (const doc of seededDocs) {
     eq(doc.createdBy, 'seed', 'seed rows carry createdBy=seed');
     ok(typeof doc.validFrom === 'string' && !Number.isNaN(Date.parse(doc.validFrom)),
@@ -128,7 +128,7 @@ test('lazy seed: constructing and init writes NOTHING; first read seeds exactly 
   }
   // a second user reads independently; the first user's rows are untouched
   await ro.listSlots('other-user');
-  eq(await db.collection('mm_prompts').countDocuments({}), 6, 'other-user seeded its own three rows');
+  eq(await db.collection('mm_prompts').countDocuments({}), 2 * SLOTS.length, 'other-user seeded its own rows (one per slot)');
 });
 
 test('lazy seed is idempotent under concurrent first access (unique index catches duplicates)', async () => {
@@ -145,13 +145,13 @@ test('lazy seed is idempotent under concurrent first access (unique index catche
     col.insertOne({ userId, slot, text: 'racer two.', validFrom: stamped, seq: 0, createdBy: 'seed' }),
   ]));
   const dupes = results.filter((r) => r.status === 'rejected' && r.reason && r.reason.code === 11000);
-  eq(dupes.length, 3, 'exactly three duplicate-key rejections (one loser per slot)');
-  eq(await col.countDocuments({ userId }), 3, 'concurrent first access still yields exactly three rows');
+  eq(dupes.length, SLOTS.length, 'exactly one duplicate-key rejection per slot');
+  eq(await col.countDocuments({ userId }), SLOTS.length, 'concurrent first access still yields exactly one row per slot');
   // and the store's own repeated reads seed exactly once for a fresh user
   await Promise.all([
     ro.listSlots('race-user-2'), ro.listSlots('race-user-2'), ro.listSlots('race-user-2'),
   ]);
-  eq(await col.countDocuments({ userId: 'race-user-2' }), 3,
+  eq(await col.countDocuments({ userId: 'race-user-2' }), SLOTS.length,
     'repeated reads seed exactly once');
 });
 
