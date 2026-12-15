@@ -34,6 +34,8 @@
 // candidate paths (env override MM_MONGO_DRIVER_PATH), no installs.
 
 const { resolveDriverPath } = require('./store.js');
+// MM-101: shared per-turn content hygiene (paste detection + hard cap).
+const hygiene = require('./hygiene.js');
 
 const path = require('path');
 const crypto = require('crypto');
@@ -93,9 +95,13 @@ function isToolOutput(text) {
  * Deterministic signal filter on normalized turns.
  * Returns { skip: boolean, reason: string }.
  */
-function signalFilter(turns) {
+function signalFilter(turns, opts = {}) {
   const userTurns = turns.filter((t) => t.role === 'user' && t.content && t.content.trim());
-  const userChars = userTurns.reduce((n, t) => n + t.content.trim().length, 0);
+  // MM-101: the signal counts CLEANED text (paste turns and over-cap turns
+  // replaced by their omission markers), not raw text: 3 real sentences
+  // amid 75k of pasted logs must still qualify.
+  const userChars = userTurns.reduce(
+    (n, t) => n + hygiene.cleanTurn(t.content, opts).trim().length, 0);
 
   if (userTurns.length < MIN_USER_TURNS) {
     return { skip: true, reason: `too few user turns (${userTurns.length} < ${MIN_USER_TURNS})` };
@@ -191,6 +197,11 @@ function createIngestAdapter(opts = {}) {
   const convCollName = options.convCollection || CONV_COLLECTION;
   const msgCollName = options.msgCollection || MSG_COLLECTION;
   const limit = Number.isFinite(options.limit) ? options.limit : 300;
+  // MM-101: hard per-turn cap for the shaping step (default 8,000 chars).
+  const maxTurnChars = Number.isFinite(options.maxTurnChars) && options.maxTurnChars > 0
+    ? options.maxTurnChars
+    : hygiene.DEFAULT_MAX_TURN_CHARS;
+  const hygieneOpts = { maxTurnChars };
 
   const injectedClient = options.mongoClient || null;
   let ownedClient = null;
@@ -391,8 +402,12 @@ function createIngestAdapter(opts = {}) {
     }
 
     const out = [];
-    for (const [convId, turns] of groups) {
-      const filter = signalFilter(turns);
+    for (const [convId, rawTurns] of groups) {
+      // MM-101: per-turn hygiene BEFORE the signal filter and the shaping:
+      // paste turns and over-cap turns carry their omission marker from here
+      // on (filter, model input and batch turns all see cleaned text).
+      const turns = rawTurns.map((t) => ({ ...t, content: hygiene.cleanTurn(t.content, hygieneOpts) }));
+      const filter = signalFilter(turns, hygieneOpts);
       if (filter.skip) continue; // deterministic skip: no model call, no batch
 
       const firstTs =
@@ -493,6 +508,7 @@ function createIngestAdapter(opts = {}) {
     listUserIds, // MM-45 (BE-7): the rebuild endpoint's scope:"all" needs it
     // Exposed for tests:
     _signalFilter: signalFilter,
+    _cleanedUserChars: (turns) => hygiene.cleanedUserChars(turns, hygieneOpts),
     _messageText: messageText,
     _validateBatch: validateBatch,
     _batchId: batchId,

@@ -48,6 +48,9 @@
 // No personal content anywhere (C8 gate): generic prompts, synthetic
 // identifiers only.
 
+// MM-101: shared per-turn content hygiene (same helper as ingest.js).
+const hygiene = require('./hygiene.js');
+
 const MAX_LESSONS_PER_PASS = 12;      // live MAX_PROPOSALS cap
 const MIN_USER_CHARS_PER_TURN = 8;    // a user turn carrying a self-statement is never 3 chars
 const MIN_USER_TURNS = 1;             // the deterministic floor for both new passes
@@ -111,9 +114,12 @@ function isToolOutput(text) {
 }
 
 /** Deterministic floor for the new passes (see header: signal-filter decision). */
-function passSignalFilter(turns) {
+function passSignalFilter(turns, opts = {}) {
+  // MM-101: the floor measures CLEANED text (paste/over-cap turns carry
+  // their omission marker), never raw pasted logs.
   const userTurns = turns.filter((t) => t.role === 'user' && t.content && t.content.trim());
-  const substantive = userTurns.filter((t) => t.content.trim().length >= MIN_USER_CHARS_PER_TURN);
+  const substantive = userTurns.filter(
+    (t) => hygiene.cleanTurn(t.content, opts).trim().length >= MIN_USER_CHARS_PER_TURN);
   if (substantive.length < MIN_USER_TURNS) {
     return { skip: true, reason: `too few substantive user turns (${substantive.length} < ${MIN_USER_TURNS})` };
   }
@@ -346,10 +352,16 @@ function createAgentImprovementPass({ promptStore } = {}) {
  * scope }; each becomes a contract Proposal whose lesson is the statement,
  * quote verbatim, entity_hint { name: subject, type: 'fact', scope }.
  */
-function createPersonalLearningPass({ promptStore } = {}) {
+function createPersonalLearningPass({ promptStore, maxTurnChars } = {}) {
   if (!promptStore || typeof promptStore.getEffectiveText !== 'function' || typeof promptStore.promptHash !== 'function') {
     throw new Error('ingest-passes: personal-learning pass requires a promptStore with getEffectiveText + promptHash');
   }
+  // MM-101: hard per-turn cap for the transcript (default 8,000 chars).
+  const hygieneOpts = {
+    maxTurnChars: Number.isFinite(maxTurnChars) && maxTurnChars > 0
+      ? maxTurnChars
+      : hygiene.DEFAULT_MAX_TURN_CHARS,
+  };
 
   async function run({ userId, conversationId, turns, modelLayer }) {
     if (!modelLayer || typeof modelLayer.call !== 'function') {
@@ -357,7 +369,12 @@ function createPersonalLearningPass({ promptStore } = {}) {
     }
     const result = { proposals: [], reasons: [] };
 
-    const filter = passSignalFilter(turns);
+    // MM-101: per-turn hygiene BEFORE the filter and the transcript: the
+    // model sees markers, not pasted logs; the quote gate checks cleaned
+    // turns, so a quote can never come from a paste.
+    const cleanedTurns = turns.map((t) => ({ ...t, content: hygiene.cleanTurn(t.content, hygieneOpts) }));
+
+    const filter = passSignalFilter(cleanedTurns, hygieneOpts);
     if (filter.skip) {
       result.reasons.push({ phase: 'personal', reason: filter.reason });
       return result;
@@ -365,7 +382,7 @@ function createPersonalLearningPass({ promptStore } = {}) {
 
     const promptText = await promptStore.getEffectiveText(userId, 'personal-learning');
     const promptHash = await promptStore.promptHash(userId, 'personal-learning');
-    const shaped = turns
+    const shaped = cleanedTurns
       .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${clean(t.content)}`)
       .join('\n');
     const input = `${promptText}\n\n${PERSONAL_OUTPUT_SHAPE}\n\nTranscript:\n\n${shaped}`;
@@ -390,7 +407,7 @@ function createPersonalLearningPass({ promptStore } = {}) {
       const subject = clean(p.subject);
       if (!statement || statement.length < 8) { result.reasons.push({ phase: 'personal', reason: 'malformed:no-statement' }); continue; }
       if (!subject) { result.reasons.push({ phase: 'personal', reason: 'malformed:no-subject' }); continue; }
-      if (!userQuoteOk(quote, turns)) { result.reasons.push({ phase: 'personal', reason: 'malformed:quote-not-in-user-turns' }); continue; }
+      if (!userQuoteOk(quote, cleanedTurns)) { result.reasons.push({ phase: 'personal', reason: 'malformed:quote-not-in-user-turns' }); continue; }
       const scope = p.scope === 'context' ? 'context' : 'person';
       result.proposals.push({
         lesson: statement,
@@ -442,6 +459,7 @@ module.exports = {
   PERSONAL_OUTPUT_SHAPE,
   // Pure helpers, exported for tests:
   _passSignalFilter: passSignalFilter,
+  _hygiene: hygiene,
   _momentsFromTurns: momentsFromTurns,
   _userQuoteOk: userQuoteOk,
   _parseJsonArray: parseJsonArray,
