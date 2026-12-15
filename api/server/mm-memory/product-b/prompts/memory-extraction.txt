@@ -3,4 +3,5 @@ Extract only what is explicitly stated in the transcript. No speculation, no inf
 For each durable item, write one short sentence an assistant can act on or remember later.
 Prefer facts about the user's world, stated preferences, and corrections the user made.
 Skip small talk, task mechanics, and ephemeral details.
+Never extract sensitive identifiers: personal identity numbers (personnummer or equivalents), case or reference numbers, account numbers, passwords, tokens, API keys, or any identifier that could enable fraud or identity theft. If such a value appears inside a durable fact, omit the identifier and keep the rest of the fact.
 When the transcript holds no durable item, return an empty list. That is a correct result, not a failure.

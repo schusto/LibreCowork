@@ -23,6 +23,7 @@ const SYSTEM_PROMPT = [
   'Rules:',
   '- A correction carries the user\'s OWN wording in the quote.',
   '- Skip small talk, task mechanics, ephemeral details, and anything the assistant merely guessed.',
+  '- Never extract sensitive identifiers: personal identity numbers (personnummer or equivalents), case or reference numbers, account numbers, passwords, tokens, API keys, or any identifier that could enable fraud or identity theft. If such a value appears inside a durable fact, omit the identifier and keep the rest of the fact.',
   '- When the transcript holds no durable item, return an empty list. That is a correct result, not a failure.',
   '',
   'Output ONLY a JSON object, no prose, no code fences:',
