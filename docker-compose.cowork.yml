@@ -407,28 +407,33 @@ services:
   # Nightly memory/work-graph consolidation. Needs MongoDB (cowork_infra) and the
   # host MLX proxy. Its old `depends_on: [api, mongodb]` is gone — `api` is the
   # retired LibreChat app and mongodb now lives in the infra compose.
-  memory_consolidator:
-    build:
-      context: ../mcp/memory
-    container_name: librechat-memory_consolidator-1
-    volumes:
-      - /Users/erik/proj:/Users/erik/proj
-    environment:
-      MEMORY_FILE:           /Users/erik/proj/cowork-data/memory/memory.md
-      DIGEST_FILE:           /Users/erik/proj/cowork-data/memory/digest.md
-      MONGO_URI:             mongodb://mongodb:27017/LibreChat
-      MLX_URL:               http://host.docker.internal:1235/v1
-      CONSOLIDATION_MODEL:   mlx-community/Qwen3.5-4B-OptiQ-4bit
-      CONSOLIDATION_DAYS:    "1"
-      MEMORY_TOKEN_CAP:      "1000"
-      CONTEXT_DOCS:          ""
-      NODE_PATH:             /app/node_modules
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    restart: unless-stopped
-    networks:
-      - cowork_default
-      - cowork_infra
+  # STOPPED 2026-12-15 per Erik (MM-69): no load, no nightlies. Container
+  # librechat-memory_consolidator-1 stopped (docker stop), NOT removed, image kept.
+  # Rollback: uncomment this block (or restore from
+  # .backups/cowork-data/compose/docker-compose.cowork.yml-20261215-mm69)
+  # and run: docker compose -f docker-compose.cowork.yml up -d memory_consolidator
+  #memory_consolidator:
+  #  build:
+  #    context: ../mcp/memory
+  #  container_name: librechat-memory_consolidator-1
+  #  volumes:
+  #    - /Users/erik/proj:/Users/erik/proj
+  #  environment:
+  #    MEMORY_FILE:           /Users/erik/proj/cowork-data/memory/memory.md
+  #    DIGEST_FILE:           /Users/erik/proj/cowork-data/memory/digest.md
+  #    MONGO_URI:             mongodb://mongodb:27017/LibreChat
+  #    MLX_URL:               http://host.docker.internal:1235/v1
+  #    CONSOLIDATION_MODEL:   mlx-community/Qwen3.5-4B-OptiQ-4bit
+  #    CONSOLIDATION_DAYS:    "1"
+  #    MEMORY_TOKEN_CAP:      "1000"
+  #    CONTEXT_DOCS:          ""
+  #    NODE_PATH:             /app/node_modules
+  #  extra_hosts:
+  #    - "host.docker.internal:host-gateway"
+  #  restart: unless-stopped
+  #  networks:
+  #    - cowork_default
+  #    - cowork_infra
 
 networks:
   # Shared infra network (mongodb / meilisearch / searxng / qdrant) owned by
