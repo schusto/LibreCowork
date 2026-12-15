@@ -16,3 +16,19 @@ newer than the freeze, MM refuses to run, because silent coexistence of two
 active memory systems is the exact failure class this split exists to prevent.
 Migration is therefore one flag: old data readable, new writes in one place,
 no contradiction window.
+
+## Test generations
+
+Two test generations guard the same semantics and must not drift:
+
+- **Fork (LibreCowork)**: standalone JS runner. `node test-*.js` with the
+  MM_MONGO_URI / MM_MONGO_DRIVER / MM_AJV env vars, isolated `mm_bX_eval`
+  databases. Fast local loop; the regression gate during porting.
+- **Staging/CI (packages/api)**: jest ports under
+  `packages/api/src/mm-memory/`. Invocation: `cd packages/api && npm run
+  test:ci`; the TS-file-to-spec matrix lives in TEST-MAPPING.md.
+- DB-backed jest specs (store, link-growth, rebuild-see-also, ...) need a
+  mongod binary: provide it via MONGOMS_SYSTEM_BINARY, or allow egress to
+  fastdl.mongodb.org so mongodb-memory-server can download one. Without
+  either, those suites cannot start; that is an environment gap, not a code
+  failure. The DB-free specs (see-also, alias, quote-verify) run everywhere.
