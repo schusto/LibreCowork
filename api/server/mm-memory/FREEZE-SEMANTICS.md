@@ -2,7 +2,7 @@
 
 MM ships alongside the existing upstream memory feature, default **off**: until
 the switch flips, upstream memory behaves exactly as today and the MM store is
-dormant. Flipping `mmEnabled` on **freezes upstream memory writes**: every
+dormant. Flipping `memory.mm.enabled` on **freezes upstream memory writes**: every
 upstream write entry point is interposed by a guard that rejects the write
 with `MM_ACTIVE` ("upstream memory writes are frozen; MM store is the source
 of truth"), while upstream **reads stay allowed** — the old data remains

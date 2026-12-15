@@ -1,47 +1,39 @@
 'use strict';
 
-const { resolveDriverPath } = require('./store.js');
-// ingest.js — MM card B2 (item b): the Product B ingestion adapter.
+// ingest.js — the Product B ingestion adapter.
 //
 // Reads LibreChat conversations from Mongo, normalizes them to transcript
 // turns, tracks stall-safe gap-covering progress pointers per userId, and
 // turns qualifying conversations into contract-shaped IngestionBatch objects
-// via the core model layer (C5).
+// via the core model layer.
 //
-// Spec sources (normative):
-//   - docs/design/mm-overview.md §4 M1 checklist (b): "ingestion adapter
-//     reading LibreChat conversations"
-//   - docs/design/mm-product-b-memory-pr.md §8 (M1 delivery; Mongo is the store)
-//   - contract/v1/mm-contract-v1.md §5.6 (IngestionBatch)
-//
-// Design:
+// Non-obvious notes:
 //   - readConversations(): reads conversations + messages from a LibreChat db
-//     (default db 'LibreChat', collections 'conversations'/'messages').
-//     Normalizes to [{ role, content, createdAt, conversationId }].
-//     Agent text: content[] parts of type 'text' joined, falling back to `text`.
-//     User text: `text` field. (Pattern from mcp/memory/lib/conversation.js.)
-//   - Progress pointers (collection mm_ingest_state in the state db):
-//     per (userId, conversationId) the last ingested message createdAt.
-//     Stall-safe: the pointer advances only via advancePointers(), called by
-//     the caller after a successful run. A crash mid-run leaves the pointer
-//     untouched; the next run re-reads from it (no silent skip).
-//     Gap-covering: reads use createdAt > pointer, so everything after the
-//     pointer is picked up exactly once (no double-ingest).
-//     Mirrors the live work-graph ingestion state pattern
-//     (mcp/memory/lib/chat-ingest.js), generalized to Mongo + per-conversation.
-//   - Signal filter (deterministic, no model call): conversations that are too
-//     short (< 3 user turns or < 60 user chars) or tool-heavy (> 60% of agent
-//     turns are raw JSON / tool output) are skipped.
-//   - proposeLessons(): shapes each qualifying conversation deterministically,
-//     passes it through the model layer's extraction tier. With zero-LLM (no
-//     transport) the batch carries zero proposals and a clear reason code
-//     (honest default). With a transport, proposals come back as
-//     contract-shaped proposed rows with verification_status "unverified".
+//     (default db 'LibreChat'). Agent text: content[] parts of type 'text'
+//     joined, falling back to `text`; user text: the `text` field.
+//   - Progress pointers (collection mm_ingest_state in the state db): per
+//     (userId, conversationId) the last ingested message createdAt. The
+//     pointer advances only via advancePointers(), called by the caller after
+//     a successful run: a crash mid-run leaves the pointer untouched and the
+//     next run re-reads from it (no silent skip). Reads use createdAt >
+//     pointer, so everything after the pointer is picked up exactly once
+//     (no double-ingest).
+//   - Signal filter (deterministic, no model call): conversations that are
+//     too short (< 3 user turns or < 60 user chars) or tool-heavy (> 60% of
+//     agent turns are raw JSON / tool output) are skipped.
+//   - proposeLessons(): shapes each qualifying conversation deterministically
+//     and passes it through the model layer's extraction tier. With zero-LLM
+//     (no transport) the batch carries zero proposals and a clear reason
+//     code; with a transport, proposals come back as contract-shaped
+//     proposed rows with verification_status "unverified".
 //   - The adapter NEVER writes lessons: it returns batches; writing is the
-//     caller's job via store.appendRow (separation of proposal from persistence).
+//     caller's job via store.appendRow (separation of proposal from
+//     persistence).
 //
 // Conventions follow store.js: stdlib-only requires, driver resolved from
 // candidate paths (env override MM_MONGO_DRIVER_PATH), no installs.
+
+const { resolveDriverPath } = require('./store.js');
 
 const path = require('path');
 const crypto = require('crypto');
@@ -72,7 +64,7 @@ function partText(p) {
 }
 
 /**
- * Visible text of a LibreChat message (mcp/memory/lib/conversation.js pattern):
+ * Visible text of a LibreChat message, as consumed by readConversations():
  * agent replies -> `text` parts of `content[]` joined, falling back to `text`;
  * user messages -> `text`.
  */

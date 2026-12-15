@@ -2,21 +2,18 @@
 // CORE wiki-format module (MM C3): work-graph PAGE FORMAT layer — slugs,
 // frontmatter (de)parsing, page parsing, typed links, retrieval cards, caps.
 //
-// This file lives in standalone-memory/core/ and is the SINGLE AUTHORITATIVE
-// copy. The live consumer (mcp/memory/lib/wiki-format.js) is a thin re-export
-// of this file and adds the personalization overlay there (see its header).
+// This is the work-graph page format layer of the MM module; callers
+// delegate page rendering and parsing here.
 //
 // Neutrality rule (mm-epic-core.md §2): no personal strings, no product
 // imports, no hardcoded user paths. Install-specific vocabulary (extra page
 // types etc.) arrives via the MEMORY_WIKI_FORMAT_CONFIG env var: a JSON file
 // whose keys are merged over the neutral defaults. Without it, defaults are
 // fully generic. Pure functions; requires only fs and path. DO NOT
-// reimplement frontmatter or link parsing anywhere else: work-graph.js
-// delegates here and the browser imports this file (via the live re-export).
-// One parser, one truth.
+// reimplement frontmatter or link parsing anywhere else: callers delegate
+// here. One parser, one truth.
 //
-// Page layout documentation lives above renderPage() in work-graph.js (writer
-// half); the frontmatter-subset contract this parser implements is documented
+// The frontmatter-subset contract this parser implements is documented
 // inline below splitFrontmatter.
 
 const fs   = require("fs");

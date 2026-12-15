@@ -45,7 +45,7 @@ export default function MMSidePanel() {
     probe();
   }, [probe]);
 
-  /** Erik 2026-12-14: clicking the memory sidebar entry should open BOTH the
+  /** 2026-12-14: clicking the memory sidebar entry should open BOTH the
    *  side panel (config) AND the /memory-review page in the main area, in one
    *  click. The side panel is independent of the route, so navigating here
    *  does not close it. The ref ensures we navigate only on the first mount

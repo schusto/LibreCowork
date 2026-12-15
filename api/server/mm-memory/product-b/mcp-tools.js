@@ -90,7 +90,7 @@ function rowToDoc(row) {
 function createMcpTools(opts) {
   const options = opts || {};
   const store = options.store;
-  // MM-68 follow-up (Erik 2026-12-15): searchConfig.legWeights (the RRF fusion
+  // MM-68 follow-up (2026-12-15): searchConfig.legWeights (the RRF fusion
   // leg weights) from the route's yaml memory.mm.search.legWeights. Optional;
   // absent => the env/default equal weights apply (the default policy).
   const searchWeights = options.searchConfig && options.searchConfig.legWeights
@@ -261,7 +261,7 @@ function createMcpTools(opts) {
         return (Array.isArray(raw) ? raw : []).filter((h) => h && documents[h.id]);
       };
     }
-    // MM-68 follow-up (Erik 2026-12-15): forward the configured leg weights.
+    // MM-68 follow-up (2026-12-15): forward the configured leg weights.
     if (searchWeights) deps.weights = searchWeights;
     const result = await hybridSearch(request, deps);
     // MM-68 (BE-14): observable degradation state. The semantic leg is ON
@@ -912,25 +912,24 @@ function toolSchemas() {
   };
 }
 
-// module.exports moved to the end of the file (MM-56: the conversation
-// schemas are const-declared below; exporting them here would hit the TDZ).
+// module.exports lives at the end of the file: the conversation schemas are
+// const-declared below, so exporting them earlier would hit the TDZ.
 
-// ── MM-42 (BE-4): refile over the resolve surface ───────────────────────────
+// ── resolve surface: confirm / reject / correct / refile / move ─────────────
 //
-// The contract's LifecycleAction already enumerates "refile" (title required,
-// moved WITHOUT the rejection veto). resolve_assumption previously accepted
-// only confirm|reject|correct, leaving core doRefile unreachable over HTTP.
-// This wrapper extends the decision union additively and maps the sibling
-// validation errors onto the same status codes the route produces for
-// confirm/reject/correct (400 validation, 404 not found). userId stays
-// session-injected; the attestation discipline is unchanged (a refile carries
-// no quote obligation: the move preserves the row's own attestation state).
+// resolve_assumption accepts the full contract LifecycleAction set:
+// confirm|reject|correct plus refile and move (title required, applied
+// WITHOUT the rejection veto, which the core doRefile implements). This
+// wrapper extends the decision union additively and maps validation errors
+// onto the same status codes the route produces for every decision (400
+// validation, 404 not found). userId stays session-injected; the
+// attestation discipline is unchanged: a refile carries no quote obligation
+// because the move preserves the row's own attestation state.
 function createResolveTools({ store, vectorSearch, embedder, searchConfig, libDb }) {
-  // MM-68 (BE-14): both optional injections pass through to createMcpTools.
-  // MM-68 follow-up (Erik 2026-12-15): searchConfig (legWeights) threads
-  // through so the route's yaml memory.mm.search.legWeights reach fusion.
-  // MM-77: libDb (the host conversation-db factory) threads through so the
-  // resolve path can verify supplied quotes against the transcript.
+  // Both optional injections pass through to createMcpTools: searchConfig
+  // (legWeights) so the route's yaml memory.mm.search.legWeights reach
+  // fusion; libDb (the host conversation-db factory) so the resolve path can
+  // verify supplied quotes against the transcript.
   const base = createMcpTools({ store, vectorSearch, embedder, searchConfig, libDb });
 
   async function resolveAssumption(args) {
@@ -986,11 +985,10 @@ function createResolveTools({ store, vectorSearch, embedder, searchConfig, libDb
     }
   }
 
-  // MM-43 (BE-5): the wrapper extends the resolve surface, it does not
-  // replace the tool surface. The route calls t.search_work_graph (POST
-  // /search) and t.list_assumptions (POST /assumptions) on this object;
-  // returning only resolve_assumption broke both endpoints (500: not a
-  // function) since MM-42. Spread the base tools through unchanged.
+  // The wrapper extends the resolve surface; it does not replace the tool
+  // surface. The route calls t.search_work_graph (POST /search) and
+  // t.list_assumptions (POST /assumptions) on this object, so the base
+  // tools must be spread through unchanged.
   return { ...base, resolve_assumption: resolveAssumption };
 }
 
@@ -1014,11 +1012,10 @@ const CONV_SNIPPET_CHARS = 160;     // snippet window around the match
 const CONV_SCAN_MAX_CONVERSATIONS = 300; // search scan cap, newest first
 
 /**
- * Visible text of a LibreChat message.
- * Pattern source: product-b/ingest.js messageText (mcp/memory/lib/conversation.js
- * shape): agent replies -> `text` parts of `content[]` joined, falling back
- * to `text`; user messages -> `text`. Reimplemented locally (NOT imported)
- * to keep this module free of any coupling to the ingest pipeline.
+ * Visible text of a LibreChat message, same shape as ingest.js messageText:
+ * agent replies -> `text` parts of `content[]` joined, falling back to
+ * `text`; user messages -> `text`. Reimplemented locally (NOT imported) to
+ * keep this module free of any coupling to the ingest pipeline.
  */
 function convPartText(part) {
   if (!part || !part.text) return '';

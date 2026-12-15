@@ -399,7 +399,7 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
   if (semanticLeg) {
     process.stderr.write('[mm-memory-mcp] semantic search leg enabled (embeddings on)\n');
   }
-  // MM-68 follow-up (Erik 2026-12-15): the MCP server reads config from env
+  // MM-68 follow-up (2026-12-15): the MCP server reads config from env
   // (no librechat.yaml). MM_SEARCH_LEG_WEIGHTS is a JSON {semantic,keyword}
   // object; absent => the env/default equal weights apply (the default policy).
   let searchConfig;

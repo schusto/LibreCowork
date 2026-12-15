@@ -31,7 +31,8 @@ const { createPromptStore } = require('../mm-memory/product-b/prompt-store');
 const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../mm-memory/product-b/ingest-passes');
 const { createPassPrefsStore, PASS_KEYS } = require('../mm-memory/product-b/user-pass-prefs');
 
-// MM memory module (opt-in). Enabled via appConfig.memory.mmEnabled.
+// MM memory module (opt-in). Enabled via memory.mm.enabled (see
+// packages/data-provider/src/config.ts memorySchema).
 // userId is taken from the authenticated session (req.user.id), never from input.
 const router = express.Router();
 
@@ -89,7 +90,7 @@ function ensureReady(req) {
     }
     // createResolveTools wraps createMcpTools and adds the refile decision
     // (MM-42 / BE-4) with sibling-consistent status mapping.
-    // MM-68 follow-up (Erik 2026-12-15): the yaml memory.mm.search.legWeights
+    // MM-68 follow-up (2026-12-15): the yaml memory.mm.search.legWeights
     // (RRF fusion leg weights; equal is the default policy) thread into fusion.
     const searchConfig = (mm && mm.search) || undefined;
     tools = createResolveTools(semanticLeg
@@ -652,7 +653,7 @@ function ensureRebuild(req) {
     stateDbName: dbName,
   });
   const { createAgentImprovementPass, createPersonalLearningPass, runDistillSubPass } = require('../mm-memory/product-b/ingest-passes');
-  // MM-65 follow-up (Erik 2026-12-15, rebuild gap): the graph-pass toggles
+  // MM-65 follow-up (2026-12-15, rebuild gap): the graph-pass toggles
   // ride the same config surface as the nightly (memory.mm.ingest.passes), so
   // a rebuild honours linkGrowth/aliasMerge exactly as the loop does.
   const passesCfg = (mm && mm.ingest && mm.ingest.passes) || {};

@@ -327,7 +327,7 @@ test('teardown: drop mm_b45_eval and print db list AFTER', async () => {
   process.exit(failures ? 1 : 0);
 })();
 
-// ── MM-65 follow-up (Erik 2026-12-15): the rebuild graph passes ────────────
+// ── MM-65 follow-up (2026-12-15): the rebuild graph passes ─────────────
 // The rebuild must produce the same graph state as the nightly: with
 // linkGrowth/aliasMerge enabled, run() appends link/cooccur rows, folds
 // same-subject pages, and re-derives see_also on every page projection.

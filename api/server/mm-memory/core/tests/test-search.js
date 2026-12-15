@@ -442,7 +442,7 @@ test('stopwords are config-only: default list lives in DEFAULT_CONFIG, overridab
 });
 
 atest('leg weights: deps.weights reaches fusion (the route yaml path)', async () => {
-  // MM-68 follow-up (Erik 2026-12-15): hybridSearch must forward deps.weights
+  // MM-68 follow-up (2026-12-15): hybridSearch must forward deps.weights
   // to fuse(). Before the fix, deps.weights was read by fuse() but never
   // forwarded by hybridSearch, so a configured legWeights had no effect.
   // Two documents, both in both legs at adjacent ranks; skewing the semantic
