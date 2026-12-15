@@ -239,8 +239,15 @@ test('teardown: drop mm_b48_prefs and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  // MM-104: assert THIS test's footprint, not exact global list identity. The
+  // shared Mongo carries dbs left by other suites (mm_b48_prefs is also used
+  // by tests/test-pass-pref-routes.js, and an exact-list comparison made this
+  // teardown fail on unrelated drift during the full module sweep). Assert
+  // instead: this test's db is gone, and no NEW db appeared that this test did
+  // not drop. Same discipline as test-pass-pref-routes.js teardown.
   ok(!dbsAfter.includes(DB_NAME), 'mm_b48_prefs is gone');
+  const created = dbsAfter.filter((n) => !dbsBefore.includes(n));
+  eq(created, [], 'no new database appeared that this test did not drop');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);
 });

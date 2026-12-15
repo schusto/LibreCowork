@@ -92,7 +92,7 @@ const USER_QUOTE = 'no, always read the ledger before you edit any export';
 const transportStub = {
   calls: [],
   async call(req) {
-    transportStub.calls.push({ tier: req.tier, model: req.model, input: String(req.input || '') });
+    transportStub.calls.push({ tier: req.tier, model: req.model, input: String(req.input || ''), messages: req.messages || null });
     if (req.tier === 'extraction') {
       return {
         verdict: {
@@ -146,6 +146,34 @@ const transportStub = {
           ],
         },
         usage: { input_tokens: 80, output_tokens: 30 },
+      };
+    }
+    // MM-104 (D1/D3): the combined tier returns the TWO-SECTION envelope.
+    // With extraction AND personalLearning both effective (the route default),
+    // the combined tier carries the extraction+personal work in ONE call.
+    if (req.tier === 'combined') {
+      return {
+        verdict: {
+          verdict: 'ok',
+          sections: {
+            extraction: {
+              proposals: [
+                { lesson: 'Synthetic extraction lesson: align on the contract before schema changes.', kind: 'fact' },
+              ],
+            },
+            personal: {
+              proposals: [
+                {
+                  statement: 'The user prefers the ledger as the source of truth.',
+                  quote: USER_QUOTE,
+                  subject: 'ledger workflow',
+                  scope: 'person',
+                },
+              ],
+            },
+          },
+        },
+        usage: { input_tokens: 180, output_tokens: 70 },
       };
     }
     return { verdict: { verdict: 'ok', proposals: [] }, usage: {} };
@@ -335,9 +363,11 @@ test('run summary: meter shows llm activity on moment/baseline/distill/personal,
   console.log(`RUN SUMMARY: ${JSON.stringify(s, null, 2)}`);
 
   ok(s.meter, 'summary carries the cost meter');
+  // MM-104 (D3): extraction+personal are carried by the combined tier, so the
+  // phases are combined/moment/baseline/distill (not extraction/personal).
   ok(s.meter.llmCalls >= 4, `expected >= 4 llm calls (one per tier), got ${s.meter.llmCalls}`);
   eq(s.meter.disabledCalls, 0, `zero disabled verdicts expected, got ${s.meter.disabledCalls}`);
-  for (const tier of ['moment', 'baseline', 'distill', 'personal']) {
+  for (const tier of ['moment', 'baseline', 'distill', 'combined']) {
     ok(
       s.meter.byPhase[tier] && s.meter.byPhase[tier].calls >= 1,
       `meter.byPhase.${tier} must show calls, got ${JSON.stringify(s.meter.byPhase[tier] || null)}`,
@@ -355,11 +385,15 @@ test('transport received per-tier model ids: configured distill wins, others def
   await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
   const modelsByTier = {};
   for (const c of transportStub.calls) modelsByTier[c.tier] = c.model;
-  eq(modelsByTier.extraction, 'synthetic-extraction-model', 'extraction tier model id');
+  // MM-104 (D3): extraction+personal are carried by the combined tier, so the
+  // combined tier defaults to extractionModel and no separate extraction or
+  // personal call is made.
+  eq(modelsByTier.combined, 'synthetic-extraction-model', 'combined tier defaults to extractionModel (MM-104)');
   eq(modelsByTier.moment, 'synthetic-extraction-model', 'moment tier defaults to extractionModel');
   eq(modelsByTier.baseline, 'synthetic-extraction-model', 'baseline tier defaults to extractionModel');
-  eq(modelsByTier.personal, 'synthetic-extraction-model', 'personal tier defaults to extractionModel');
   eq(modelsByTier.distill, 'synthetic-distill-model', 'distill tier carries its configured model id');
+  eq(modelsByTier.extraction, undefined, 'no separate extraction call under combined routing');
+  eq(modelsByTier.personal, undefined, 'no separate personal call under combined routing');
 });
 
 test('per-tier prompt correctness: each tier call carries its own instructions', async () => {
@@ -390,13 +424,23 @@ test('per-tier prompt correctness: each tier call carries its own instructions',
     baselineInputs.every((i) => /concrete/.test(i) && /general/.test(i)),
     `baseline input carries the concrete/general rule: ${JSON.stringify(baselineInputs[0] || '').slice(0, 200)}`,
   );
-  // personal: the personal-learning slot text must lead the call.
-  const personalInputs = byTier.personal || [];
-  ok(personalInputs.length >= 1, 'personal tier was called');
+  // MM-104 (D1/D6): the combined call carries BOTH slot texts in its assembled
+  // messages (system message = extraction + personal instructions; user
+  // message = envelope spec + transcript). The separate personal tier no
+  // longer runs under combined routing.
+  const combinedCalls = transportStub.calls.filter((c) => c.tier === 'combined');
+  ok(combinedCalls.length >= 1, 'combined tier was called');
   ok(
-    personalInputs.every((i) => /statement/i.test(i) && /Transcript/.test(i)),
-    `personal input carries the personal-learning prompt: ${JSON.stringify(personalInputs[0] || '').slice(0, 200)}`,
+    combinedCalls.every((c) => Array.isArray(c.messages) && c.messages.length >= 2),
+    'the combined call carries prebuilt messages',
   );
+  const combinedSystem = combinedCalls[0].messages.find((m) => m.role === 'system') || { content: '' };
+  const combinedUser = combinedCalls[0].messages.find((m) => m.role === 'user') || { content: '' };
+  ok(
+    /EXTRACTION INSTRUCTIONS/.test(combinedSystem.content) && /PERSONAL INSTRUCTIONS/.test(combinedSystem.content),
+    `the combined system message carries BOTH instruction sections: ${String(combinedSystem.content).slice(0, 200)}`,
+  );
+  ok(/Transcript/.test(combinedUser.content), 'the combined user message carries the transcript');
 });
 
 test('summary passes section: agentImprovement/personalLearning enabled with per-pass activity', async () => {

@@ -75,7 +75,10 @@ function momentConvoMessages(convId) {
 // ── stub transports (no real LLM) ───────────────────────────────────────────
 
 const TIERS = ['extraction', 'moment', 'baseline', 'distill', 'personal'];
-const ALL_TIERS = { extractionModel: 'stub-model', momentModel: 'stub-model', baselineModel: 'stub-model', distillModel: 'stub-model', personalModel: 'stub-model' };
+// MM-104: combinedModel joins the tier set. With extraction AND
+// personalLearning both effective (the default here), the loop routes to
+// the combined tier (D3) instead of the separate extraction+personal calls.
+const ALL_TIERS = { extractionModel: 'stub-model', momentModel: 'stub-model', baselineModel: 'stub-model', distillModel: 'stub-model', personalModel: 'stub-model', combinedModel: 'stub-model' };
 
 function stubTransport() {
   const calls = [];
@@ -122,6 +125,23 @@ function stubTransport() {
             { statement: 'The user has been a backend engineer for twelve years.', quote: Q_SELF, subject: 'engineering background', scope: 'person' },
           ] },
           usage: { input_tokens: 450, output_tokens: 70 },
+        };
+      }
+      // MM-104: the combined tier returns the TWO-SECTION envelope (D1). The
+      // loop routes extraction -> proposalToRow and personal -> the personal
+      // row shape with the post-hoc quote gate (D5), so the items below are
+      // exactly what the separate extraction/personal stubs returned.
+      if (tier === 'combined') {
+        return {
+          verdict: { verdict: 'ok', sections: {
+            extraction: { proposals: [
+              { lesson: 'User requires the build to be verified before a fix is claimed.', kind: 'preference', quote: Q_PREFERENCE, scope: 'collaboration' },
+            ] },
+            personal: { proposals: [
+              { statement: 'The user has been a backend engineer for twelve years.', quote: Q_SELF, subject: 'engineering background', scope: 'person' },
+            ] },
+          } },
+          usage: { input_tokens: 950, output_tokens: 150 },
         };
       }
       return { verdict: { verdict: 'ok', proposals: [] }, usage: {} };
@@ -216,8 +236,13 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
   await test('all passes enabled: every pass produces proposals, persisted as assumption rows', async () => {
     summary = await loop.runPass({ userIds: [USER_A] });
     assert.strictEqual(summary.failedRows, 0, `no failed rows: ${JSON.stringify(summary.errors)}`);
-    // extraction 1 + moment 2 (two code-detected moments) + baseline 2 + distill 1 + personal 1 = 7
-    assert.strictEqual(transport.calls.length, 7, `expected 7 transport calls, got ${transport.calls.length}`);
+    // MM-104 (D3): extraction AND personalLearning are both effective, so the
+    // combined tier replaces the separate extraction+personal calls. Count:
+    // combined 1 + moment 2 (two code-detected moments) + baseline 2 + distill 1 = 6.
+    assert.strictEqual(transport.calls.length, 6, `expected 6 transport calls, got ${transport.calls.length}`);
+    assert.strictEqual(transport.countFor('combined'), 1, 'the combined tier fired once (D3)');
+    assert.strictEqual(transport.countFor('extraction'), 0, 'no separate extraction call when combined is active');
+    assert.strictEqual(transport.countFor('personal'), 0, 'no separate personal call when combined is active');
     const rows = await store.listRows(USER_A, {});
     // CORRECT BEHAVIOUR (mirrors the TS port; MM-33): the distill fold now
     // SUCCEEDS (folded 2 -> 1), but the loop persists only res.proposals
@@ -273,12 +298,27 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     assert.ok(!folded, 'no folded lesson persisted: the loop drops the folded output');
   });
 
-  await test('cost meter: per-phase accounting (moment/distill/baseline/personal separate)', () => {
-    const snap = modelLayer.meter.snapshot();
-    for (const phase of ['extraction', 'moment', 'baseline', 'distill', 'personal']) {
+  await test('cost meter: per-phase accounting (combined/moment/distill/baseline separate, no fabricated split)', async () => {
+    // MM-104 (D2): measure a FRESH combined run's meter in isolation. A new
+    // transport + model layer (empty memo) over rewound pointers, so the
+    // snapshot reflects only this run's combined routing: the suite's earlier
+    // direct pass.run calls would otherwise pollute byPhase with a personal
+    // phase, and a shared memo would serve the combined verdict from cache
+    // (recording no new phase).
+    await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
+    const tM = stubTransport();
+    const layerM = createModelLayer({ transport: tM, tiers: ALL_TIERS });
+    const loopM = buildLoop({ store, modelLayer: layerM, adapter, promptStore });
+    await loopM.runPass({ userIds: [USER_A] });
+    const snap = layerM.meter.snapshot();
+    // ONE attributable `combined` phase; no extraction/personal phases are
+    // fabricated when the combined tier carried those calls.
+    for (const phase of ['combined', 'moment', 'baseline', 'distill']) {
       assert.ok(snap.byPhase[phase], `phase ${phase} present in meter`);
       assert.ok(snap.byPhase[phase].calls > 0, `phase ${phase} has calls`);
     }
+    assert.ok(!snap.byPhase.extraction, 'no extraction phase fabricated under combined routing');
+    assert.ok(!snap.byPhase.personal, 'no personal phase fabricated under combined routing');
     assert.ok(snap.byUser[USER_A], 'per-user accounting present');
     assert.ok(snap.byUser[USER_A].calls >= 6);
   });
@@ -296,8 +336,11 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     assert.strictEqual(t2.countFor('moment'), 0, 'zero moment calls');
     assert.strictEqual(t2.countFor('baseline'), 0, 'zero baseline calls');
     assert.strictEqual(t2.countFor('distill'), 0, 'zero distill calls');
-    assert.ok(t2.countFor('personal') >= 1, 'personal still ran');
-    assert.ok(t2.countFor('extraction') >= 1, 'extraction still ran');
+    // MM-104 (D3): extraction AND personalLearning are still both effective
+    // (only agentImprovement was disabled), so the combined tier carries them.
+    assert.strictEqual(t2.countFor('combined'), 1, 'the combined tier still fired (extraction+personal both effective)');
+    assert.strictEqual(t2.countFor('extraction'), 0, 'no separate extraction call under combined routing');
+    assert.strictEqual(t2.countFor('personal'), 0, 'no separate personal call under combined routing');
   });
 
   await test('toggle: personalLearning disabled => skipped with reason, zero personal calls', async () => {
@@ -309,6 +352,10 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     assert.strictEqual(s.passes.personalLearning.enabled, false);
     assert.strictEqual(s.passes.personalLearning.reason, 'pass-disabled');
     assert.strictEqual(t3.countFor('personal'), 0, 'zero personal calls');
+    // MM-104 (D3): personalLearning disabled => the combined path does NOT
+    // fire (it requires BOTH passes effective); extraction runs alone.
+    assert.strictEqual(t3.countFor('combined'), 0, 'combined does not fire when personalLearning is off');
+    assert.ok(t3.countFor('extraction') >= 1, 'extraction still ran alone');
     assert.ok(t3.countFor('moment') >= 1, 'agent-improvement still ran');
   });
 
@@ -374,9 +421,12 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     await promptStore.appendRevision(USER_A, 'personal-learning', 'Synthetic revision: also capture work constraints.', 'admin');
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     await loop6.runPass({ userIds: [USER_A] });
-    const personalCalls = t6.calls.filter((c) => c.tier === 'personal').length;
-    assert.strictEqual(personalCalls, 2, `personal tier called again after the prompt edit (got ${personalCalls})`);
-    assert.strictEqual(t6.calls.length, afterFirst + 1, 'only the personal-tier input changed');
+    // MM-104 (D6): the combined memo key hashes BOTH slot texts, so a
+    // personal-learning revision rotates the combined key and the combined
+    // tier is called again (the separate personal tier no longer runs).
+    const combinedCalls = t6.calls.filter((c) => c.tier === 'combined').length;
+    assert.strictEqual(combinedCalls, 2, `combined tier called again after the personal-learning prompt edit (got ${combinedCalls})`);
+    assert.strictEqual(t6.calls.length, afterFirst + 1, 'only the combined-tier input changed');
   });
 
   // ── MM-58: extraction-prompt edit must invalidate cached extraction verdicts ──
@@ -407,10 +457,13 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     // Hash H1: the effective 'memory-extraction' prompt BEFORE any edit.
     const h1 = await promptStore.promptHash(USER_D, 'memory-extraction');
 
-    // Run 1: every verdict (extraction included) is memoised under its key.
+    // Run 1: every verdict (the combined call included) is memoised under its
+    // key. MM-104 (D3/D6): extraction AND personalLearning are both effective,
+    // so the COMBINED tier carries the extraction+personal work, and its memo
+    // key joins the combinedPromptHash (sha256 of both slot texts + spec).
     await loop9.runPass({ userIds: [USER_D] });
-    const ext1 = t9.calls.filter((c) => c.tier === 'extraction');
-    assert.strictEqual(ext1.length, 1, `one extraction call in run 1 (got ${ext1.length})`);
+    const ext1 = t9.calls.filter((c) => c.tier === 'combined');
+    assert.strictEqual(ext1.length, 1, `one combined call in run 1 (got ${ext1.length})`);
     assert.ok(ext1[0].key, 'the transport received the memo key');
     const keyH1 = ext1[0].key;
     const callsAfterRun1 = t9.calls.length;
@@ -435,23 +488,27 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     const h2 = await promptStore.promptHash(USER_D, 'memory-extraction');
     assert.notStrictEqual(h1, h2, 'the revision rotated the prompt hash');
 
-    // Run 3, same input, edited prompt, SAME memo: the extraction call must
+    // Run 3, same input, edited prompt, SAME memo: the combined call must
     // be a MISS (the model layer calls the transport again) under a NEW key.
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     layer9.meter.resetRun();
     await loop9.runPass({ userIds: [USER_D] });
-    const ext3 = t9.calls.filter((c) => c.tier === 'extraction');
-    assert.strictEqual(ext3.length, 2, `extraction called again after the prompt edit (got ${ext3.length} calls)`);
+    const ext3 = t9.calls.filter((c) => c.tier === 'combined');
+    assert.strictEqual(ext3.length, 2, `combined called again after the prompt edit (got ${ext3.length} calls)`);
     assert.notStrictEqual(ext3[1].key, keyH1, 'the memo key rotated with the prompt hash');
 
     // Negative control: the key material really is (tier + input + hash).
-    // The pre-MM-58 key (no promptHash) differs from both, proving the hash
-    // is what joined the key, not an incidental difference.
+    // The pre-MM-58 key (no promptHash) differs, proving the hash is what
+    // joined the key, not an incidental difference. MM-104: the tier string
+    // is 'combined' and the hash is the D6 combinedPromptHash over both slots.
     const { memoKey } = require(path.join(MM_DIR, 'core', 'model.js'));
+    const { combinedPromptHash } = require(path.join(MM_DIR, 'product-b', 'combined-prompt.js'));
     const shaped = ext3[0].input; // the transport already received the shaped input
-    assert.strictEqual(memoKey('extraction', shaped, h1), keyH1, 'key equals memoKey(tier, shaped, H1)');
-    assert.strictEqual(memoKey('extraction', shaped, h2), ext3[1].key, 'key equals memoKey(tier, shaped, H2)');
-    assert.notStrictEqual(memoKey('extraction', shaped, undefined), keyH1, 'the no-promptHash key is a different construction');
+    const extText = await promptStore.getEffectiveText(USER_D, 'memory-extraction');
+    const perText = await promptStore.getEffectiveText(USER_D, 'personal-learning');
+    const hCombined = combinedPromptHash(extText, perText);
+    assert.strictEqual(memoKey('combined', shaped, hCombined), ext3[1].key, 'run-3 key equals memoKey(combined, shaped, combinedHash)');
+    assert.notStrictEqual(memoKey('combined', shaped, undefined), keyH1, 'the no-promptHash key is a different construction');
   });
 
   // ── user isolation ────────────────────────────────────────────────────────
@@ -489,8 +546,12 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     assert.strictEqual(zeroLayer.meter.snapshot().llmCalls, 0, 'zero LLM calls');
     const reasons = s.reasons.map((r) => r.reason).join(' | ');
     assert.ok(/zero-llm|no model transport/i.test(reasons), `zero-LLM reason recorded: ${reasons}`);
+    // agentImprovement is NOT in the combined merge (D3), so it still runs and
+    // records its own zero-LLM reason. personalLearning is carried by the
+    // combined path (D3), which records the zero-LLM reason under pass
+    // 'combined' instead of a separate personalLearning reason.
     assert.ok(s.reasons.some((r) => r.pass === 'agentImprovement'), 'agent-improvement pass recorded a reason');
-    assert.ok(s.reasons.some((r) => r.pass === 'personalLearning'), 'personal-learning pass recorded a reason');
+    assert.ok(s.reasons.some((r) => r.pass === 'combined'), 'the combined path recorded the zero-LLM reason (personalLearning is carried by it)');
   });
 
   // ── pointers ──────────────────────────────────────────────────────────────
@@ -505,16 +566,17 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, transpo
     assert.ok(p instanceof Date, 'fully-processed conversation pointer advanced');
     assert.strictEqual(s.users[0].pointersAdvanced, 1);
 
-    // A failing pass over the conversation must block the pointer. The
-    // personal-learning pass runs LAST, so its failure is the one that
-    // removes the conversation from processedConvs.
+    // A failing pass over the conversation must block the pointer. MM-104
+    // (D3): personalLearning is carried by the combined call, so the separate
+    // pass that can still fail alongside combined is agentImprovement. Its
+    // failure removes the conversation from processedConvs.
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     const badPass = { run: async () => { throw new Error('synthetic pass failure'); } };
     const loop8 = createIngestionLoop({
       store, modelLayer: layer7, ingestAdapter: adapter, promptStore,
       passes: {
-        agentImprovementPass: passesMod.createAgentImprovementPass({ promptStore }),
-        personalLearningPass: badPass,
+        agentImprovementPass: badPass,
+        personalLearningPass: passesMod.createPersonalLearningPass({ promptStore }),
         runDistillSubPass: passesMod.runDistillSubPass,
       },
     });
