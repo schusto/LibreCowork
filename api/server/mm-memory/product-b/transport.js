@@ -79,6 +79,14 @@ function createExtractionTransport(opts = {}) {
     const model = req.model || defaultModel;
     if (!model) return disabled('no model id for this tier');
 
+    // MM-104: the combined call site supplies PREBUILT messages from
+    // combined-prompt.js buildCombinedMessages (two prompt texts + envelope
+    // spec + cleaned transcript). Without req.messages the request body is
+    // byte-identical to before: extraction-prompt buildMessages(req.input).
+    const messages = Array.isArray(req.messages) && req.messages.length
+      ? req.messages
+      : buildMessages(req.input);
+
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     const headers = { 'content-type': 'application/json' };
@@ -89,7 +97,7 @@ function createExtractionTransport(opts = {}) {
       res = await fetchImpl(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ model, messages: buildMessages(req.input), stream: false }),
+        body: JSON.stringify({ model, messages, stream: false }),
         signal: controller ? controller.signal : undefined,
       });
     } catch (e) {

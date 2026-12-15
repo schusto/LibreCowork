@@ -60,6 +60,12 @@
 const crypto = require('crypto');
 // MM-65 (BE-12): the nightly link-growth pass (cooccur + token-overlap links).
 const { createLinkGrowth } = require('./link-growth.js');
+// MM-101: shared per-turn content hygiene (the combined call site cleans each
+// turn before shaping, same discipline as ingest.js and ingest-passes.js).
+const hygiene = require('./hygiene.js');
+// MM-104: the combined extraction+personal call (MM-103 design).
+const { buildCombinedMessages, combinedPromptHash } = require('./combined-prompt.js');
+const { _userQuoteOk } = require('./ingest-passes.js');
 
 const KIND_TO_ENTITY_TYPE = {
   fact: 'fact',
@@ -76,6 +82,78 @@ function slugify(text) {
 
 function rowId(convId, lesson) {
   return crypto.createHash('sha256').update(`${convId}\u0000${String(lesson).toLowerCase()}`).digest('hex').slice(0, 16);
+}
+
+// MM-104 (D2/D5/D8): a combined call FAILED when it errored or returned an
+// unparseable TOTAL failure (disabled verdict). A section-level partial is NOT
+// a failure: one good section persists and the call is not retried.
+function combinedCallFailed(res) {
+  const v = res && res.verdict;
+  return !v || v.disabled === true || !v.sections || typeof v.sections !== 'object';
+}
+
+// MM-104 (D8): exactly ONE immediate retry per failed combined call, no
+// sleep. The second failure returns the degraded verdict: the caller records
+// the errors entry and does NOT advance the pointer (the next nightly
+// re-reads at combined price). No fallback to separate passes anywhere.
+async function callCombinedOnce(modelLayer, req) {
+  // D8: exactly ONE immediate retry per failed combined call, no sleep.
+  // The retry is decided by the FIRST attempt's own result (before any memo
+  // state is consulted): the second failure, if it comes, is the degraded
+  // verdict that stands. No fallback to separate passes anywhere.
+  const first = await modelLayer.call('combined', req);
+  if (!combinedCallFailed(first)) return first;
+  // A CONFIG gap (zero-LLM, no model id) is not retryable: the second call
+  // would degrade identically. Only call/parse failures get the retry.
+  const firstReason = (first.verdict && first.verdict.reason) || '';
+  if (/no model transport configured|no model id/i.test(firstReason)) return first;
+  // The retry happened: flag the request so the model layer does NOT cache
+  // the degraded verdict (D8: the next nightly must re-attempt at combined
+  // price via the pointer mechanism, not serve a memo hit).
+  req.__mm104RetryProbe = true;
+  const second = await modelLayer.call('combined', req);
+  if (combinedCallFailed(second)) {
+    // Mark the degraded verdict as a CALL failure (distinct from a config
+    // gap) so the loop records an errors entry and does NOT advance the
+    // pointer: the next nightly re-reads at combined price (D8).
+    return {
+      ...second,
+      verdict: {
+        ...(second.verdict || {}),
+        disabled: true,
+        reason: 'combined-call-failed',
+        reason_detail: (second.verdict && second.verdict.reason) || firstReason || 'combined call failed',
+      },
+    };
+  }
+  return second;
+}
+
+// MM-104 (D5): personal-section proposals -> contract Proposal objects with
+// the personal-pass gates applied post-hoc (the same gates
+// createPersonalLearningPass applies): statement, subject and the verbatim
+// userQuoteOk quote gate. Items failing a gate yield a reason, not a row.
+function personalSectionProposals(section, cleanedTurns) {
+  const proposals = [];
+  const reasons = [];
+  for (const p of (section && section.proposals) || []) {
+    if (!p || typeof p !== 'object') continue;
+    const statement = String(p.statement != null ? p.statement : p.lesson || '').replace(/\s+/g, ' ').trim();
+    const quote = String(p.quote || '').replace(/\s+/g, ' ').trim();
+    const subject = String(p.subject || '').replace(/\s+/g, ' ').trim();
+    if (!statement || statement.length < 8) { reasons.push('malformed:no-statement'); continue; }
+    if (!subject) { reasons.push('malformed:no-subject'); continue; }
+    if (!_userQuoteOk(quote, cleanedTurns)) { reasons.push('malformed:quote-not-in-user-turns'); continue; }
+    const scope = p.scope === 'context' ? 'context' : 'person';
+    proposals.push({
+      lesson: statement,
+      quote,
+      verification_status: 'unverified',
+      provenance: { type: 'inferred' },
+      entity_hint: { name: subject, type: 'fact', scope },
+    });
+  }
+  return { proposals, reasons };
 }
 
 /** Map one contract proposal (post-mapProposal) to a ledger lessonRow. */
@@ -224,6 +302,16 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
     if (!passEnabled.personalLearning) {
       summary.passes.personalLearning = { enabled: false, reason: toggle('personalLearning') ? 'not-wired (no pass/promptStore injected)' : 'pass-disabled' };
     }
+    // MM-104 (D3): the combined extraction+personal call runs ONLY when
+    // effective extraction AND effective personalLearning are both true
+    // (admin ceiling AND user pref). Any other combination runs today's code
+    // path untouched. agentImprovement is NOT in the merge.
+    const combinedEnabled = passEnabled.extraction && passEnabled.personalLearning;
+    if (combinedEnabled) {
+      summary.passes.combined = { enabled: true };
+    } else {
+      summary.passes.combined = { enabled: false, reason: 'not-both-effective (requires extraction AND personalLearning)' };
+    }
 
     for (const uid of [...new Set(users)]) {
       const userResult = { userId: uid, conversations: 0, proposals: 0, persisted: 0, failedRows: 0, pointersAdvanced: 0 };
@@ -248,6 +336,8 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
           };
         }
       }
+      // MM-48 discipline: the combined path follows the EFFECTIVE state.
+      userPassEnabled.combined = combinedEnabled && userPassEnabled.extraction && userPassEnabled.personalLearning;
       // MM-58: the extraction prompt identity for this user's memo key.
       // No promptStore injected (pre-MM-39 wiring): undefined => the key is
       // the pre-MM-58 construction, behaviour unchanged.
@@ -261,7 +351,15 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
       }
       try {
         const turns = await ingestAdapter.readConversations({ userId: uid, usePointers: true });
-        const results = await ingestAdapter.proposeLessons({ modelLayer, userId: uid, conversations: turns, promptHash: extractionPromptHash });
+        // MM-48 resolution happens ABOVE this point, so the combined routing
+        // decision (D3) is known before any model call: with the combined
+        // path active, proposeLessons (the extraction-tier call) is NOT run
+        // at all — the combined call replaces it, and no extraction phase is
+        // fabricated on the meter (D2).
+        let results = [];
+        if (!userPassEnabled.combined) {
+          results = await ingestAdapter.proposeLessons({ modelLayer, userId: uid, conversations: turns, promptHash: extractionPromptHash });
+        }
 
         // proposeLessons DROPS deterministically-filtered conversations from
         // its results entirely (no batch, no reason). Re-apply the same filter
@@ -277,14 +375,119 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
           if (!byConv.has(t.conversationId)) byConv.set(t.conversationId, []);
           byConv.get(t.conversationId).push(t);
         }
-        for (const [cid, convTurns] of byConv) {
-          if (covered.has(cid)) continue;
-          const f = ingestAdapter._signalFilter(convTurns);
-          if (f && f.skip) summary.reasons.push({ userId: uid, conv: cid, reason: f.reason });
+        // (With the combined path active, results is empty by design: every
+        // conversation is covered by the combined block below, so the
+        // skip-reason re-application does not run.)
+        if (!userPassEnabled.combined) {
+          for (const [cid, convTurns] of byConv) {
+            if (covered.has(cid)) continue;
+            const f = ingestAdapter._signalFilter(convTurns);
+            if (f && f.skip) summary.reasons.push({ userId: uid, conv: cid, reason: f.reason });
+          }
         }
 
         const processedConvs = new Set();
-        if (userPassEnabled.extraction) {
+
+        // ── MM-104 (D1-D8): the combined extraction+personal call ─────────
+        // Runs ONLY when both passes are effective (D3). ONE call per
+        // conversation carrying the HYGIENE-CLEANED shaped transcript once,
+        // prebuilt messages from combined-prompt.js, memo identity per D6.
+        // Sections route to the EXISTING consumers with the existing gates:
+        // extraction -> proposalToRow path; personal -> the personal row
+        // shape with userQuoteOk applied post-hoc (D5). Per-section reasons
+        // surface in the summary (cost-meter honesty). Exactly ONE immediate
+        // retry per failed call (D8); the second failure records an errors
+        // entry and the pointer does NOT advance. NO fallback to separate
+        // passes: when the combined verdict is disabled (unconfigured tier),
+        // the conversation is processed-with-reason like every other
+        // disabled verdict (D4), and the separate passes below stay off.
+        if (userPassEnabled.combined) {
+          const extractionText = await promptStore.getEffectiveText(uid, 'memory-extraction');
+          const personalText = await promptStore.getEffectiveText(uid, 'personal-learning');
+          const promptHash = combinedPromptHash(extractionText, personalText); // D6
+          const hygieneOpts = { maxTurnChars: hygiene.DEFAULT_MAX_TURN_CHARS };
+          for (const [cid, rawTurns] of byConv) {
+            // MM-101 ordering guardrail: clean each turn BEFORE shaping, so
+            // the combined call benefits from paste-stripping.
+            const cleanedTurns = rawTurns.map((t) => ({ ...t, content: hygiene.cleanTurn(t.content, hygieneOpts) }));
+            const shaped = cleanedTurns
+              .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${String(t.content).replace(/\s+/g, ' ').trim()}`)
+              .join('\n');
+            const messages = buildCombinedMessages({ extractionText, personalText, transcript: shaped });
+            const res = await callCombinedOnce(modelLayer, { input: shaped, messages, userId: uid, promptHash });
+            const verdict = res && res.verdict;
+            if (verdict && verdict.disabled) {
+              // D4: visible degradation, no cost. A CONFIG-gap disable
+              // (zero-LLM, no model id) is processed like every other
+              // disabled verdict: pointer may advance, disabledCalls is the
+              // signal. A CALL failure after the D8 retry is different:
+              // errors entry, pointer does NOT advance (next nightly
+              // re-reads at combined price).
+              if (verdict.reason === 'combined-call-failed') {
+                summary.errors.push({ userId: uid, conv: cid, pass: 'combined', error: verdict.reason_detail || 'combined call failed after one retry' });
+              } else {
+                summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', reason: verdict.reason || 'zero-llm-no-transport' });
+                processedConvs.add(cid);
+              }
+              userResult.conversations++;
+              continue;
+            }
+            if (verdict && verdict.skipped) {
+              summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', reason: verdict.reason });
+              processedConvs.add(cid);
+              userResult.conversations++;
+              continue;
+            }
+            const firstTs = (cleanedTurns[0] && cleanedTurns[0].createdAt) || new Date();
+            const date = (firstTs instanceof Date ? firstTs : new Date(firstTs)).toISOString().split('T')[0];
+            const batchRef = { source: { conversation_id: cid, date }, batch_id: `combined-${cid}` };
+
+            let allOk = true;
+            // Extraction section -> the proposalToRow path (same consumer).
+            for (const p of (verdict.sections.extraction && verdict.sections.extraction.proposals) || []) {
+              const row = proposalToRow(p, batchRef);
+              if (!row) continue;
+              userResult.proposals++; summary.proposals++;
+              try {
+                await store.appendRow(uid, row);
+                userResult.persisted++; summary.persisted++;
+              } catch (e) {
+                allOk = false;
+                userResult.failedRows++; summary.failedRows++;
+                summary.errors.push({ userId: uid, conv: cid, pass: 'combined', section: 'extraction', error: e.message });
+              }
+            }
+            // Personal section -> the personal row shape, gates post-hoc (D5).
+            const personal = personalSectionProposals(verdict.sections.personal, cleanedTurns);
+            for (const reason of personal.reasons) {
+              summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', section: 'personal', reason });
+            }
+            for (const p of personal.proposals) {
+              const row = proposalToRow(p, batchRef);
+              if (!row) continue;
+              userResult.proposals++; summary.proposals++;
+              try {
+                await store.appendRow(uid, row);
+                userResult.persisted++; summary.persisted++;
+              } catch (e) {
+                allOk = false;
+                userResult.failedRows++; summary.failedRows++;
+                summary.errors.push({ userId: uid, conv: cid, pass: 'combined', section: 'personal', error: e.message });
+              }
+            }
+            // Section-level reasons must surface (D2/D5 honesty).
+            for (const section of ['extraction', 'personal']) {
+              const sec = verdict.sections[section];
+              if (sec && sec.reason) {
+                summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', section, reason: sec.reason });
+              }
+            }
+            if (allOk) processedConvs.add(cid);
+            userResult.conversations++;
+          }
+        }
+
+        if (userPassEnabled.extraction && !userPassEnabled.combined) {
           for (const { batch, reason } of results) {
             const convId = batch.source && batch.source.conversation_id;
             if (reason && (!batch.proposals || batch.proposals.length === 0)) {
@@ -318,7 +521,10 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         // Same persistence path as extraction (proposalToRow + appendRow),
         // same pointer discipline: a conversation is fully processed only
         // when every enabled pass over it succeeded.
-        if (userPassEnabled.agentImprovement || userPassEnabled.personalLearning) {
+        // MM-104 (D3/D4): the separate passes never run for a conversation
+        // the combined path covered: no fallback when combinedModel is
+        // unconfigured, and personalLearning is not double-spent.
+        if ((userPassEnabled.agentImprovement || userPassEnabled.personalLearning) && !userPassEnabled.combined) {
           for (const [cid, convTurns] of byConv) {
             for (const passName of ['agentImprovement', 'personalLearning']) {
               if (!userPassEnabled[passName]) continue; // recorded once in summary.passes above
@@ -447,4 +653,4 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
   return { runPass, proposalToRow };
 }
 
-module.exports = { createIngestionLoop, proposalToRow, rowId, slugify };
+module.exports = { createIngestionLoop, proposalToRow, rowId, slugify, _personalSectionProposals: personalSectionProposals, _combinedCallFailed: combinedCallFailed };

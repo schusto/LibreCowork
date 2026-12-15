@@ -235,8 +235,14 @@ function createModelLayer(layerOptions = {}) {
     const key = memoKey(tier, shaped, promptHash);
 
     // Memoisation: verdicts are keyed by (tier + shaped input [+ prompt hash]).
+    // MM-104 (D8): the combined tier's retry probe bypasses the cache READ
+    // too: serving the first failure from the memo would make the one
+    // immediate retry a no-op hit.
+    const probeRead = req.__mm104RetryProbe === true;
     let hit = null;
-    try { hit = await cache.get(key); } catch (_) { hit = null; } // cache failure degrades to a miss
+    if (!probeRead) {
+      try { hit = await cache.get(key); } catch (_) { hit = null; } // cache failure degrades to a miss
+    }
     if (hit && typeof hit === 'object' && hit.verdict) {
       meter._counters.hit();
       return { verdict: hit.verdict, cached: true, key };
@@ -244,7 +250,14 @@ function createModelLayer(layerOptions = {}) {
 
     let result;
     try {
-      result = await transport.call({ tier, model, input: shaped, key });
+      // MM-104: OPTIONAL prebuilt messages (the combined call site supplies
+      // them from combined-prompt.js). Absent => the request is byte-identical
+      // to the pre-MM-104 construction.
+      result = await transport.call(
+        Array.isArray(req.messages) && req.messages.length
+          ? { tier, model, input: shaped, key, messages: req.messages }
+          : { tier, model, input: shaped, key },
+      );
     } catch (_) {
       // A transport failure must not abort the run: degrade to a disabled
       // verdict. The meter shows the attempt, never a silent success.
@@ -254,7 +267,16 @@ function createModelLayer(layerOptions = {}) {
 
     const verdict = (result && typeof result === 'object' && result.verdict) ? result.verdict : DISABLED();
     meter.record(tier, result && result.usage, userId);
-    try { await cache.set(key, { verdict }); } catch (_) { /* cache failure degrades, never throws */ }
+    // MM-104 (D8): a disabled verdict produced by the COMBINED tier's retry
+    // probe is NOT cached. The retry already spent the one immediate attempt
+    // D8 allows; caching the degraded verdict would make the next nightly's
+    // first call a memo hit, and the pointer mechanism (the spaced retry)
+    // would never re-attempt at combined price. Every other verdict, and
+    // every other tier's disabled verdict, caches exactly as before.
+    const skipCache = verdict && verdict.disabled === true && req.__mm104RetryProbe === true;
+    if (!skipCache) {
+      try { await cache.set(key, { verdict }); } catch (_) { /* cache failure degrades, never throws */ }
+    }
     return { verdict, cached: false, key };
   }
 
