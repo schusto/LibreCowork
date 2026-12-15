@@ -79,7 +79,11 @@ function buildModelLayer(mm, appConfig) {
       // the core model layer's "no model id for this tier" disabled path
       // and the nightly ran extraction only. linkJudgeModel is the
       // link-growth judge tier (MM-65, default off); it is wired here too
-      // so one config block covers the whole pipeline.
+      // so one config block covers the whole pipeline. MM-104 adds
+      // combinedModel (the combined extraction+personal call, MM-103 D1);
+      // same tierModel() pattern: unset defaults to extractionModel, so a
+      // deployment with a transport but no explicit combinedModel can still
+      // call the combined tier.
       const tierCfg = (mm.tiers && typeof mm.tiers === 'object') ? mm.tiers : {};
       const tierModel = (v) => (typeof v === 'string' && v ? v : model);
       return createModelLayer({
@@ -91,6 +95,7 @@ function buildModelLayer(mm, appConfig) {
           baselineModel: tierModel(tierCfg.baselineModel),
           personalModel: tierModel(tierCfg.personalModel),
           linkJudgeModel: tierModel(tierCfg.linkJudgeModel),
+          combinedModel: tierModel(tierCfg.combinedModel),
         },
       });
       // zero-LLM default is untouched: no transport => createModelLayer({})

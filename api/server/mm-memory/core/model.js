@@ -47,6 +47,10 @@ const crypto = require('crypto');
 // MM-90 adds the link tier: the link-growth LLM judge (MM-65, gated by
 // MM_LINK_LLM_PASS). The route already wires linkJudgeModel through
 // memory.mm.tiers (MM-89); this key is what makes the tier callable at all.
+// MM-104 adds the combined tier: one call returning BOTH sections
+// ({"extraction": [...], "personal": [...]}, MM-103 D1). Same degradation
+// rule: no configured combinedModel => disabled verdict, never a guess, and
+// NO fallback to the separate passes (D4).
 const TIER_KEYS = Object.freeze({
   extraction: 'extractionModel',
   'pair-check': 'pairCheckModel',
@@ -56,6 +60,7 @@ const TIER_KEYS = Object.freeze({
   baseline: 'baselineModel',
   personal: 'personalModel',
   link: 'linkJudgeModel',
+  combined: 'combinedModel', // MM-104: the combined extraction+personal call
 });
 
 function loadTierConfig() {
@@ -258,4 +263,4 @@ function createModelLayer(layerOptions = {}) {
   return { call, shapeInput: (input) => shape(input), meter, zeroLLM: !transport };
 }
 
-module.exports = { createModelLayer, defaultShape, MEMORY_MODEL_TIERS, memoKey };
+module.exports = { createModelLayer, defaultShape, MEMORY_MODEL_TIERS, memoKey, TIER_KEYS };
