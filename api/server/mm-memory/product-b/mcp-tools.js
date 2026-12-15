@@ -116,6 +116,12 @@ function createMcpTools(opts) {
   const embedder = options.embedder && typeof options.embedder.upsertPage === "function"
     ? options.embedder
     : null;
+  // MM-77: the host (LibreChat) db factory for quote verification. Same shape
+  // as createConversationTools' libDb: a () -> Database factory over the db
+  // carrying `conversations` and `messages`. Absent => quotes cannot be
+  // verified and every quoted resolve fails to the non-attested path (never
+  // throws, never attests).
+  const libDb = typeof options.libDb === "function" ? options.libDb : null;
 
   // ── search_work_graph ─────────────────────────────────────────────────────
   /**
@@ -431,21 +437,26 @@ function createMcpTools(opts) {
       seenIn[r.id] = allConvs;
     }
 
-    // Attestation: the user's own words. correct REQUIRES new_text (contract
-    // §5.5); with it (and optionally a verbatim quote) the correction is
-    // attested. confirm attests only when a verbatim quote is carried.
+    // Attestation: the user's own words, VERIFIED against the transcript.
+    // MM-77: supplying a quote string attests nothing by itself. A quote on
+    // confirm/correct is checked against the conversation the row's `conv`
+    // field names, through the ownership-checked reader (loadConversation):
+    // verbatim match after whitespace normalization => attested; anything
+    // else (miss, unloadable conversation, no reader injected, any error) =>
+    // the non-attested path. The resolve response never throws on a
+    // verification failure. Doctrine: an agent-supplied quote never confirms
+    // anything.
     const attestation = { type: "user" };
     const verification = { quote_verified: false, verifier: "none" };
-    if (decision === "correct") {
-      attestation.type = "attested";
-      if (a.quote) {
+    if ((decision === "correct" || decision === "confirm") && a.quote) {
+      const verified = await verifyResolveQuote({ libDb, userId: a.userId, conv: target.conv, quote: a.quote });
+      if (verified) {
+        attestation.type = "attested";
         verification.quote_verified = true;
         verification.verifier = "verbatim-match";
+      } else {
+        verification.verifier = "quote-mismatch";
       }
-    } else if (decision === "confirm" && a.quote) {
-      attestation.type = "attested";
-      verification.quote_verified = true;
-      verification.verifier = "verbatim-match";
     }
     // refile (MM-42 / BE-4): no quote obligation. A move preserves the row's
     // own attestation state; the core carries it over to the moved row.
@@ -926,11 +937,13 @@ function toolSchemas() {
 // confirm/reject/correct (400 validation, 404 not found). userId stays
 // session-injected; the attestation discipline is unchanged (a refile carries
 // no quote obligation: the move preserves the row's own attestation state).
-function createResolveTools({ store, vectorSearch, embedder, searchConfig }) {
+function createResolveTools({ store, vectorSearch, embedder, searchConfig, libDb }) {
   // MM-68 (BE-14): both optional injections pass through to createMcpTools.
   // MM-68 follow-up (Erik 2026-12-15): searchConfig (legWeights) threads
   // through so the route's yaml memory.mm.search.legWeights reach fusion.
-  const base = createMcpTools({ store, vectorSearch, embedder, searchConfig });
+  // MM-77: libDb (the host conversation-db factory) threads through so the
+  // resolve path can verify supplied quotes against the transcript.
+  const base = createMcpTools({ store, vectorSearch, embedder, searchConfig, libDb });
 
   async function resolveAssumption(args) {
     const a = args || {};
@@ -1022,6 +1035,37 @@ const CONV_SCAN_MAX_CONVERSATIONS = 300; // search scan cap, newest first
 function convPartText(part) {
   if (!part || !part.text) return '';
   return typeof part.text === 'string' ? part.text : String(part.text.value || '');
+}
+
+/**
+ * MM-77: normalize whitespace for a verbatim quote comparison: collapse every
+ * whitespace run to a single space and trim. Token-free string compare only,
+ * zero model calls.
+ */
+function normQuoteText(s) {
+  return String(s || "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * MM-77: verify a supplied quote against the conversation the row names.
+ * Returns true only on a verbatim (whitespace-normalized) containment inside
+ * the conversation's visible text, read through the ownership-checked
+ * loadConversation reader. Every failure mode (no libDb factory, no conv on
+ * the row, load error, no match) returns false: the caller then keeps the
+ * non-attested path. This function never throws.
+ */
+async function verifyResolveQuote({ libDb, userId, conv, quote }) {
+  try {
+    if (!libDb || typeof conv !== "string" || conv.length === 0) return false;
+    const q = normQuoteText(quote);
+    if (!q) return false;
+    const convTools = createConversationTools({ libDb });
+    const convo = await convTools.loadConversation({ userId, conversation_id: conv });
+    const text = normQuoteText((convo.messages || []).map((m) => m.text).join("\n"));
+    return text.includes(q);
+  } catch (_) {
+    return false; // fail closed: never attest on an error
+  }
 }
 
 function convMessageText(m) {

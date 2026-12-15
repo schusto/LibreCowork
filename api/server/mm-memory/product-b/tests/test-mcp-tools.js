@@ -160,7 +160,7 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
   await db.dropDatabase();
   s = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
   await s.init();
-  tools = mcpTools.createMcpTools({ store: s });
+  tools = mcpTools.createMcpTools({ store: s, libDb: () => db }); // MM-77: quote verification reads the host collections
   fake = makeFakeTransport();
 
   // Seed user-a: search fixtures + assumption fixtures.
@@ -183,6 +183,13 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
 
   // Seed user-b: one row user-a must never see.
   await s.appendRow('user-b', lessonRow({ id: 'bbbbbb000001', lesson: 'User B secret lesson about widgets.', entity: { name: 'b-method', type: 'task-type', slug: 'b-method', scope: 'collaboration', keywords: ['widgets'] } }));
+
+  // MM-77: host (LibreChat-shaped) conversations/messages collections inside
+  // the SAME isolated db, so the resolve path can verify supplied quotes.
+  // The e1 row's conv (conv-2026-0001) carries the user's own wording.
+  const now = new Date();
+  await db.collection('conversations').insertOne({ _id: 'c-e1', conversationId: 'conv-2026-0001', title: 'Synthetic example chat', user: 'user-a', isArchived: false, updatedAt: now });
+  await db.collection('messages').insertOne({ conversationId: 'conv-2026-0001', sender: 'user', isCreatedByUser: true, createdAt: now, text: 'Example Person lives in Norrköping.' });
 });
 
 // ── search_work_graph ───────────────────────────────────────────────────────

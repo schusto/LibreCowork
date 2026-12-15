@@ -178,6 +178,14 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
   await s.init();
   await s.appendRow('user-a', assumptionRow());
   await s.upsertPage('user-a', page());
+
+  // MM-77: the host (LibreChat-shaped) conversation the confirm quote is
+  // verified against. The route builds the resolve tools WITHOUT a
+  // conversation-db factory, so the quote can never verify here: the
+  // confirm below must therefore stay on the two-source rule, not attest.
+  const now = new Date();
+  await db.collection('conversations').insertOne({ _id: 'c-b2', conversationId: 'conv-2026-0003', title: 'Synthetic bicycle chat', user: 'user-a', isArchived: false, updatedAt: now });
+  await db.collection('messages').insertOne({ conversationId: 'conv-2026-0003', sender: 'user', isCreatedByUser: true, createdAt: now, text: 'Yes, the blue bicycle is mine.' });
 });
 
 // ── the refile surface ──────────────────────────────────────────────────────
@@ -248,10 +256,16 @@ test('foreign row: user-b refile of user-a row is 404 not found (userId scoping)
 });
 
 test('sibling actions unchanged: confirm still works through the same route', async () => {
+  // MM-77: the route builds the resolve tools without a conversation-db
+  // factory, so a supplied quote can never verify there: promotion rides the
+  // two-source rule (a recurrence sibling in a second conversation), not
+  // attestation. An unverifiable quote must not block a legitimate
+  // recurrence promotion.
   await s.appendRow('user-a', assumptionRow({ id: 'aaaaaa0000b2', lesson: 'Example Person owns a blue bicycle.', conv: 'conv-2026-0003' }));
+  await s.appendRow('user-a', assumptionRow({ id: 'aaaaaa0000b3', lesson: 'Example Person owns a blue bicycle.', conv: 'conv-2026-0004' }));
   const res = await callResolve({ id: 'aaaaaa0000b2', decision: 'confirm', quote: 'Yes, the blue bicycle is mine.' }, { id: 'user-a' });
   eq(res.statusCode, 200, `confirm still 200: ${JSON.stringify(res.body)}`);
-  eq(res.body.outcome.promoted, true, 'attested confirm promotes');
+  eq(res.body.outcome.promoted, true, 'two-source confirm promotes');
 });
 
 // ── teardown ────────────────────────────────────────────────────────────────

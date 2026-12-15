@@ -394,15 +394,18 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
       if (w && typeof w === 'object') searchConfig = { legWeights: w };
     }
   } catch (_) { /* malformed env degrades to default equal weights, never throws */ }
+  // MM-77: the resolve path verifies supplied quotes against the transcript.
+  // It needs the SAME host-db factory as the conversation tools below; the
+  // factory is lazy (getConvDb caches the client), so passing it here costs
+  // nothing when no quote is ever supplied.
+  const resolveLibDb = typeof convDbFactory === 'function' ? convDbFactory : () => getConvDb(store);
   const tools = createResolveTools(semanticLeg
-    ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder, searchConfig }
-    : { store, searchConfig });
+    ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder, searchConfig, libDb: resolveLibDb }
+    : { store, searchConfig, libDb: resolveLibDb });
   // MM-56: conversation tools over the HOST db. convDbFactory (optional third
   // argument) lets tests inject an isolated db; production falls back to the
   // lazily-cached getConvDb. Existing two-argument callers keep working.
-  const convTools = createConversationTools({
-    libDb: typeof convDbFactory === 'function' ? convDbFactory : () => getConvDb(store),
-  });
+  const convTools = createConversationTools({ libDb: resolveLibDb });
 
   async function requireUser() {
     const userId = await userIdResolver({ store });
