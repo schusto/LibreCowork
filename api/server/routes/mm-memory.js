@@ -584,6 +584,86 @@ router.get('/cost', ...authed, async (req, res) => {
   }
 });
 
+// ── admin cost-visibility (MM-92) ───────────────────────────────────────────
+// GET /cost/overview — ACTUAL spend (persisted per-run snapshots in
+// mm_cost_events, by pass / by user / by month) + PROJECTED nightly cost
+// (last nightly run x cadence) + PROJECTED rebuild cost (the existing
+// { mode: "estimate" } plan path, priced at read time). Admin-only with the
+// EXACT MM-91 /cost predicate. Money is computed at READ time from stored
+// tokens x current memory.mm.cost.prices (never stored, so a price change
+// does not rewrite history); with no prices configured the response is
+// tokens-only (no fabricated zero). Empty snapshot history => the nightly
+// projection says data:"no-data" instead of zero-as-fact.
+// Query filters (all optional): runKind, userId, since (ISO date).
+
+router.get('/cost/overview', ...authed, async (req, res) => {
+  try {
+    ensureReady(req);
+    // Same isAdmin predicate as MM-91's /cost gate and /rebuild.
+    const isAdmin = !!(req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN')));
+    if (!isAdmin) {
+      return res.status(403).json({ error: 'cost overview is admin-only' });
+    }
+    const mm = req.config && req.config.memory && req.config.memory.mm;
+    const { createCostAggregator, rebuildMoney } = require('../mm-memory/product-b/cost-events');
+    const { TYPICAL_TOKENS } = require('../mm-memory/product-b/rebuild');
+    const costCfg = (mm && mm.cost) || {};
+    const prices = (costCfg.prices && typeof costCfg.prices === 'object') ? costCfg.prices : {};
+    const agg = createCostAggregator({ store, prices });
+
+    // Rebuild projection: the SAME estimate path as POST /rebuild
+    // { mode: "estimate" } (one scan path, so the projection cannot drift
+    // from what the run would do). Read-only: planFor makes no model call.
+    let rebuildProjection = null;
+    try {
+      const runner = ensureRebuild(req);
+      const userIds = await runner.listUserIds();
+      const plans = [];
+      for (const uid of userIds) plans.push((await runner.estimate({ userId: uid, scope: 'user' })).plan);
+      const totals = plans.reduce((acc, p) => ({
+        conversations: acc.conversations + p.conversations,
+        estimated_new_calls: acc.estimated_new_calls + p.estimated_new_calls,
+        estimated_input_tokens: acc.estimated_input_tokens + p.estimated_tokens.input,
+        estimated_output_tokens: acc.estimated_output_tokens + p.estimated_tokens.output,
+        estimated_total_tokens: acc.estimated_total_tokens + p.estimated_tokens.total,
+      }), { conversations: 0, estimated_new_calls: 0, estimated_input_tokens: 0, estimated_output_tokens: 0, estimated_total_tokens: 0 });
+      rebuildProjection = {
+        scope: 'all',
+        users: plans.length,
+        plans,
+        totals,
+        note: 'Read-only estimate (POST /rebuild { mode: "estimate" } is the same scan path). Memoised conversations cost zero new calls.',
+      };
+      const money = rebuildMoney(plans, prices, TYPICAL_TOKENS);
+      if (money) rebuildProjection.totals.money = money;
+    } catch (e) {
+      // A rebuild-estimate failure must not blind the actual-spend view.
+      rebuildProjection = { scope: 'all', error: e.message };
+    }
+
+    const q = req.query || {};
+    const since = typeof q.since === 'string' && q.since ? new Date(q.since) : undefined;
+    const until = typeof q.until === 'string' && q.until ? new Date(q.until) : undefined;
+    const overview = await agg.overview({
+      runKind: typeof q.runKind === 'string' && q.runKind ? q.runKind : undefined,
+      userId: typeof q.userId === 'string' && q.userId ? q.userId : undefined,
+      since: since && !isNaN(since.getTime()) ? since : undefined,
+      until: until && !isNaN(until.getTime()) ? until : undefined,
+      intervalHours: mm && mm.ingest && mm.ingest.intervalHours,
+      rebuildProjection,
+    });
+    res.json({
+      ...overview,
+      live: modelLayer ? modelLayer.meter.snapshot() : null, // process-lifetime meter, for cross-checking
+      zeroLLM: !!(modelLayer && modelLayer.zeroLLM),
+      pricesConfigured: Object.keys(prices).length > 0,
+      note: 'actual = persisted per-run snapshots (mm_cost_events); projection.nightly = last nightly run x cadence; projection.rebuild = the { mode: "estimate" } plan path. Money is computed at read time from memory.mm.cost.prices; unpriced tiers report tokens only.',
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
 router.post('/backfill/estimate', ...authed, async (req, res) => {
   try {
     ensureReady(req);

@@ -472,6 +472,25 @@ function createRebuild(deps = {}) {
       }
     }
 
+    // MM-92: persist THIS rebuild's meter as a timestamped snapshot
+    // (runKind 'rebuild', kept separate from 'nightly' so the nightly
+    // projection is never polluted by a rebuild's meter). Append-only, one
+    // write per run; a snapshot failure is recorded and swallowed, never
+    // fatal to the rebuild.
+    if (summary.meter) {
+      const { appendCostEvent } = require('./cost-events.js');
+      const snap = await appendCostEvent(store, {
+        runKind: 'rebuild',
+        userId: uniqueUsers.length === 1 ? uniqueUsers[0] : null,
+        meter: summary.meter,
+      });
+      if (!snap.ok) {
+        summary.costSnapshotError = snap.error;
+      } else {
+        summary.costSnapshot = { ts: snap.ts.toISOString() };
+      }
+    }
+
     return summary;
   }
 

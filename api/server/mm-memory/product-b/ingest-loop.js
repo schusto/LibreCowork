@@ -422,6 +422,25 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
     }
 
     if (modelLayer && modelLayer.meter) summary.meter = modelLayer.meter.snapshot();
+
+    // MM-92: persist THIS RUN's meter as a timestamped snapshot (the same
+    // per-run numbers summary.meter reports; MM-89 reset semantics make them
+    // this-run-only). Append-only, one write per run, never hot-path. A
+    // snapshot write failure is recorded in the summary and swallowed: cost
+    // visibility is observability and must never fail the run.
+    if (summary.meter) {
+      const { appendCostEvent } = require('./cost-events.js');
+      const snap = await appendCostEvent(store, {
+        runKind: 'nightly',
+        userId: users.length === 1 ? users[0] : null, // multi-user run: null
+        meter: summary.meter,
+      });
+      if (!snap.ok) {
+        summary.costSnapshotError = snap.error;
+      } else {
+        summary.costSnapshot = { ts: snap.ts.toISOString() };
+      }
+    }
     return summary;
   }
 

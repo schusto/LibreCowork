@@ -20,6 +20,12 @@ const path = require("path");
 
 const LEDGER_COLLECTION = "mm_ledger";
 const PAGE_COLLECTION = "mm_pages";
+// MM-92: append-only, timestamped per-run cost snapshots (admin cost
+// visibility). NOT a contract collection: no schema validation, reached via
+// the documented db() handle (the MM-68 semantic-leg pattern), never through
+// the restricted collection() hatch. Writers: product-b/cost-events.js
+// appendCostEvent (ingest-loop runPass, rebuild run).
+const COST_EVENTS_COLLECTION = "mm_cost_events";
 
 // ── driver resolution (no npm installs; reuse an existing mongodb install) ──
 
@@ -187,6 +193,10 @@ function createStore(opts) {
     return db().collection(PAGE_COLLECTION);
   }
 
+  function costEvents() {
+    return db().collection(COST_EVENTS_COLLECTION);
+  }
+
   async function connect() {
     const c = client();
     if (!injectedClient && typeof c.connect === "function") await c.connect();
@@ -217,6 +227,36 @@ function createStore(opts) {
       { key: { userId: 1, status: 1 }, name: "userId_status" },
       { key: { userId: 1, lifecycle: 1 }, name: "userId_lifecycle_pages" },
     ]);
+    // MM-92: cost snapshots are read by runKind/user and time-ordered.
+    await costEvents().createIndexes([
+      { key: { runKind: 1, ts: -1 }, name: "runKind_ts" },
+      { key: { userId: 1, ts: -1 }, name: "userId_ts" },
+    ]);
+  }
+
+  // ── cost snapshots (MM-92) ────────────────────────────────────────────────
+
+  /**
+   * listCostEvents({ runKind?, userId?, since? }) — read persisted per-run
+   * cost snapshots back (append-only; newest last). The read half of the
+   * cost-visibility layer; the write half is cost-events.js appendCostEvent.
+   * No userId scoping: this is admin observability data (the route gate is
+   * the admin check, same as GET /cost), and a nightly run legitimately
+   * spans users (userId: null on the snapshot).
+   */
+  async function listCostEvents(filter) {
+    await connect();
+    const f = filter || {};
+    const q = {};
+    if (f.runKind) q.runKind = f.runKind;
+    if (f.userId) q.userId = f.userId;
+    if (f.since || f.until) {
+      q.ts = {};
+      if (f.since) q.ts.$gte = f.since;
+      if (f.until) q.ts.$lte = f.until;
+    }
+    const docs = await costEvents().find(q).sort({ ts: 1 }).toArray();
+    return docs.map(strip);
   }
 
   // ── ledger operations ─────────────────────────────────────────────────────
@@ -442,6 +482,7 @@ function createStore(opts) {
     getPage,
     listPages,
     exportMarkdown,
+    listCostEvents, // MM-92: persisted run-snapshot read-back
     collection,
     // Contract enforcement surface (M1): replaceRow and any future write
     // path must be able to run the same gates appendRow/upsertPage apply.
