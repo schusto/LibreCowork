@@ -175,14 +175,79 @@ function printVerdict(summary) {
   return v;
 }
 
+// ── progress logging (stderr; lengths/tiers/models/timings/tokens ONLY) ──────
+
+const DEFAULT_HARD_STOP_MS = 300000;
+
+/**
+ * resolveHardStopMs(flags) -> positive integer ms.
+ * Pure: --timeout wins when it is a positive integer, else the 300000 default.
+ * Garbage (non-integer, zero, negative) falls back to the default, never throws.
+ */
+function resolveHardStopMs(flags = {}) {
+  const raw = flags.timeout;
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_HARD_STOP_MS;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n > 0) return n;
+  return DEFAULT_HARD_STOP_MS;
+}
+
+/**
+ * withProgressLogging(modelLayer) -> { modelLayer, stats }
+ *
+ * Wraps the model layer's `call` with a stderr logging proxy so a long run is
+ * observable (one line per call, before and after). Transparent: same return
+ * value, `this` bound to the original layer, all other properties (meter,
+ * zeroLLM, shapeInput) passed through untouched by reference.
+ * stats.callCount increments per call (used by the heartbeat line).
+ */
+function withProgressLogging(modelLayer) {
+  const stats = { callCount: 0 };
+  if (!modelLayer || typeof modelLayer.call !== 'function') {
+    return { modelLayer, stats };
+  }
+  const original = modelLayer.call;
+  const loggedCall = async function (tier, req) {
+    const n = ++stats.callCount;
+    const input = (req && req.input != null) ? String(req.input) : '';
+    const model = (req && req.model) || (tier && tier.model) || '-';
+    console.error(`[mm-admin] call #${n} phase=${tier || '-'} model=${model} inputChars=${input.length}`);
+    const t0 = Date.now();
+    // `this` semantics: bind to the wrapped layer itself (the object callers
+    // hold), not the spread copy that happens to invoke this function.
+    const result = await original.call(modelLayer, tier, req);
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    const verdictName = (result && result.verdict && result.verdict.verdict) || '-';
+    const cached = !!(result && result.cached);
+    const usage = (result && result.usage) || null;
+    const usageStr = (usage && usage.input_tokens != null && usage.output_tokens != null)
+      ? `${usage.input_tokens}/${usage.output_tokens}`
+      : '-';
+    console.error(`[mm-admin] call #${n} done in ${secs}s verdict=${verdictName} cached=${cached} usage=${usageStr}`);
+    return result;
+  };
+  return {
+    modelLayer: { ...modelLayer, call: loggedCall },
+    stats,
+  };
+}
+
 // ── subcommand: ingest-run ───────────────────────────────────────────────────
 
 async function ingestRun(flags) {
   const cfg = resolveConfig();
   const route = loadRoute();
-  const modelLayer = route.buildModelLayer(cfg.mm, cfg.appConfig);
-  printTierReport(modelLayer, cfg.mm);
+  const builtLayer = route.buildModelLayer(cfg.mm, cfg.appConfig);
+  printTierReport(builtLayer, cfg.mm);
+  const { modelLayer, stats } = withProgressLogging(builtLayer);
   const store = await buildStore(cfg.mm);
+  const startedAt = Date.now();
+  // Heartbeat: every 60s, one stderr line so silence never means "dead".
+  // unref'd => never keeps the loop alive on its own; cleared in finally.
+  const heartbeat = setInterval(() => {
+    console.error(`[mm-admin] still running, elapsed=${Math.round((Date.now() - startedAt) / 1000)}s, calls completed=${stats.callCount}`);
+  }, 60000);
+  heartbeat.unref();
   try {
     const stack = route.buildIngestionStack({ mmCfg: cfg.mm, store, modelLayer, appConfig: cfg.appConfig });
     await stack.promptStore.init(); // fail loud; the builder's own init is fire-and-forget
@@ -190,6 +255,7 @@ async function ingestRun(flags) {
     console.log(JSON.stringify(summary, null, 2));
     printVerdict(summary);
   } finally {
+    clearInterval(heartbeat);
     await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
   }
 }
@@ -279,12 +345,19 @@ Usage:
   docker exec LibreCowork node /app/api/server/mm-memory/scripts/mm-admin.js <subcommand>
 
 Subcommands:
-  ingest-run [--user <userId>]   Run the ingestion pass. Without --user, runs for
+  ingest-run [--user <userId>] [--timeout <ms>]
+                                 Run the ingestion pass. Without --user, runs for
                                  ALL users: this is admin tooling, so the route's
                                  memory.mm.ingest.allUsersOnRun gate does NOT
                                  apply — docker exec IS the admin boundary.
                                  Writes to the MM store. Prints the run summary
                                  JSON on stdout, a verdict line on stderr.
+                                 Progress goes to stderr: one line per model call
+                                 (phase, model, input length, timing, verdict)
+                                 plus a 60s heartbeat while the run is in flight.
+                                 --timeout <ms>: hard-stop bound for the run,
+                                 positive integer milliseconds. Default 300000
+                                 (5 min); use 1800000 for a 30 min run.
   cost-overview                  Read-only cost overview (actual snapshots +
                                  nightly/rebuild projections) as JSON on stdout.
 
@@ -303,20 +376,12 @@ function parseFlags(argv) {
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--user' && i + 1 < argv.length) flags.user = argv[++i];
+    if (argv[i] === '--timeout' && i + 1 < argv.length) flags.timeout = argv[++i];
   }
   return flags;
 }
 
 async function main(argv = process.argv.slice(2)) {
-  // Hard stop: the mongo driver's default server-selection wait can leave an
-  // unreachable-host CLI hanging for two minutes after all work is done. The
-  // CLI must exit; a killed process cannot wedge the operator's terminal.
-  // (unref'd timer => never keeps the loop alive on its own.)
-  const hardStop = setTimeout(() => {
-    console.error('[mm-admin] fatal: hard stop after 300s (unreachable mongo? check MM_MONGO_URI / MONGO_URI)');
-    process.exit(1);
-  }, 300000);
-  hardStop.unref();
   const [sub, ...rest] = argv;
   if (sub === '--help' || sub === '-h' || sub === 'help') {
     console.log(HELP);
@@ -328,7 +393,19 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (sub === 'ingest-run') {
-    await ingestRun(parseFlags(rest));
+    const flags = parseFlags(rest);
+    // Hard stop: the mongo driver's default server-selection wait can leave an
+    // unreachable-host CLI hanging for two minutes after all work is done. The
+    // CLI must exit; a killed process cannot wedge the operator's terminal.
+    // --timeout <ms> raises the bound for long runs (default 300000 = 5 min).
+    // (unref'd timer => never keeps the loop alive on its own.)
+    const hardStopMs = resolveHardStopMs(flags);
+    const hardStop = setTimeout(() => {
+      console.error(`[mm-admin] fatal: hard stop after ${Math.round(hardStopMs / 1000)}s — run still in progress? raise --timeout <ms> or check the model endpoint`);
+      process.exit(1);
+    }, hardStopMs);
+    hardStop.unref();
+    await ingestRun(flags);
     return;
   }
   if (sub === 'cost-overview') {
@@ -339,7 +416,7 @@ async function main(argv = process.argv.slice(2)) {
   process.exitCode = 2;
 }
 
-module.exports = { resolveConfig, computeVerdict, printVerdict, main };
+module.exports = { resolveConfig, computeVerdict, printVerdict, resolveHardStopMs, withProgressLogging, main };
 
 if (require.main === module) {
   main().then(() => {
