@@ -4378,6 +4378,22 @@ export const memorySchema = z.object({
       extractionBaseUrl: z.string().optional(),
       extractionModel: z.string().optional(),
       extractionApiKey: z.string().optional(),
+      // MM-89: per-tier model ids for the ingestion pipeline's model tiers.
+      // Each is optional and defaults to extractionModel when unset (resolved
+      // at route init, not in the schema). Without this block the route wired
+      // extractionModel ONLY, so moment/distill/baseline/personal each hit
+      // the core model layer's disabled verdict and the nightly ran
+      // extraction only (Erik ruling 2026-12-13: the full pipeline must run).
+      // linkJudgeModel is the link-growth LLM judge tier (MM-65, default off).
+      tiers: z
+        .object({
+          momentModel: z.string().optional(),
+          distillModel: z.string().optional(),
+          baselineModel: z.string().optional(),
+          personalModel: z.string().optional(),
+          linkJudgeModel: z.string().optional(),
+        })
+        .optional(),
       ingest: z
         .object({
           // MM-63 (BE-11): the file-path fields ledger/.pages are REMOVED. The

@@ -273,6 +273,10 @@ function createAgentImprovementPass({ promptStore } = {}) {
       return result;
     }
 
+    // MM-89: the moment tier's call carries the agent-improvement slot text
+    // itself (not only its hash): the prompt-store's effective text travels
+    // with every moment call, so the transport input is the real prompt.
+    const momentPromptText = await promptStore.getEffectiveText(userId, 'agent-improvement');
     const promptHash = await promptStore.promptHash(userId, 'agent-improvement');
 
     const moments = momentsFromTurns(turns);
@@ -285,7 +289,7 @@ function createAgentImprovementPass({ promptStore } = {}) {
     // Phase 1: moment extraction (one call per moment).
     const candidates = [];
     for (const m of moments) {
-      const input = `MOMENT: ${m.note}\n\nEXCERPT\n${m.excerpt}`;
+      const input = `${momentPromptText}\n\nMOMENT: ${m.note}\n\nEXCERPT\n${m.excerpt}`;
       const { verdict } = await modelLayer.call('moment', { input, userId, promptHash });
       if (verdict && verdict.disabled) { result.reasons.push({ phase: 'moment', reason: verdict.reason || 'zero-llm-no-transport' }); continue; }
       if (verdict && verdict.skipped) { result.reasons.push({ phase: 'moment', reason: verdict.reason }); continue; }
@@ -303,7 +307,9 @@ function createAgentImprovementPass({ promptStore } = {}) {
 
     // Phase 2: baseline labelling (concrete/general per candidate).
     for (const c of candidates) {
-      const input = `LESSON: ${c.lesson}\n\nMOMENT:\n${c.quote}`;
+      // MM-89: the baseline tier's call carries the concrete/general rule
+      // (SUB_PASS_PROMPTS.baseline) with the call, not only in the module.
+      const input = `${SUB_PASS_PROMPTS.baseline}\n\nLESSON: ${c.lesson}\n\nMOMENT:\n${c.quote}`;
       const { verdict } = await modelLayer.call('baseline', { input, userId, promptHash });
       let label = parseBaselineAnswer(verdictText(verdict));
       if (!label) {
@@ -409,7 +415,9 @@ async function runDistillSubPass({ userId, lessons, modelLayer, promptHash }) {
     out.reason = 'no model layer'; return out;
   }
   if (inputLessons.length < 2) { out.reason = 'fewer than two lessons: nothing to fold'; return out; }
-  const input = `LESSONS\n${inputLessons.map((t, i) => `${i + 1}. ${t}`).join('\n')}`;
+  // MM-89: the distill tier's call carries the fold rule
+  // (SUB_PASS_PROMPTS.distill) with the call, not only in the module.
+  const input = `${SUB_PASS_PROMPTS.distill}\n\nLESSONS\n${inputLessons.map((t, i) => `${i + 1}. ${t}`).join('\n')}`;
   const { verdict } = await modelLayer.call('distill', { input, userId, promptHash });
   if (verdict && verdict.disabled) { out.reason = verdict.reason || 'zero-llm-no-transport'; return out; }
   if (verdict && verdict.skipped) { out.reason = verdict.reason; return out; }

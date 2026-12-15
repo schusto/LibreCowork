@@ -193,6 +193,14 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
       users = await ingestAdapter.listUserIds();
     }
 
+    // MM-89: the summary's meter is THIS RUN's meter. Reset at the start of
+    // every runPass so the reported byPhase/disabledCalls reflect the passes
+    // that ran now, not the process lifetime (the memo cache is untouched:
+    // replays stay free, they just report cacheHits for this run).
+    if (modelLayer && modelLayer.meter && typeof modelLayer.meter.resetRun === 'function') {
+      modelLayer.meter.resetRun();
+    }
+
     const summary = {
       users: [], proposals: 0, persisted: 0, failedRows: 0,
       conversationsProcessed: 0, reasons: [], errors: [],
@@ -321,7 +329,12 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
                 // Distill fold (design decision): fold only when the
                 // conversation produced >= 2 agent-improvement lessons.
                 if (passName === 'agentImprovement' && lessons.length >= 2 && distillRunner) {
-                  const ph = await promptStore.promptHash(uid, 'agent-improvement');
+                  // MM-89: the distill fold is keyed on the agent-improvement
+                  // prompt identity (same slot the moment tier memoises on):
+                  // the fold verdict rotates when that prompt is revised.
+                  let ph;
+                  try { ph = await promptStore.promptHash(uid, 'agent-improvement'); }
+                  catch (_) { ph = undefined; } // no identity: the pre-MM-89 key construction
                   const folded = await distillRunner({ userId: uid, lessons, modelLayer, promptHash: ph });
                   if (folded && Array.isArray(folded.lessons)) {
                     summary.reasons.push({ userId: uid, conv: cid, pass: passName, phase: 'distill', reason: folded.reason || 'distill-done' });

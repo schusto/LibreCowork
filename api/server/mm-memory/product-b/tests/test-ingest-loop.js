@@ -171,12 +171,13 @@ function stubTransport() {
   });
 
   await test('memoisation: re-running the same transcript costs zero additional calls', async () => {
-    const before = modelLayer.meter.snapshot().llmCalls;
+    // MM-89: the meter is PER RUN now (runPass resets it at the start), so
+    // the replay's cost is measured INSIDE the replay's own summary: zero
+    // llmCalls, both conversations served from the memo cache.
     // Reset pointers so the same transcripts are re-read, then re-run.
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     const summary2 = await loop.runPass({ userIds: [USER_A, USER_B] });
-    const after = modelLayer.meter.snapshot().llmCalls;
-    assert.strictEqual(after, before, 'no new LLM calls on replay');
+    assert.strictEqual(summary2.meter.llmCalls, 0, 'no new LLM calls on replay');
     assert.strictEqual(summary2.meter.cacheHits, 2, 'both conversations served from the memo cache');
     // Idempotent persistence: same deterministic row ids, no duplicates.
     const rowsA = await store.listRows(USER_A, {});
