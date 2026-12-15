@@ -44,7 +44,9 @@
 // Writes go through store.appendRow — the same append-only ledger discipline
 // as ingest-loop (contract v1 validated at the store boundary).
 
-const { _buildSeeAlso, pairKey, cooccurId, linkId, linkRejectId } = require('../core/see-also.js');
+// MM-108: _buildSeeAlso was never used in this file and does not exist in
+// core/see-also.js (it exports buildSeeAlso, no underscore). Removed.
+const { pairKey, cooccurId, linkId, linkRejectId } = require('../core/see-also.js');
 const { tokenize } = require('../core/search.js');
 
 // MM-99: minimum distinct shared significant tokens for the deterministic
@@ -55,6 +57,12 @@ const TOKEN_OVERLAP_MIN_RATIO = 0.3;
 // strength) and at most this many link rows appended per run.
 const LINKS_PER_SLUG_CAP = 8;
 const LINK_RUN_BUDGET = 500;
+// MM-108: corpus-frequency (IDF-style) noise filter. A token whose document
+// frequency exceeds noiseThreshold * slugCount carries no pair signal: it
+// occurs in so many signatures that sharing it proves nothing. The default
+// lives HERE and only here (the option below mirrors overlapMin's pattern);
+// config wiring: memory.mm.ingest.passes.linkGrowth.noiseThreshold.
+const NOISE_THRESHOLD = 0.02;
 
 function llmPassEnabled() {
   return process.env.MM_LINK_LLM_PASS === '1';
@@ -83,6 +91,7 @@ function createLinkGrowth({
   overlapMinRatio,
   perSlugCap,
   runBudget,
+  noiseThreshold,
 } = {}) {
   if (!store || typeof store.appendRow !== 'function' || typeof store.listRows !== 'function') {
     throw new Error('link-growth: a store with appendRow/listRows is required');
@@ -92,6 +101,8 @@ function createLinkGrowth({
   const minRatio = Number.isFinite(overlapMinRatio) ? overlapMinRatio : TOKEN_OVERLAP_MIN_RATIO;
   const slugCap = Number.isFinite(perSlugCap) ? perSlugCap : LINKS_PER_SLUG_CAP;
   const budget = Number.isFinite(runBudget) ? runBudget : LINK_RUN_BUDGET;
+  // MM-108: tunable, default is the module constant above (ONE definition).
+  const noiseT = Number.isFinite(noiseThreshold) ? noiseThreshold : NOISE_THRESHOLD;
   // MM-90: the judge's prompt comes from the prompt-store slot 'link-judge'
   // (the same per-user discipline as the ingestion passes). Without a store
   // the judge is not constructed: the LLM pass records a visible degradation
@@ -121,6 +132,7 @@ function createLinkGrowth({
         capped: 0,
         budgetSkipped: 0,
         replaySkipped: 0,
+        noisyTokens: 0,
         llm: false,
         degraded: null,
       },
@@ -224,6 +236,20 @@ function createLinkGrowth({
     }
 
     const slugs = [...sigBySlug.keys()].sort();
+    // MM-108: document frequency per token over the signature corpus. A
+    // token is NOISY when it occurs in more than noiseT * slugCount slugs:
+    // boilerplate vocabulary that survives in nearly every signature. The
+    // count of noisy tokens is reported in the summary (never silent).
+    const docFreq = new Map();
+    for (const sig of sigBySlug.values()) {
+      for (const t of sig.tokens) docFreq.set(t, (docFreq.get(t) || 0) + 1);
+    }
+    const noisy = new Set();
+    for (const [t, n] of docFreq) {
+      if (n > noiseT * sigBySlug.size) noisy.add(t);
+    }
+    summary.link.noisyTokens = noisy.size;
+
     const candidates = [];
     const borderline = []; // pairs with exactly one shared token (LLM-pass candidates)
     for (let i = 0; i < slugs.length; i++) {
@@ -234,7 +260,10 @@ function createLinkGrowth({
         if (!key || rejected.has(key) || existingLinks.has(key)) continue; // negative memory / already decided
         const tx = sigBySlug.get(x).tokens,
           ty = sigBySlug.get(y).tokens;
-        const shared = [...tx].filter((t) => ty.has(t)).sort();
+        // MM-108: shared counts only NON-NOISY tokens. Everything below
+        // (minShared gate, ratio, why, sort strength, borderline) sees the
+        // rare-token intersection only.
+        const shared = [...tx].filter((t) => ty.has(t) && !noisy.has(t)).sort();
         // MM-99: absolute AND relative floor. The ratio kills short
         // signatures that share incidental vocabulary with everything.
         const ratio = shared.length / Math.min(tx.size, ty.size);
@@ -407,4 +436,5 @@ module.exports = {
   TOKEN_OVERLAP_MIN_RATIO,
   LINKS_PER_SLUG_CAP,
   LINK_RUN_BUDGET,
+  NOISE_THRESHOLD,
 };

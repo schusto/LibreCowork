@@ -17,6 +17,12 @@
 //
 // Synthetic corpus: ~50 slugs sharing technical vocabulary (the
 // mm/ingest/pointer/container pattern) plus per-slug distinctive terms.
+// MM-108 note: on this 50-slug corpus the default noiseThreshold (0.02 =>
+// noisy iff docFreq > 1) marks EVERY shared token noisy, emptying the
+// candidate set. The tests inject noiseThreshold: 1.0 (nothing noisy) so
+// they keep testing the MM-99 bounds (threshold, cap, budget) on the
+// all-tokens behavior; the frequency filter itself is covered by
+// test-mm108-idf-filter.js on a purpose-built corpus.
 //
 // DATA SAFETY (binding): runs ONLY against the isolated database
 // mm_mm99_eval, dropped in teardown with the database list asserted
@@ -152,7 +158,7 @@ async function main() {
   });
 
   test('50 shared-vocabulary slugs: link count stays bounded, per-slug cap holds', async () => {
-    const g = linkGrowth.createLinkGrowth({ store });
+    const g = linkGrowth.createLinkGrowth({ store, noiseThreshold: 1.0 });
     const summary = await g.runPass({ userId: USER });
     console.log(`SUMMARY: ${JSON.stringify(summary.link)}`);
 
@@ -194,7 +200,7 @@ async function main() {
     // Fresh db state: a full corpus with a budget below the candidate count.
     await db.dropDatabase();
     for (let i = 0; i < 50; i++) await store.appendRow(USER, lessonRow(i));
-    const g = linkGrowth.createLinkGrowth({ store, runBudget: 5 });
+    const g = linkGrowth.createLinkGrowth({ store, runBudget: 5, noiseThreshold: 1.0 });
     const summary = await g.runPass({ userId: USER });
     console.log(`BUDGET SUMMARY: ${JSON.stringify(summary.link)}`);
     ok(

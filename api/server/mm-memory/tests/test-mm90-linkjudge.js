@@ -92,6 +92,11 @@ function lessonRow(over) {
 // gamma-notes (verified against core/search tokenize: the two signatures
 // intersect in exactly that one token): the deterministic pass skips the
 // pair, the LLM judge sees it.
+// MM-108 note: on this 2-slug corpus the default noiseThreshold (0.02)
+// marks every token noisy (docFreq 2 > 0.02 * 2), which would empty the
+// borderline set. The judge tests inject noiseThreshold: 1.0 (nothing
+// noisy) so the fixture keeps testing the JUDGE, not the frequency filter
+// (which test-mm108-idf-filter.js covers on its own corpus).
 function borderlineFixture() {
   return [
     lessonRow(),
@@ -229,7 +234,7 @@ test('judge runs: MM_LINK_LLM_PASS=1 + configured link tier => a real call, verd
       tiers: { linkJudgeModel: 'synthetic-link-model' },
       transport: t,
     });
-    const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore });
+    const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore, noiseThreshold: 1.0 });
     const out = await g.runPass({ userId: USER });
     eq(t.calls.length, 1, `the judge made exactly one transport call (got ${t.calls.length})`);
     eq(t.calls[0].tier, 'link', 'the call went through the link tier');
@@ -321,7 +326,7 @@ test('judge reject: approve=false persists a link_reject row', async () => {
       tiers: { linkJudgeModel: 'synthetic-link-model' },
       transport: t,
     });
-    const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore });
+    const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore, noiseThreshold: 1.0 });
     const out = await g.runPass({ userId: U2 });
     eq(t.calls.length, 1, 'one judge call for the reject fixture');
     eq(out.link.llm, true);
@@ -382,7 +387,7 @@ test('disabled path: no linkJudgeModel => zero transport calls, VISIBLE degradat
     };
     // Transport present but NO link tier configured: the zero-LLM default.
     const layer = modelMod.createModelLayer({ transport: t });
-    const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore });
+    const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore, noiseThreshold: 1.0 });
     const out = await g.runPass({ userId: U3 });
     eq(t.calls.length, 0, 'no linkJudgeModel configured => ZERO transport calls');
     ok(out.link.degraded, `degradation is VISIBLE in the summary: ${JSON.stringify(out.link)}`);
@@ -443,7 +448,9 @@ test('no injection: toggle on without a model layer => visible degradation, no t
         lesson: 'Theta notes capture the weekly sessions.',
       }),
     );
-    const g2 = linkGrowth.createLinkGrowth({ store: s });
+    // MM-108: noiseThreshold 1.0 so the borderline pair survives the
+    // frequency filter (2-slug corpus; same reason as the other fixtures).
+    const g2 = linkGrowth.createLinkGrowth({ store: s, noiseThreshold: 1.0 });
     const out2 = await g2.runPass({ userId: U4 });
     ok(out2.link.degraded, `degradation visible without injection: ${JSON.stringify(out2.link)}`);
     ok(
@@ -502,7 +509,7 @@ test('default off: toggle unset => zero calls, no degradation noise', async () =
       lesson: 'Kappa notes capture the weekly sessions.',
     }),
   );
-  const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore });
+  const g = linkGrowth.createLinkGrowth({ store: s, modelLayer: layer, promptStore, noiseThreshold: 1.0 });
   const out = await g.runPass({ userId: U5 });
   eq(t.calls.length, 0, 'toggle unset => zero transport calls (structurally inert)');
   eq(out.link.llm, false, 'summary reports the llm pass off');

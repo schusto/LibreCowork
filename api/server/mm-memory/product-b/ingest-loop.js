@@ -266,8 +266,28 @@ function createIngestionLoop({
   // MM-90: the LLM judge reads its prompt from the 'link-judge' prompt-store
   // slot, so the loop passes its prompt store through. Without one the judge
   // degrades VISIBLY (summary.link.degraded), never silently.
-  const ensureLinkGrowth = () =>
-    linkGrowthPass || createLinkGrowth({ store, modelLayer, promptStore });
+  // MM-108: optional tunables for the link pass, read from
+  // memory.mm.ingest.passes.linkGrowth (object form; the boolean toggle
+  // above still works: a boolean is not an object, so the tunables stay
+  // at their module defaults). The DEFAULT lives in link-growth.js only.
+  const ensureLinkGrowth = () => {
+    if (linkGrowthPass) return linkGrowthPass;
+    const lgCfg = passesCfg.linkGrowth;
+    const tunables =
+      lgCfg && typeof lgCfg === 'object' && !Array.isArray(lgCfg) ? lgCfg : {};
+    return createLinkGrowth({
+      store,
+      modelLayer,
+      promptStore,
+      ...(Number.isFinite(tunables.noiseThreshold) ? { noiseThreshold: tunables.noiseThreshold } : {}),
+      ...(Number.isFinite(tunables.overlapMin) ? { overlapMin: tunables.overlapMin } : {}),
+      ...(Number.isFinite(tunables.overlapMinRatio)
+        ? { overlapMinRatio: tunables.overlapMinRatio }
+        : {}),
+      ...(Number.isFinite(tunables.perSlugCap) ? { perSlugCap: tunables.perSlugCap } : {}),
+      ...(Number.isFinite(tunables.runBudget) ? { runBudget: tunables.runBudget } : {}),
+    });
+  };
 
   // MM-67 (BE-13): the nightly alias/subject-cluster merge sub-pass (the
   // person-alias pattern). Deterministic (zero-LLM: exact normalized subject
