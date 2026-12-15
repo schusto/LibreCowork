@@ -387,6 +387,11 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         }
 
         const processedConvs = new Set();
+        // MM-104 (D8): conversations whose COMBINED call failed after the one
+        // retry. The pointer must NOT advance for them (the next nightly
+        // re-reads at combined price), and no later pass (agentImprovement,
+        // which still runs alongside combined per D3) may advance it either.
+        const combinedBlocked = new Set();
 
         // ── MM-104 (D1-D8): the combined extraction+personal call ─────────
         // Runs ONLY when both passes are effective (D3). ONE call per
@@ -425,6 +430,7 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
               // re-reads at combined price).
               if (verdict.reason === 'combined-call-failed') {
                 summary.errors.push({ userId: uid, conv: cid, pass: 'combined', error: verdict.reason_detail || 'combined call failed after one retry' });
+                combinedBlocked.add(cid);
               } else {
                 summary.reasons.push({ userId: uid, conv: cid, pass: 'combined', reason: verdict.reason || 'zero-llm-no-transport' });
                 processedConvs.add(cid);
@@ -521,12 +527,21 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
         // Same persistence path as extraction (proposalToRow + appendRow),
         // same pointer discipline: a conversation is fully processed only
         // when every enabled pass over it succeeded.
-        // MM-104 (D3/D4): the separate passes never run for a conversation
-        // the combined path covered: no fallback when combinedModel is
-        // unconfigured, and personalLearning is not double-spent.
-        if ((userPassEnabled.agentImprovement || userPassEnabled.personalLearning) && !userPassEnabled.combined) {
+        // MM-104 (D3): agentImprovement is NOT in the combined merge, so it
+        // STILL runs when the combined path is active. Only personalLearning
+        // is replaced by the combined call (it would otherwise be double-
+        // spent). D4: with combinedModel unconfigured there is no fallback,
+        // so personalLearning is suppressed for a combined-covered conversation
+        // (the combined verdict degrades visibly instead).
+        if (userPassEnabled.agentImprovement || (userPassEnabled.personalLearning && !userPassEnabled.combined)) {
           for (const [cid, convTurns] of byConv) {
+            // MM-104 (D8): a conversation whose combined call failed is blocked;
+            // the pointer must not advance, so no pass runs over it this run.
+            if (combinedBlocked.has(cid)) continue;
             for (const passName of ['agentImprovement', 'personalLearning']) {
+              // MM-104: personalLearning is carried by the combined call when
+              // combined is active; running it separately would double-spend.
+              if (passName === 'personalLearning' && userPassEnabled.combined) continue;
               if (!userPassEnabled[passName]) continue; // recorded once in summary.passes above
               const pass = passName === 'agentImprovement' ? agentImprovementPass : personalLearningPass;
               try {
@@ -578,7 +593,10 @@ function createIngestionLoop({ store, modelLayer, ingestAdapter, config, promptS
           }
         }
 
-        // Pointers: ONLY fully-processed conversations.
+        // Pointers: ONLY fully-processed conversations. MM-104 (D8): a
+        // combined-failed conversation is never advanced, even if a later
+        // pass added it to processedConvs.
+        for (const cid of combinedBlocked) processedConvs.delete(cid);
         if (processedConvs.size) {
           const processedTurns = turns.filter((t) => processedConvs.has(t.conversationId));
           await ingestAdapter.advancePointers(uid, processedTurns);
