@@ -106,7 +106,12 @@ const SUB_PASS_PROMPTS = Object.freeze({ distill: DISTILL_PROMPT, baseline: BASE
 
 // ── deterministic helpers (pure; exported for tests) ────────────────────────
 
-function clean(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+// MM-107: NFC-normalize here, at the shared helper. Transcripts may store
+// decomposed forms (NFD: 'a' + U+0308) while the model re-emits precomposed
+// (NFC: U+00E4); every consumer of clean() (quote gate, excerpt shaping,
+// lesson shaping, transcript shaping) is safe under NFC, the canonical
+// display form. One normalization point beats patching each gate.
+function clean(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().normalize('NFC'); }
 
 function isToolOutput(text) {
   const t = String(text || '').trimStart();
