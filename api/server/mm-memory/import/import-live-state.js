@@ -65,12 +65,14 @@ function toRfc3339(v) {
   return undefined;
 }
 
-/** Kinds the contract schema accepts (ledger-row.schema.json bookkeepingRow). */
+/** Kinds the contract schema accepts (ledger-row.schema.json bookkeepingRow).
+ *  MM-67 added 'alias' + 'alias_revoke' to the contract; they are legal now. */
 const CONTRACT_KINDS = new Set([
   'supersede', 'cooccur', 'link', 'link_reject', 'fact_reject', 'link_invalidate', 'status-decision',
+  'alias', 'alias_revoke',
 ]);
-/** Live kinds with no contract equivalent yet (C1 follow-up: formalize 'alias'). */
-const NON_CONTRACT_KINDS = new Set(['alias']);
+/** Live kinds with no contract equivalent yet (none known; kept as a guard). */
+const NON_CONTRACT_KINDS = new Set();
 
 /** True when a live row is a lesson row (no kind, has lesson). */
 function isLessonRow(row) {
@@ -82,7 +84,7 @@ function toLedgerRow(row) {
   if (!row || !row.id) return null;
   if (row.kind) {
     // typed bookkeeping row
-    if (!CONTRACT_KINDS.has(row.kind)) return null; // e.g. 'alias' — not in contract v1
+    if (!CONTRACT_KINDS.has(row.kind)) return null; // kind not in contract v1 (alias IS legal since MM-67)
     const out = { id: row.id, kind: row.kind, date: row.date };
     for (const k of ['a', 'an', 'b', 'bn', 'n', 'conv', 'why', 'from', 'to', 'slug', 'source', 'old', 'new', 'reason']) {
       if (row[k] !== undefined) out[k] = row[k];
