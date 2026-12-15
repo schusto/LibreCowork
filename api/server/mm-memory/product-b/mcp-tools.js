@@ -90,6 +90,12 @@ function rowToDoc(row) {
 function createMcpTools(opts) {
   const options = opts || {};
   const store = options.store;
+  // MM-68 follow-up (Erik 2026-12-15): searchConfig.legWeights (the RRF fusion
+  // leg weights) from the route's yaml memory.mm.search.legWeights. Optional;
+  // absent => the env/default equal weights apply (the default policy).
+  const searchWeights = options.searchConfig && options.searchConfig.legWeights
+    ? options.searchConfig.legWeights
+    : undefined;
   if (!store || typeof store.listRows !== "function" || typeof store.listPages !== "function") {
     throw new Error("mcp-tools: a store (product-b store.js createStore) is required");
   }
@@ -249,6 +255,8 @@ function createMcpTools(opts) {
         return (Array.isArray(raw) ? raw : []).filter((h) => h && documents[h.id]);
       };
     }
+    // MM-68 follow-up (Erik 2026-12-15): forward the configured leg weights.
+    if (searchWeights) deps.weights = searchWeights;
     const result = await hybridSearch(request, deps);
     // MM-68 (BE-14): observable degradation state. The semantic leg is ON
     // only when an adapter was injected AND it contributed at least one hit
@@ -918,9 +926,11 @@ function toolSchemas() {
 // confirm/reject/correct (400 validation, 404 not found). userId stays
 // session-injected; the attestation discipline is unchanged (a refile carries
 // no quote obligation: the move preserves the row's own attestation state).
-function createResolveTools({ store, vectorSearch, embedder }) {
+function createResolveTools({ store, vectorSearch, embedder, searchConfig }) {
   // MM-68 (BE-14): both optional injections pass through to createMcpTools.
-  const base = createMcpTools({ store, vectorSearch, embedder });
+  // MM-68 follow-up (Erik 2026-12-15): searchConfig (legWeights) threads
+  // through so the route's yaml memory.mm.search.legWeights reach fusion.
+  const base = createMcpTools({ store, vectorSearch, embedder, searchConfig });
 
   async function resolveAssumption(args) {
     const a = args || {};

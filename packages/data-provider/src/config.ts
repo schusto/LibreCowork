@@ -4389,6 +4389,20 @@ export const memorySchema = z.object({
           enabled: z.boolean().optional().default(true),
         })
         .optional(),
+      // MM-68 follow-up (Erik 2026-12-15): search leg weights. The RRF fusion
+      // weights for the semantic and keyword legs. Equal weights are the default
+      // policy (Erik 2026-12-15: "We start with equal weights"); set explicitly
+      // here so the policy is config-reachable, not just an env-JSON default.
+      search: z
+        .object({
+          legWeights: z
+            .object({
+              semantic: z.number().nonnegative().optional(),
+              keyword: z.number().nonnegative().optional(),
+            })
+            .optional(),
+        })
+        .optional(),
     })
     .optional(),
   validKeys: z.array(z.string()).optional(),

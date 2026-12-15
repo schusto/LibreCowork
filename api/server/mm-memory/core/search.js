@@ -286,7 +286,15 @@ async function hybridSearch(request, deps = {}) {
       sources: d.rowSources, // set by the product from the lesson row, not the page
     });
   };
-  const fused = fuse(semantic, keyword, { k: cfg.rrfK, rowWeight });
+  // MM-68 follow-up (Erik 2026-12-15): leg weights are config-reachable. The
+  // route (yaml memory.mm.search.legWeights) or an injected deps.weights
+  // override the env/default legWeights; fuse() merges them over cfg.legWeights.
+  // Equal weights {semantic:1, keyword:1} remain the default policy.
+  const fused = fuse(semantic, keyword, {
+    k: cfg.rrfK,
+    rowWeight,
+    weights: deps.weights || undefined,
+  });
 
   // Superseded handling (contract §5.4 invariant): superseded rows are
   // excluded from the main list unless include_superseded, and instead

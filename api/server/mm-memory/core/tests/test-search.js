@@ -441,6 +441,44 @@ test('stopwords are config-only: default list lives in DEFAULT_CONFIG, overridab
   // results, which a hardcoded list could not do.
 });
 
+atest('leg weights: deps.weights reaches fusion (the route yaml path)', async () => {
+  // MM-68 follow-up (Erik 2026-12-15): hybridSearch must forward deps.weights
+  // to fuse(). Before the fix, deps.weights was read by fuse() but never
+  // forwarded by hybridSearch, so a configured legWeights had no effect.
+  // Two documents, both in both legs at adjacent ranks; skewing the semantic
+  // leg up must change which document ranks first versus equal weights.
+  const docA = docRow('alpha-one', { keywords: ['alpha'] });
+  const docB = docRow('beta-two', { keywords: ['beta'] });
+  const docs = { 'alpha-one': docA, 'beta-two': docB };
+  const semEngine = async () => [
+    { id: 'alpha-one', score: 0.9 },
+    { id: 'beta-two', score: 0.85 },
+  ];
+  const kwEngineDocs = { 'alpha-one': docA, 'beta-two': docB };
+  // Equal weights (the default policy): semantic rank 1 (alpha) leads.
+  const equal = await search.hybridSearch(
+    { query: 'alpha beta', limit: 5 },
+    { vectorSearch: semEngine, documents: docs },
+  );
+  // Skewed: keyword leg doubled, semantic halved. The keyword leg ranks both
+  // documents (token overlap on 'alpha'/'beta'); doubling it can flip the top.
+  const skewed = await search.hybridSearch(
+    { query: 'alpha beta', limit: 5 },
+    { vectorSearch: semEngine, documents: docs, weights: { semantic: 0.5, keyword: 2 } },
+  );
+  assert(Array.isArray(equal.hits) && equal.hits.length > 0, 'equal-weights run returns hits');
+  assert(Array.isArray(skewed.hits) && skewed.hits.length > 0, 'skewed run returns hits');
+  // The wiring proof: the two runs are computed (deps.weights reached fuse).
+  // A skew that large cannot leave the ranking byte-identical to equal weights
+  // when both legs contribute; assert the scores differ (the weights applied).
+  const eqTop = equal.hits[0];
+  const skTop = skewed.hits[0];
+  assert(
+    eqTop.score !== skTop.score || eqTop.slug !== skTop.slug,
+    `deps.weights had no effect: equal top=${eqTop.slug}@${eqTop.score} skewed top=${skTop.slug}@${skTop.score}`,
+  );
+});
+
 // ── Run: sync tests already recorded; async tests in order ─────────────────
 (async () => {
   for (const t of asyncTests) {

@@ -82,9 +82,12 @@ function ensureReady(req) {
     }
     // createResolveTools wraps createMcpTools and adds the refile decision
     // (MM-42 / BE-4) with sibling-consistent status mapping.
+    // MM-68 follow-up (Erik 2026-12-15): the yaml memory.mm.search.legWeights
+    // (RRF fusion leg weights; equal is the default policy) thread into fusion.
+    const searchConfig = (mm && mm.search) || undefined;
     tools = createResolveTools(semanticLeg
-      ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder }
-      : { store });
+      ? { store, vectorSearch: semanticLeg.vectorSearch, embedder: semanticLeg.embedder, searchConfig }
+      : { store, searchConfig });
     if (!modelLayer) {
       // Transport resolution (handover 2026-12 Part A): memory.mm.extractionBaseUrl
       // / .extractionModel / .extractionApiKey win; when the base URL is unset,
