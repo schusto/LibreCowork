@@ -18,42 +18,44 @@
 // Nothing in mcp/memory/ is modified by this card.
 'use strict';
 
-const LOG_COLLECTION = "mm_coexistence_log";
+const LOG_COLLECTION = 'mm_coexistence_log';
 
 // Write methods a Mongo-collection-shaped object can carry. The guard copies
 // exactly these and wraps them; reads are never wrapped.
 const WRITE_METHODS = [
-  "insertOne", "insertMany",
-  "updateOne", "updateMany",
-  "deleteOne", "deleteMany",
-  "replaceOne", "bulkWrite",
+  'insertOne',
+  'insertMany',
+  'updateOne',
+  'updateMany',
+  'deleteOne',
+  'deleteMany',
+  'replaceOne',
+  'bulkWrite',
 ];
 
 // Read methods pass through untouched (upstream stays readable).
-const READ_METHODS = [
-  "findOne", "find", "countDocuments", "estimatedDocumentCount", "aggregate",
-];
+const _READ_METHODS = ['findOne', 'find', 'countDocuments', 'estimatedDocumentCount', 'aggregate'];
 
 function mmActiveError(site, frozenAt) {
   const err = new Error(
-    `MM_ACTIVE: upstream memory writes are frozen (${site || "upstream"}); ` +
-    `MM store is the source of truth since ${new Date(frozenAt).toISOString()}. ` +
-    `Upstream reads remain allowed.`,
+    `MM_ACTIVE: upstream memory writes are frozen (${site || 'upstream'}); ` +
+      `MM store is the source of truth since ${new Date(frozenAt).toISOString()}. ` +
+      `Upstream reads remain allowed.`,
   );
-  err.code = "MM_ACTIVE";
+  err.code = 'MM_ACTIVE';
   err.frozenAt = frozenAt;
   return err;
 }
 
 function dualWriteError(hits) {
   const detail = hits
-    .map((h) => `${h.site || "unknown site"} @ ${new Date(h.at).toISOString()}`)
-    .join("; ");
+    .map((h) => `${h.site || 'unknown site'} @ ${new Date(h.at).toISOString()}`)
+    .join('; ');
   const err = new Error(
     `MM_ACTIVE: dual-write detected — two active memory systems is the ` +
-    `forbidden state. Upstream write activity newer than the freeze: ${detail}.`,
+      `forbidden state. Upstream write activity newer than the freeze: ${detail}.`,
   );
-  err.code = "MM_ACTIVE";
+  err.code = 'MM_ACTIVE';
   return err;
 }
 
@@ -82,7 +84,7 @@ function createCoexistenceSwitch(opts) {
   // (assertNotFrozen/wrapUpstreamWriter/assertNoDualWrite) without the audit
   // log; the startup dual-write check runs before any store connection exists.
   if (!options.mmStore && !options.allowNoStore) {
-    throw new Error("coexistence: mmStore is required");
+    throw new Error('coexistence: mmStore is required');
   }
 
   const now = config.now || (() => new Date());
@@ -94,7 +96,7 @@ function createCoexistenceSwitch(opts) {
   // re-enable never erases the freeze history.
   let mmEnabled = config.mmEnabled === true;
   let frozenAt = mmEnabled ? now() : null;
-  let logReady = false;
+  let _logReady = false;
 
   // MM-85: outcome of the LAST assertNoDualWrite() probe, surfaced read-only
   // via readCoexistenceState().dualWrite. Honest by construction: checked
@@ -122,8 +124,8 @@ function createCoexistenceSwitch(opts) {
     auditDb = options.mongoClient.db(options.dbName);
   } else if (!options.allowNoStore) {
     throw new Error(
-      "coexistence: the audit log needs an explicit db handle — " +
-      "pass dbRef (client.db(store.dbName)) or mongoClient + dbName",
+      'coexistence: the audit log needs an explicit db handle — ' +
+        'pass dbRef (client.db(store.dbName)) or mongoClient + dbName',
     );
   }
 
@@ -136,7 +138,7 @@ function createCoexistenceSwitch(opts) {
     if (meta && meta.by) entry.by = String(meta.by);
     const col = auditCollection();
     await col.insertOne(entry);
-    logReady = true;
+    _logReady = true;
     return entry;
   }
 
@@ -185,8 +187,9 @@ function createCoexistenceSwitch(opts) {
    * While frozen, every call throws MM_ACTIVE before fn is invoked.
    */
   function wrapUpstreamWriter(fn, meta) {
-    if (typeof fn !== "function") throw new Error("coexistence: wrapUpstreamWriter needs a function");
-    const site = (meta && meta.site) || "upstream-write";
+    if (typeof fn !== 'function')
+      throw new Error('coexistence: wrapUpstreamWriter needs a function');
+    const site = (meta && meta.site) || 'upstream-write';
     return async function guardedUpstreamWrite(...args) {
       assertNotFrozen(site);
       return fn.apply(this, args);
@@ -198,7 +201,8 @@ function createCoexistenceSwitch(opts) {
    * and so call sites read uniformly. Always passes through.
    */
   function wrapUpstreamReader(fn) {
-    if (typeof fn !== "function") throw new Error("coexistence: wrapUpstreamReader needs a function");
+    if (typeof fn !== 'function')
+      throw new Error('coexistence: wrapUpstreamReader needs a function');
     return async function guardedUpstreamRead(...args) {
       return fn.apply(this, args);
     };
@@ -218,12 +222,12 @@ function createCoexistenceSwitch(opts) {
    * the helper never guesses by name).
    */
   function guardMongoCollectionWrite(collection, meta) {
-    if (!collection || typeof collection !== "object") {
-      throw new Error("coexistence: guardMongoCollectionWrite needs a collection object");
+    if (!collection || typeof collection !== 'object') {
+      throw new Error('coexistence: guardMongoCollectionWrite needs a collection object');
     }
-    const name = (meta && meta.collectionName) || collection.collectionName || "unknown";
+    const name = (meta && meta.collectionName) || collection.collectionName || 'unknown';
     const site = (meta && meta.site) || `mongo:${name}`;
-    const guard = meta && typeof meta.guard === "function" ? meta.guard : null;
+    const guard = meta && typeof meta.guard === 'function' ? meta.guard : null;
     if (guard && !guard(name)) return collection; // not an upstream write target
     // Driver collections expose their methods on the PROTOTYPE, not as own
     // properties — enumerate the prototype chain, not Object.keys().
@@ -232,11 +236,18 @@ function createCoexistenceSwitch(opts) {
     let proto = collection;
     while (proto && proto !== Object.prototype) {
       for (const key of Object.getOwnPropertyNames(proto)) {
-        if (seen.has(key) || key === "constructor") continue;
+        if (seen.has(key) || key === 'constructor') continue;
         seen.add(key);
         let value;
-        try { value = collection[key]; } catch (_) { continue; } // driver getters
-        if (typeof value !== "function") { guarded[key] = value; continue; }
+        try {
+          value = collection[key];
+        } catch (_) {
+          continue;
+        } // driver getters
+        if (typeof value !== 'function') {
+          guarded[key] = value;
+          continue;
+        }
         if (WRITE_METHODS.includes(key)) {
           guarded[key] = async function guardedCollectionWrite(...args) {
             assertNotFrozen(site);
@@ -301,7 +312,7 @@ function createCoexistenceSwitch(opts) {
 
   /** Inject/replace the write probe after construction (tests, wiring). */
   function setWriteProbe(fn) {
-    writeProbe = typeof fn === "function" ? fn : null;
+    writeProbe = typeof fn === 'function' ? fn : null;
   }
 
   /** Audit-log history (read side of the flip trail). */
