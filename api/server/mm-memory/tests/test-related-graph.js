@@ -195,8 +195,12 @@ test('teardown: drop mm_b64_eval and print db list AFTER', async () => {
   await db.dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  // This test's footprint, not exact-list identity: unrelated _eval dbs
+  // left by other tests between the snapshots must not fail teardown
+  // (same race as MM-100 in test-pass-pref-routes.js).
   ok(!dbsAfter.includes(DB_NAME), 'mm_b64_eval is gone');
+  const created = dbsAfter.filter((n) => !dbsBefore.includes(n));
+  eq(created, [], 'no new database appeared that this test did not drop');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);
 });

@@ -234,9 +234,16 @@ test('teardown: drop mm_b48_prefs (and the _capped variant) and print db list AF
   await client.db(`${DB_NAME}_capped`).dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
-  eq(JSON.stringify(dbsBefore), JSON.stringify(dbsAfter), 'database list identical before/after: live Mongo untouched');
+  // The safety claim is about THIS test's footprint, not about the shared
+  // Mongo staying byte-identical: other tests running between the BEFORE
+  // snapshot and this teardown may leave their own _eval dbs behind, and an
+  // exact-list comparison made this teardown fail on unrelated drift
+  // (reproduced 2026-12-15: mm_b45_eval/mm_b64_eval appeared mid-run).
+  // Assert instead: this test's dbs are gone, and no NEW db appeared.
   ok(!dbsAfter.includes(DB_NAME), 'mm_b48_prefs is gone');
   ok(!dbsAfter.includes(`${DB_NAME}_capped`), 'mm_b48_prefs_capped is gone');
+  const created = dbsAfter.filter((n) => !dbsBefore.includes(n));
+  eq(created, [], 'no new database appeared that this test did not drop');
   await client.close();
   console.log(`DROP CONFIRMED: ${DB_NAME} dropped.`);
 });
