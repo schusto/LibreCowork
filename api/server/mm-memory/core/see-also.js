@@ -99,4 +99,45 @@ function buildSeeAlso(ledgerRows) {
   return map;
 }
 
-module.exports = { buildSeeAlso, pairKey, cooccurId, linkId, linkRejectId };
+/**
+ * mergeSeeAlso(existingPage, derivedLinks, slug) -> merged see_also[]
+ *
+ * The ONE merge used by every publish path (MM-81): republishPage
+ * (product-b/mcp-tools.js) and the rebuild's republish loop
+ * (product-b/rebuild.js) both call this, so a projection produced by either
+ * path is byte-identical for the same ledger state. Semantics (extracted
+ * verbatim from republishPage, MM-65/BE-12):
+ *   - explicit non-related/cooccur entries (wiki-parsed: supersedes,
+ *     superseded_by, ...) are kept as-is;
+ *   - explicit related/cooccur entries are kept ONLY when they point at
+ *     another page (l.to && l.to !== slug) - a self-edge is never projected;
+ *   - ledger-derived entries come last and never clobber an explicit copy:
+ *     on a (type,to) collision the explicit entry wins (added first);
+ *   - the merged list is sorted by type then to (localeCompare), so output
+ *     order is deterministic, not insertion order.
+ *
+ * Pure and deterministic; stdlib-only (core discipline).
+ */
+function mergeSeeAlso(existingPage, derivedLinks, slug) {
+  const existing = (existingPage && existingPage.see_also) || [];
+  const derived = Array.isArray(derivedLinks) ? derivedLinks : [];
+  const explicit = existing.filter(
+    (l) => l && l.type !== 'related' && l.type !== 'cooccur',
+  );
+  const explicitRel = existing.filter(
+    (l) => l && (l.type === 'related' || l.type === 'cooccur') && l.to && l.to !== slug,
+  );
+  const seenKeys = new Set();
+  const links = [];
+  for (const l of explicit.concat(explicitRel, derived)) {
+    const key = `${l.type}|${l.to}`;
+    if (seenKeys.has(key)) continue; // explicit wins (added first)
+    seenKeys.add(key);
+    links.push(l);
+  }
+  links.sort((x, y) =>
+    String(x.type).localeCompare(String(y.type)) || String(x.to).localeCompare(String(y.to)));
+  return links;
+}
+
+module.exports = { buildSeeAlso, mergeSeeAlso, pairKey, cooccurId, linkId, linkRejectId };

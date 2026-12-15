@@ -26,7 +26,7 @@
 
 const path = require("path");
 const { hybridSearch } = require(path.resolve(__dirname, "..", "core", "search.js"));
-const { buildSeeAlso } = require(path.resolve(__dirname, "..", "core", "see-also.js")); // MM-65 (BE-12)
+const { buildSeeAlso, mergeSeeAlso } = require(path.resolve(__dirname, "..", "core", "see-also.js")); // MM-65 (BE-12), MM-81
 const { resolveSlug, aliasMap } = require(path.resolve(__dirname, "..", "core", "alias.js")); // MM-67 (BE-13)
 const lifecycle = require(path.resolve(__dirname, "..", "core", "lifecycle.js"));
 
@@ -661,22 +661,10 @@ function createMcpTools(opts) {
     const derived = canon !== slug
       ? (buildSeeAlso(allRows)[canon] || []).filter((e) => e && e.to !== slug)
       : (buildSeeAlso(allRows)[slug] || []);
-    const explicit = ((existing && existing.see_also) || []).filter(
-      (l) => l && l.type !== "related" && l.type !== "cooccur",
-    );
-    const explicitRel = ((existing && existing.see_also) || []).filter(
-      (l) => l && (l.type === "related" || l.type === "cooccur") && l.to && l.to !== slug,
-    );
-    const seenKeys = new Set();
-    const links = [];
-    for (const l of explicit.concat(explicitRel, derived)) {
-      const key = `${l.type}|${l.to}`;
-      if (seenKeys.has(key)) continue; // explicit wins (added first)
-      seenKeys.add(key);
-      links.push(l);
-    }
-    links.sort((x, y) =>
-      String(x.type).localeCompare(String(y.type)) || String(x.to).localeCompare(String(y.to)));
+    // MM-81: the merge itself lives in core/see-also.js (mergeSeeAlso) and is
+    // shared with the rebuild's republish loop, so both paths produce
+    // byte-identical projections for the same ledger state.
+    const links = mergeSeeAlso(existing, derived, slug);
     // One stamp per republish: top-level and front_matter mirror agree.
     const page_updated = new Date().toISOString();
     const page = {

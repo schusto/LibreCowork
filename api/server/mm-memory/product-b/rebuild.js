@@ -386,20 +386,17 @@ function createRebuild(deps = {}) {
         try {
           const pages = await store.listPages(uid, {});
           // republishPage lives inside createMcpTools' closure and the rebuild
-          // cannot reach it; the projection is deterministic buildSeeAlso over
-          // the ledger (the same derivation republishPage uses), so write it
-          // straight onto each page. Explicit (non-related/cooccur) entries
-          // win on collisions, mirroring republishPage's merge order.
-          const { buildSeeAlso } = require('../core/see-also.js');
+          // cannot reach it; MM-81: both paths now share ONE merge function
+          // (core/see-also.js mergeSeeAlso, extracted from republishPage), so
+          // the projection written here is byte-identical to the one a
+          // resolve-driven republish produces for the same ledger state.
+          const { buildSeeAlso, mergeSeeAlso } = require('../core/see-also.js');
           const rows = await store.listRows(uid, {});
           const derived = buildSeeAlso(rows);
           for (const p of pages) {
             try {
-              const links = derived[p.slug] || [];
-              const explicit = (p.see_also || []).filter(
-                (l) => l && l.type !== 'related' && l.type !== 'cooccur',
-              );
-              await store.upsertPage(uid, { ...p, see_also: [...explicit, ...links] });
+              const links = mergeSeeAlso(p, derived[p.slug] || [], p.slug);
+              await store.upsertPage(uid, { ...p, see_also: links });
               summary.republished.ok++;
             } catch (e) { summary.republished.failed.push({ slug: p.slug, error: e.message }); }
           }
