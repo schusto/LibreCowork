@@ -4,3 +4,4 @@ Record only what the user states about themselves; never infer identity traits f
 Write each statement as one short sentence in neutral wording, keeping the user's own meaning intact.
 Skip ephemeral states such as today's mood or one-off situational details.
 When the transcript holds no self-describing statement, return an empty list.
+Output only a JSON object of the form {"proposals": [...]}. Each item: {"statement": "<complete sentence, readable cold>", "quote": "<verbatim fragment of one user turn, 15 to 200 characters>", "subject": "<short durable noun phrase naming what the fact is about>", "scope": "person"|"context", "context_note": "<what makes this true / when it could change, or empty>"}. When nothing qualifies, output {"proposals": []}.

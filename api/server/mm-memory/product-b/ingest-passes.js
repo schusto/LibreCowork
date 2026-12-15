@@ -82,17 +82,21 @@ const BASELINE_PROMPT = [
 // 'personal-learning' text is the PRIMARY prompt (MM-38); these gates travel
 // with the module as mechanics: the live person prompt's quote/subject/
 // persistence rules, de-personalized.
+// MM-100: ONE output contract. The transport (transport.js extractJson)
+// parses only a {"proposals": [...]} object; the prompt-store seed text
+// (prompts/personal-learning.txt) states the same envelope, so the pass and
+// the store can never disagree. This constant keeps only the per-item rules
+// and the persistence gates, and repeats the envelope once, explicitly.
 const PERSONAL_OUTPUT_SHAPE = [
-  'For each statement return: {"statement": "<complete sentence, readable cold>", "quote": "<verbatim fragment of one user turn, 15 to 200 characters>", "subject": "<short durable noun phrase naming what the fact is about>", "scope": "person"|"context", "context_note": "<what makes this true / when it could change, or empty>"}',
+  'Output only a JSON object of the form {"proposals": [...]}, never a bare array.',
+  'Each item: {"statement": "<complete sentence, readable cold>", "quote": "<verbatim fragment of one user turn, 15 to 200 characters>", "subject": "<short durable noun phrase naming what the fact is about>", "scope": "person"|"context", "context_note": "<what makes this true / when it could change, or empty>"}',
   '',
   'Rules:',
   '- Quote the USER verbatim; a fact the assistant inferred is not a statement.',
   '- Readable cold: the entry is read weeks later without the conversation; no dangling references.',
   '- The persistence test: could this still be true in two weeks? If not, it is not an entry.',
   '- Ongoing task status is not knowledge; never store it.',
-  '- When nothing qualifies, return an empty list. That is a correct result, not a failure.',
-  '',
-  'Output only a JSON array, or `[]`.',
+  '- When nothing qualifies, output {"proposals": []}. That is a correct result, not a failure.',
 ].join('\n');
 
 const SUB_PASS_PROMPTS = Object.freeze({ distill: DISTILL_PROMPT, baseline: BASELINE_PROMPT });
