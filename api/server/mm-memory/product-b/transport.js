@@ -71,13 +71,25 @@ function createExtractionTransport(opts = {}) {
       return disabled('unparseable model output (no proposals JSON)');
     }
 
+    // MM-98: two proposal shapes travel through this transport. Extraction
+    // emits { lesson, ... }; the personal-learning pass's prompt
+    // (PERSONAL_OUTPUT_SHAPE) emits { statement, ... } with no lesson. The
+    // filter accepts either; statement/subject pass through ADDITIVELY when
+    // present, so the extraction pass (which ignores them) is unchanged.
     const proposals = parsed.proposals
-      .filter((p) => p && typeof p === 'object' && typeof p.lesson === 'string' && p.lesson.trim())
+      .filter((p) => p && typeof p === 'object'
+        && ((typeof p.lesson === 'string' && p.lesson.trim())
+          || (typeof p.statement === 'string' && p.statement.trim())))
       .map((p) => {
-        const out = { lesson: p.lesson.trim(), verification_status: 'unverified' };
+        const out = {
+          lesson: (typeof p.lesson === 'string' && p.lesson.trim()) ? p.lesson.trim() : p.statement.trim(),
+          verification_status: 'unverified',
+        };
         if (typeof p.quote === 'string' && p.quote) out.quote = p.quote;
         if (typeof p.kind === 'string') out.kind = p.kind;
         if (typeof p.scope === 'string') out.scope = p.scope;
+        if (typeof p.statement === 'string') out.statement = p.statement;
+        if (typeof p.subject === 'string') out.subject = p.subject;
         return out;
       });
 
