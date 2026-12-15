@@ -564,6 +564,13 @@ router.get('/digest', ...authed, async (req, res) => {
 router.get('/cost', ...authed, async (req, res) => {
   try {
     ensureReady(req);
+    // Admin-only: the meter snapshot is GLOBAL (byUser buckets for every
+    // user). Exposing it to any authenticated user leaks cross-user token
+    // spend. Same gate as /rebuild and /ingest/run.
+    const isAdmin = !!(req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN')));
+    if (!isAdmin) {
+      return res.status(403).json({ error: 'cost meter is admin-only' });
+    }
     const snapshot = modelLayer.meter.snapshot();
     res.json({
       meter: snapshot,
