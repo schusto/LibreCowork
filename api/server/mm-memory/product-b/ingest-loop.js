@@ -349,10 +349,31 @@ function createIngestionLoop({
       persisted: 0,
       failedRows: 0,
       conversationsProcessed: 0,
+      // MM-109: honest run accounting. conversationsCompleted counts every
+      // conversation fully processed this run; conversationsRemaining counts
+      // the conversations that were read but NOT completed (budget cut, or a
+      // failure); budgetExhausted is true only when the time budget stopped
+      // the run.
+      conversationsCompleted: 0,
+      conversationsRemaining: 0,
+      budgetExhausted: false,
       reasons: [],
       errors: [],
       passes: {},
     };
+
+    // MM-109: optional per-run time budget. runPass({ budgetMs }) overrides
+    // the config (memory.mm.ingest.budgetMs). When exceeded, the run stops
+    // cleanly AFTER the current conversation finishes (never mid-conversation)
+    // and returns normally with budgetExhausted: true.
+    const budgetMs =
+      Number.isFinite(opts.budgetMs) && opts.budgetMs > 0
+        ? opts.budgetMs
+        : Number.isFinite(mmCfg.ingest && mmCfg.ingest.budgetMs) && mmCfg.ingest.budgetMs > 0
+          ? mmCfg.ingest.budgetMs
+          : null;
+    const runStart = Date.now();
+    const budgetExceeded = () => budgetMs != null && Date.now() - runStart >= budgetMs;
 
     // MM-39 (BE-2): pass enablement for this run (toggles + injection check).
     // A new pass that is enabled but un-injected degrades to disabled with an
@@ -400,6 +421,8 @@ function createIngestionLoop({
         persisted: 0,
         failedRows: 0,
         pointersAdvanced: 0,
+        conversationsCompleted: 0,
+        conversationsRemaining: 0,
       };
       // MM-48: resolve this user's effective pass state (ceiling AND user
       // pref). No passPrefs (the default): passEnabled stays as computed
@@ -439,21 +462,158 @@ function createIngestionLoop({
           });
         }
       }
+      // MM-109: declared OUTSIDE the try so the per-user remaining-count
+      // reconciliation below can always see it.
+      let byConv = new Map();
+      // MM-109: conversations read but never finalized (a throw inside
+      // proposeLessons, a budget cut, a failed pass). A conversation is
+      // finalized exactly once (finalizeConv removes it from processedConvs).
+      const readConvIds = new Set();
+      // MM-109: conversations finalized per-conversation (pointer advanced,
+      // counter bumped). Declared OUTSIDE the try so the remaining-count
+      // reconciliation can always see it.
+      const finalizedConvIds = new Set();
       try {
         const turns = await ingestAdapter.readConversations({ userId: uid, usePointers: true });
+        // MM-109: every conversation read this run is tracked for the honest
+        // remaining count, even if a later throw (e.g. inside proposeLessons)
+        // prevents byConv from being built.
+        for (const t of turns) readConvIds.add(t.conversationId);
         // MM-48 resolution happens ABOVE this point, so the combined routing
         // decision (D3) is known before any model call: with the combined
         // path active, proposeLessons (the extraction-tier call) is NOT run
         // at all — the combined call replaces it, and no extraction phase is
         // fabricated on the meter (D2).
+        const processedConvs = new Set();
+        // MM-109: conversations whose pointer was advanced per-conversation
+        // (finalizeConv) in an EARLIER block. MM-104 (D8) semantics: a failed
+        // pass removes the conversation from processedConvs, and a later pass
+        // succeeding over it must NOT re-add it (the end-of-run sweep would
+        // then advance a pointer that should stay put). The end-of-run
+        // reconciliation revokes the counter for any conversation advanced
+        // here whose LATER pass failed, so pointersAdvanced matches D8
+        // exactly (test-ingest-passes "pointers: advance only for
+        // fully-processed conversations").
+        const advancedConvs = new Set();
+        // MM-109: conversations finalized with the pointer DEFERRED (the
+        // combined block: agentImprovement may still run and fail over them).
+        // They stay in processedConvs; the end-of-run sweep advances them
+        // only if no later pass failed (D8).
+        const deferredFinals = new Set();
+        // MM-109: conversations with a FAILED pass (row-append failure or a
+        // pass throw). Their pointer must not move, even if an earlier block
+        // already finalized them.
+        const passFailedConvs = new Set();
+        // MM-104 (D8): conversations whose COMBINED call failed after the one
+        // retry. The pointer must NOT advance for them (the next nightly
+        // re-reads at combined price), and no later pass (agentImprovement,
+        // which still runs alongside combined per D3) may advance it either.
+        const combinedBlocked = new Set();
+
+        // MM-109: per-conversation finalize. A conversation that reached this
+        // point fully processed (every enabled pass over it succeeded) has
+        // its rows ALREADY persisted (appendRow is idempotent by (userId,id),
+        // so a replay after a kill is safe); its pointer advances NOW, not at
+        // the end of the run. A killed run then resumes from the last
+        // completed conversation. MM-104 (D8): a combined-failed conversation
+        // is never advanced, even if a later pass added it to processedConvs.
+        const finalizeConv = async (cid, opts = {}) => {
+          if (combinedBlocked.has(cid)) return;
+          if (!processedConvs.has(cid)) return;
+          // MM-109: the extraction driver finalizes BEFORE byConv is built,
+          // so fall back to the raw turns for this conversation's pointer.
+          const convTurns =
+            byConv.get(cid) || turns.filter((t) => t.conversationId === cid);
+          // MM-109 (MM-104 D8): the pointer advances only when the
+          // conversation is FULLY processed. A block that is not the last
+          // one over the conversation (e.g. the combined block, after which
+          // agentImprovement may still run and fail) defers the advance:
+          // the conversation STAYS in processedConvs for the end-of-run
+          // safety-net sweep, which advances it only if no later pass failed.
+          if (opts.deferPointer) {
+            deferredFinals.add(cid);
+            return;
+          }
+          processedConvs.delete(cid);
+          finalizedConvIds.add(cid);
+          advancedConvs.add(cid);
+          await ingestAdapter.advancePointers(uid, convTurns);
+          userResult.pointersAdvanced++;
+          userResult.conversationsCompleted++;
+          summary.conversationsProcessed++;
+          summary.conversationsCompleted++;
+        };
+
         let results = [];
-        if (!userPassEnabled.combined) {
-          results = await ingestAdapter.proposeLessons({
-            modelLayer,
-            userId: uid,
-            conversations: turns,
-            promptHash: extractionPromptHash,
-          });
+        // MM-109: the extraction pass is driven PER CONVERSATION for
+        // resumability: each conversation is proposed, persisted and finalized
+        // (pointer advanced) before the next one starts, so a kill mid-run
+        // loses only the current conversation. proposeLessons itself stays
+        // byte-identical (other callers keep the batch shape); the loop calls
+        // it with one conversation at a time. Its deterministic signal filter
+        // still drops signal-poor conversations (no call, no batch); the
+        // skip-reason re-application below is unchanged.
+        // MM-109 regression fix: the gate is the EFFECTIVE extraction verdict
+        // (ceiling AND user pref), exactly as the pre-MM-109 consumer gate was
+        // (`userPassEnabled.extraction && !userPassEnabled.combined`). With
+        // extraction disabled but personalLearning on, the ungated driver ran
+        // proposeLessons anyway, persisting extraction rows and advancing a
+        // pointer that must not move.
+        if (userPassEnabled.extraction && !userPassEnabled.combined) {
+          const convIds = [...new Set(turns.map((t) => t.conversationId))];
+          for (const cid of convIds) {
+            // MM-109: budget checked between conversations, never
+            // mid-conversation (remaining counted by the reconciliation).
+            if (budgetExceeded()) {
+              summary.budgetExhausted = true;
+              break;
+            }
+            const convTurns = turns.filter((t) => t.conversationId === cid);
+            const res = await ingestAdapter.proposeLessons({
+              modelLayer,
+              userId: uid,
+              conversations: convTurns,
+              promptHash: extractionPromptHash,
+            });
+            results.push(...res);
+            // Persist + finalize THIS conversation now (the resumability fix).
+            for (const { batch, reason } of res) {
+              const batchCid = batch.source && batch.source.conversation_id;
+              if (reason && (!batch.proposals || batch.proposals.length === 0)) {
+                // Deterministic skip or zero-LLM: processed, no cost.
+                summary.reasons.push({ userId: uid, conv: batchCid, reason });
+                if (batchCid) {
+                  processedConvs.add(batchCid);
+                  await finalizeConv(batchCid);
+                }
+                continue;
+              }
+              let allOk = true;
+              for (const pr of batch.proposals || []) {
+                const row = proposalToRow(pr, batch);
+                if (!row) continue;
+                userResult.proposals++;
+                summary.proposals++;
+                try {
+                  await store.appendRow(uid, row);
+                  userResult.persisted++;
+                  summary.persisted++;
+                } catch (e) {
+                  allOk = false;
+                  userResult.failedRows++;
+                  summary.failedRows++;
+                  summary.errors.push({ userId: uid, conv: batchCid, error: e.message });
+                }
+              }
+              if (batchCid && allOk) {
+                processedConvs.add(batchCid);
+                await finalizeConv(batchCid);
+              }
+              // MM-109: a failed row leaves the conversation unadvanced; the
+              // next run re-reads it and covers the gap (reconciled at the end
+              // of the user iteration).
+            }
+          }
         }
 
         // proposeLessons DROPS deterministically-filtered conversations from
@@ -465,7 +625,7 @@ function createIngestionLoop({
           const cid = batch.source && batch.source.conversation_id;
           if (cid) covered.add(cid);
         }
-        const byConv = new Map();
+        byConv = new Map();
         for (const t of turns) {
           if (!byConv.has(t.conversationId)) byConv.set(t.conversationId, []);
           byConv.get(t.conversationId).push(t);
@@ -480,13 +640,6 @@ function createIngestionLoop({
             if (f && f.skip) summary.reasons.push({ userId: uid, conv: cid, reason: f.reason });
           }
         }
-
-        const processedConvs = new Set();
-        // MM-104 (D8): conversations whose COMBINED call failed after the one
-        // retry. The pointer must NOT advance for them (the next nightly
-        // re-reads at combined price), and no later pass (agentImprovement,
-        // which still runs alongside combined per D3) may advance it either.
-        const combinedBlocked = new Set();
 
         // ── MM-104 (D1-D8): the combined extraction+personal call ─────────
         // Runs ONLY when both passes are effective (D3). ONE call per
@@ -507,6 +660,14 @@ function createIngestionLoop({
           const promptHash = combinedPromptHash(extractionText, personalText); // D6
           const hygieneOpts = { maxTurnChars: hygiene.DEFAULT_MAX_TURN_CHARS };
           for (const [cid, rawTurns] of byConv) {
+            // MM-109: the budget is checked BETWEEN conversations, never
+            // mid-conversation: the current conversation always finishes.
+            // Unprocessed conversations are counted as remaining by the
+            // end-of-user reconciliation.
+            if (budgetExceeded()) {
+              summary.budgetExhausted = true;
+              continue;
+            }
             // MM-101 ordering guardrail: clean each turn BEFORE shaping, so
             // the combined call benefits from paste-stripping.
             const cleanedTurns = rawTurns.map((t) => ({
@@ -554,6 +715,9 @@ function createIngestionLoop({
                   reason: verdict.reason || 'zero-llm-no-transport',
                 });
                 processedConvs.add(cid);
+                // MM-109: a disabled verdict is fully processed (zero cost,
+                // no gap possible): persist nothing, advance now.
+                await finalizeConv(cid);
               }
               userResult.conversations++;
               continue;
@@ -566,6 +730,7 @@ function createIngestionLoop({
                 reason: verdict.reason,
               });
               processedConvs.add(cid);
+              await finalizeConv(cid);
               userResult.conversations++;
               continue;
             }
@@ -650,42 +815,25 @@ function createIngestionLoop({
                 });
               }
             }
-            if (allOk) processedConvs.add(cid);
+            if (allOk) {
+              processedConvs.add(cid);
+              // MM-109: agentImprovement may still run over this conversation
+              // and fail (MM-104 D8: a failed pass blocks the pointer), so
+              // the advance is DEFERRED to the end-of-run sweep below.
+              await finalizeConv(cid, { deferPointer: true });
+            }
+            // MM-109: a failed row leaves the conversation unadvanced; the
+            // next run re-reads it and covers the gap. The per-user remaining
+            // count is reconciled once at the end of the user iteration.
             userResult.conversations++;
           }
         }
 
-        if (userPassEnabled.extraction && !userPassEnabled.combined) {
-          for (const { batch, reason } of results) {
-            const convId = batch.source && batch.source.conversation_id;
-            if (reason && (!batch.proposals || batch.proposals.length === 0)) {
-              // Deterministic skip or zero-LLM: processed, no cost, pointer may advance.
-              summary.reasons.push({ userId: uid, conv: convId, reason });
-              if (convId) processedConvs.add(convId);
-              userResult.conversations++;
-              continue;
-            }
-            let allOk = true;
-            for (const p of batch.proposals || []) {
-              const row = proposalToRow(p, batch);
-              if (!row) continue;
-              userResult.proposals++;
-              summary.proposals++;
-              try {
-                await store.appendRow(uid, row);
-                userResult.persisted++;
-                summary.persisted++;
-              } catch (e) {
-                allOk = false;
-                userResult.failedRows++;
-                summary.failedRows++;
-                summary.errors.push({ userId: uid, conv: convId, error: e.message });
-              }
-            }
-            if (convId && allOk) processedConvs.add(convId);
-            userResult.conversations++;
-          }
-        }
+        // MM-109: the extraction consumer block moved INTO the per-conversation
+        // driver above (propose + persist + finalize per conversation), so a
+        // kill mid-run loses only the current conversation. `results` stays
+        // empty on this path by design; the skip-reason re-application above
+        // and the BE-2 block below are unchanged.
 
         // ── MM-39 (BE-2): the two new passes over the SAME conversations ──
         // Same persistence path as extraction (proposalToRow + appendRow),
@@ -705,6 +853,12 @@ function createIngestionLoop({
             // MM-104 (D8): a conversation whose combined call failed is blocked;
             // the pointer must not advance, so no pass runs over it this run.
             if (combinedBlocked.has(cid)) continue;
+            // MM-109: budget checked between conversations, never
+            // mid-conversation (remaining counted by the reconciliation).
+            if (budgetExceeded()) {
+              summary.budgetExhausted = true;
+              continue;
+            }
             for (const passName of ['agentImprovement', 'personalLearning']) {
               // MM-104: personalLearning is carried by the combined call when
               // combined is active; running it separately would double-spend.
@@ -789,29 +943,79 @@ function createIngestionLoop({
                     });
                   }
                 }
-                if (allOk) processedConvs.add(cid);
-                else processedConvs.delete(cid);
+                if (allOk) {
+                  processedConvs.add(cid);
+                  // MM-109: every enabled pass over this conversation has
+                  // succeeded and its rows are persisted: advance NOW.
+                  await finalizeConv(cid);
+                } else {
+                  processedConvs.delete(cid);
+                  // MM-109: a failed pass blocks the conversation for the
+                  // rest of the run (MM-104 D8 semantics under per-conversation
+                  // finalization).
+                  passFailedConvs.add(cid);
+                }
               } catch (e) {
                 processedConvs.delete(cid);
+                passFailedConvs.add(cid);
                 summary.errors.push({ userId: uid, conv: cid, pass: passName, error: e.message });
               }
             }
           }
         }
 
-        // Pointers: ONLY fully-processed conversations. MM-104 (D8): a
-        // combined-failed conversation is never advanced, even if a later
-        // pass added it to processedConvs.
+        // MM-109: pointers advance PER CONVERSATION inside the pass blocks
+        // (finalizeConv), so a kill mid-run resumes from the last completed
+        // conversation. The end-of-run sweep below is the SAFETY NET for any
+        // conversation that reached processedConvs without being finalized
+        // (e.g. a BE-2 pass that succeeded over a conversation an earlier
+        // block had already marked processed). MM-104 (D8): a combined-failed
+        // conversation is never advanced, even if a later pass added it to
+        // processedConvs.
         for (const cid of combinedBlocked) processedConvs.delete(cid);
+        for (const cid of passFailedConvs) processedConvs.delete(cid);
+        // MM-109: pointersAdvanced counts pointers of FULLY-processed
+        // conversations. A conversation finalized per-conversation (counter
+        // already bumped) whose LATER pass failed is not fully processed:
+        // revoke its count so the summary matches MM-104 D8 (test-ingest-
+        // passes "pointers: advance only for fully-processed conversations").
+        // The rows already persisted stay; appendRow dedup makes the replay
+        // on the next run safe.
+        for (const cid of advancedConvs) {
+          if (passFailedConvs.has(cid) || combinedBlocked.has(cid)) {
+            advancedConvs.delete(cid);
+            finalizedConvIds.delete(cid);
+            userResult.pointersAdvanced--;
+          }
+        }
         if (processedConvs.size) {
           const processedTurns = turns.filter((t) => processedConvs.has(t.conversationId));
           await ingestAdapter.advancePointers(uid, processedTurns);
-          userResult.pointersAdvanced = processedConvs.size;
+          userResult.pointersAdvanced += processedConvs.size;
           summary.conversationsProcessed += processedConvs.size;
+          summary.conversationsCompleted += processedConvs.size;
+          // MM-109: deferred finalizations (combined block) that survived
+          // every later pass count as completed here, exactly once.
+          for (const cid of deferredFinals) {
+            if (processedConvs.has(cid)) {
+              deferredFinals.delete(cid);
+              finalizedConvIds.add(cid);
+              userResult.conversationsCompleted++;
+              summary.conversationsCompleted++;
+            }
+          }
         }
       } catch (e) {
         summary.errors.push({ userId: uid, error: e.message });
       }
+      // MM-109: conversations that were read but never finalized (a throw
+      // inside proposeLessons, a budget cut, a failed pass) are counted as
+      // remaining, so the summary is honest about what the next run still
+      // has to do.
+      for (const cid of readConvIds) {
+        if (!finalizedConvIds.has(cid)) userResult.conversationsRemaining++;
+      }
+      summary.conversationsRemaining += userResult.conversationsRemaining;
       summary.users.push(userResult);
     }
 
