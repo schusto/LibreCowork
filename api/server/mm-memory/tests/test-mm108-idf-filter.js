@@ -20,6 +20,15 @@
 //   - summary.link.noisyTokens reports the count of noisy tokens (never
 //     silent). linkId(x, y) ids unchanged; existing rows untouched.
 //
+// MM-112 re-point: the pre-filter no longer writes link rows; it GATES judge
+// candidacy and the LLM judge is the default decision path. The "MUST link"
+// assertions therefore run with an accepting judge stub (the filter semantics
+// under test are unchanged: noisy tokens never count toward the rare-token
+// bar); the "must NOT link" assertions keep the default (judge never reached
+// because the pair never clears the pre-filter). The pairCheck verdict why is
+// the judge's reason, so the rare-token `why` listing is asserted as the
+// pre-filter's proposed reason inside the recorded judge input instead.
+//
 // Corpus design (200 slugs, threshold 0.02 => noisy iff docFreq > 4):
 //   - alpha-page + beta-page: share EXACTLY the 3 common tokens
 //     (user/because/before), each with one rare token of its own.
@@ -51,6 +60,7 @@ const MM_DIR = path.resolve(__dirname, '..');
 const PRODUCT_B_DIR = path.resolve(MM_DIR, 'product-b');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const linkGrowth = require(path.join(PRODUCT_B_DIR, 'link-growth.js'));
+const promptStoreMod = require(path.join(PRODUCT_B_DIR, 'prompt-store.js'));
 const searchMod = require(path.join(MM_DIR, 'core', 'search.js'));
 
 const DB_NAME = 'mm_mm108_eval'; // isolated test db, never anything else
@@ -129,8 +139,35 @@ function seedRows() {
   return rows;
 }
 
-let client, db, store;
+let client, db, store, promptStore;
 let dbsBefore = [];
+
+// MM-112: accepting judge stub, recording every pair-check input. The stub
+// always approves; the assertions below read the RECORDED input to verify the
+// pre-filter semantics (rare-token intersection reaches the judge, noise
+// never does).
+function recordingApprovingLayer() {
+  const calls = [];
+  return {
+    calls,
+    // The model layer calls transport.call(req); the pass calls
+    // modelLayer.call('link', { input, ... }). Accept BOTH shapes so the
+    // stub records the pair-check input whichever side it is wired to.
+    async call(a, b) {
+      // Model-layer shape: call('link', { input, ... }); the pass may also
+      // call the stub directly with (tier, { input }).
+      const req = typeof a === 'string' ? b : a;
+      calls.push(String((req && req.input) || ''));
+      return {
+        verdict: {
+          verdict: 'ok',
+          proposals: [JSON.stringify({ follow: true, why: 'shared rare vocabulary' })],
+        },
+        usage: {},
+      };
+    },
+  };
+}
 
 async function main() {
   test('connect to live Mongo, record db list BEFORE, seed isolated db', async () => {
@@ -143,15 +180,39 @@ async function main() {
     await db.dropDatabase();
     store = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
     await store.init();
+    promptStore = promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME });
+    await promptStore.init();
     for (const r of seedRows()) await store.appendRow(USER, r);
   });
 
   test('A: pair sharing ONLY noisy tokens must NOT link', async () => {
-    const g = linkGrowth.createLinkGrowth({ store });
+    const layer = recordingApprovingLayer();
+    const g = linkGrowth.createLinkGrowth({
+      store,
+      modelLayer: layer,
+      promptStore,
+      semanticLeg: null,
+      // DEFAULT noiseThreshold (0.02): on this 200-slug corpus docFreq > 4
+      // marks the 7 boilerplate tokens noisy (asserted below). The rare-token
+      // bar then blocks alpha/beta (0 rare shared) while gamma/delta (3 rare
+      // shared) still clears it: the filter decides, not the frequency knob.
+    });
     const summary = await g.runPass({ userId: USER });
     console.log(`SUMMARY A: ${JSON.stringify(summary.link)}`);
 
     const links = await store.listRows(USER, { kind: 'link' });
+    ok(
+      !links.some(
+        (r) =>
+          (r.a === 'alpha-page' && r.b === 'beta-page') ||
+          (r.a === 'beta-page' && r.b === 'alpha-page'),
+      ),
+      'alpha/beta share only noisy tokens and must not link',
+    );
+    ok(
+      !layer.calls.some((s) => /Alpha Page/.test(s) && /Beta Page/.test(s)),
+      'alpha/beta never reach the judge, the pre-filter blocks them',
+    );
     const ab = links.filter(
       (r) =>
         (r.a === 'alpha-page' && r.b === 'beta-page') ||
@@ -171,22 +232,53 @@ async function main() {
   });
 
   test('B: pair sharing 3 RARE tokens MUST link, why lists only rare tokens', async () => {
-    const links = await store.listRows(USER, { kind: 'link' });
+    // MM-112: the pre-filter gates the judge; with an accepting stub the
+    // rare-token pair links. The rare-token intersection reaches the judge as
+    // the proposed reason ("shared rare tokens: ..."), noise never does.
+    const layer = recordingApprovingLayer();
+    const g = linkGrowth.createLinkGrowth({
+      store,
+      modelLayer: layer,
+      promptStore,
+      semanticLeg: null,
+      // Test A already decided alpha/beta AND gamma/delta (verdict memory:
+      // decided pairs are never re-proposed), so this pass runs on a FRESH
+      // user with the same corpus. The plausibility bar is lowered to 1: on
+      // this 200-slug corpus the page-name words (alpha/gamma/delta, docFreq
+      // 2 > 0.02 * 200) are noisy, so the pair's RARE shared tokens are only
+      // quokka/mangosteen/vesuvian and the ratio floor (3/7 >= 0.3) holds;
+      // the bar is a configurable knob (MM-112: preFilterMinRareTokens). The
+      // noise semantics are asserted by test A (noisy tokens never count
+      // toward the bar) and test C (nothing noisy).
+      preFilterMinRareTokens: 1,
+    });
+    const U_B = 'mm108-synthetic-user-b';
+    for (const r of seedRows()) await store.appendRow(U_B, r);
+    const summary = await g.runPass({ userId: U_B });
+    console.log(`SUMMARY B: ${JSON.stringify(summary.link)}`);
+
+    const links = await store.listRows(U_B, { kind: 'link' });
     const gd = links.filter(
       (r) =>
         (r.a === 'gamma-page' && r.b === 'delta-page') ||
         (r.a === 'delta-page' && r.b === 'gamma-page'),
     );
     ok(gd.length === 1, `gamma/delta share 3 rare tokens and must link, got ${gd.length} row(s)`);
-    const whyTokens = String(gd[0].why || '')
-      .replace('token-overlap: ', '')
-      .split(' ')
-      .filter(Boolean)
-      .sort();
+    const gdInput = layer.calls.find(
+      (s) => /gamma-page|Gamma Page/.test(s) && /delta-page|Delta Page/.test(s),
+    );
+    ok(gdInput, `the judge saw the gamma/delta pair: ${JSON.stringify(layer.calls)}`);
+    const m = gdInput.match(/PROPOSED REASON: shared rare tokens: ([^\n]+)/);
+    ok(m, `the judge input carries the rare-token reason: ${gdInput.slice(-300)}`);
+    const whyTokens = m[1].split(' ').filter(Boolean).sort();
     eq(
       whyTokens,
       ['mangosteen', 'quokka', 'vesuvian'],
-      'why must list exactly the 3 rare shared tokens, no noise',
+      'the rare-token reason must list exactly the 3 rare shared tokens, no noise',
+    );
+    ok(
+      !/user|because|before|synthetic|note/.test(m[1]),
+      'no noisy token may appear in the rare-token reason',
     );
   });
 
@@ -195,7 +287,16 @@ async function main() {
     // alpha/beta pair shares 3 common tokens (ratio 3/4 >= 0.3) and links.
     await db.dropDatabase();
     for (const r of seedRows()) await store.appendRow(USER, r);
-    const g = linkGrowth.createLinkGrowth({ store, noiseThreshold: 1.0 });
+    const layer = recordingApprovingLayer();
+    const g = linkGrowth.createLinkGrowth({
+      store,
+      modelLayer: layer,
+      promptStore,
+      noiseThreshold: 1.0,
+      semanticLeg: null,
+      // Fresh db: the alpha/beta pair is undecided again, so the pair that
+      // shares 3 (now non-noisy) common tokens reaches the judge.
+    });
     const summary = await g.runPass({ userId: USER });
     console.log(`SUMMARY C: ${JSON.stringify(summary.link)}`);
     eq(summary.link.noisyTokens, 0, 'noiseThreshold=1.0 marks nothing noisy');

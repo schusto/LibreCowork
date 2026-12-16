@@ -376,8 +376,12 @@ function createRebuild(deps = {}) {
     // folds same-subject pages, which the projection then resolves). Both are
     // DEFAULT OFF; a disabled run records the reason and touches nothing. A
     // failure never fails the rebuild: it is recorded in the summary.
+    // MM-112: the toggle accepts BOTH forms: boolean true (legacy) and the
+    // object block (enabled key inside). Same discipline as ingest-loop.js.
     const linkGrowthEnabled = () => {
       if (passCfg && typeof passCfg.linkGrowth === 'boolean') return passCfg.linkGrowth;
+      if (passCfg && passCfg.linkGrowth && typeof passCfg.linkGrowth === 'object')
+        return passCfg.linkGrowth.enabled === true;
       return false;
     };
     const aliasMergeEnabled = () => {
@@ -400,7 +404,37 @@ function createRebuild(deps = {}) {
         try {
           const { createLinkGrowth } = require('./link-growth.js');
           // MM-90: the judge's prompt-store slot rides through here too.
-          const g = passCfg.linkGrowthPass || createLinkGrowth({ store, modelLayer, promptStore });
+          // MM-112: the object-block knobs ride through the same block the
+          // nightly loop reads (defaults live in link-growth.js).
+          const lgTun =
+            passCfg && passCfg.linkGrowth && typeof passCfg.linkGrowth === 'object'
+              ? passCfg.linkGrowth
+              : {};
+          const g =
+            passCfg.linkGrowthPass ||
+            createLinkGrowth({
+              store,
+              modelLayer,
+              promptStore,
+              ...(Number.isFinite(lgTun.noiseThreshold) ? { noiseThreshold: lgTun.noiseThreshold } : {}),
+              ...(Number.isFinite(lgTun.overlapMin) ? { overlapMin: lgTun.overlapMin } : {}),
+              ...(Number.isFinite(lgTun.overlapMinRatio)
+                ? { overlapMinRatio: lgTun.overlapMinRatio }
+                : {}),
+              ...(Number.isFinite(lgTun.perSlugCap) ? { perSlugCap: lgTun.perSlugCap } : {}),
+              ...(Number.isFinite(lgTun.runBudget) ? { runBudget: lgTun.runBudget } : {}),
+              ...(Number.isFinite(lgTun.candidateTopK) ? { candidateTopK: lgTun.candidateTopK } : {}),
+              ...(Number.isFinite(lgTun.candidateThreshold)
+                ? { candidateThreshold: lgTun.candidateThreshold }
+                : {}),
+              ...(Number.isFinite(lgTun.maxNewPerPage) ? { maxNewPerPage: lgTun.maxNewPerPage } : {}),
+              ...(Number.isFinite(lgTun.preFilterMinRareTokens)
+                ? { preFilterMinRareTokens: lgTun.preFilterMinRareTokens }
+                : {}),
+              ...(typeof lgTun.judgeEnabled === 'boolean'
+                ? { judgeEnabled: lgTun.judgeEnabled }
+                : {}),
+            });
           const r = await g.runPass({ userId: uid });
           summary.linkGrowth.push({
             userId: uid,

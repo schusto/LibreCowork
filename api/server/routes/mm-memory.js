@@ -907,7 +907,9 @@ function ensureRebuild(req) {
       agentImprovementPass: createAgentImprovementPass({ promptStore: ps }),
       personalLearningPass: createPersonalLearningPass({ promptStore: ps }),
       runDistillSubPass,
-      linkGrowth: passesCfg.linkGrowth === true,
+      // MM-112: linkGrowth accepts BOTH forms (boolean true legacy AND the
+      // object block); rebuild.js resolves the enabled key itself.
+      linkGrowth: passesCfg.linkGrowth,
       aliasMerge: passesCfg.aliasMerge === true,
     },
   });

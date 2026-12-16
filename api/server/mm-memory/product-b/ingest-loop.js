@@ -251,34 +251,49 @@ function createIngestionLoop({
   const distillRunner = (passes && passes.runDistillSubPass) || null;
 
   // MM-65 (BE-12): the link-growth pass runs after the per-user conversation
-  // passes, once per runPass. Deterministic (zero-LLM by default; the LLM
-  // half is gated by MM_LINK_LLM_PASS). A growth failure never fails the
-  // ingestion run: it is recorded in summary.linkGrowth and swallowed.
+  // passes, once per runPass. MM-112: the LLM pair judgment is the DEFAULT
+  // decision path (judgeEnabled, default true). A growth failure never fails
+  // the ingestion run: it is recorded in summary.linkGrowth and swallowed.
   // Toggle: memory.mm.ingest.passes.linkGrowth (or passes.linkGrowth),
   // DEFAULT OFF — the existing nightly behaviour is unchanged until the
   // deployment opts in (same discipline as the MM-39 pass toggles, but
   // inverted default: an un-wired new pass must not silently change runs).
   const linkGrowthPass = (passes && passes.linkGrowthPass) || null;
-  const linkGrowthEnabled = () => {
-    if (passes && typeof passes.linkGrowth === 'boolean') return passes.linkGrowth;
-    return passesCfg.linkGrowth === true;
+  // MM-112: the toggle accepts BOTH forms: boolean true (legacy, all
+  // defaults) and the object block (enabled key inside, defaults for missing
+  // keys). A plain `false` (or absent) still disables the pass.
+  const linkGrowthCfg = () => {
+    if (passes && typeof passes.linkGrowth === 'boolean') return { enabled: passes.linkGrowth };
+    if (passes && passes.linkGrowth && typeof passes.linkGrowth === 'object')
+      return passes.linkGrowth;
+    const lg = passesCfg.linkGrowth;
+    if (lg && typeof lg === 'object' && !Array.isArray(lg)) return lg;
+    return { enabled: lg === true };
   };
+  const linkGrowthEnabled = () => linkGrowthCfg().enabled === true;
   // MM-90: the LLM judge reads its prompt from the 'link-judge' prompt-store
   // slot, so the loop passes its prompt store through. Without one the judge
   // degrades VISIBLY (summary.link.degraded), never silently.
   // MM-108: optional tunables for the link pass, read from
   // memory.mm.ingest.passes.linkGrowth (object form; the boolean toggle
   // above still works: a boolean is not an object, so the tunables stay
-  // at their module defaults). The DEFAULT lives in link-growth.js only.
+  // at their module defaults). MM-112: the six knobs (candidateTopK,
+  // candidateThreshold, maxNewPerPage, runBudget, judgeEnabled,
+  // preFilterMinRareTokens) join the same block. The DEFAULT lives in
+  // link-growth.js only.
   const ensureLinkGrowth = () => {
     if (linkGrowthPass) return linkGrowthPass;
-    const lgCfg = passesCfg.linkGrowth;
+    const lgCfg = linkGrowthCfg();
     const tunables =
       lgCfg && typeof lgCfg === 'object' && !Array.isArray(lgCfg) ? lgCfg : {};
     return createLinkGrowth({
       store,
       modelLayer,
       promptStore,
+      // MM-112: the full module config rides through so the pass can build
+      // the semantic leg itself (resolveEmbeddingsConfig reads
+      // config.memory.mm.embeddings; embeddings off => visible degradation).
+      appConfig: config,
       ...(Number.isFinite(tunables.noiseThreshold) ? { noiseThreshold: tunables.noiseThreshold } : {}),
       ...(Number.isFinite(tunables.overlapMin) ? { overlapMin: tunables.overlapMin } : {}),
       ...(Number.isFinite(tunables.overlapMinRatio)
@@ -286,6 +301,17 @@ function createIngestionLoop({
         : {}),
       ...(Number.isFinite(tunables.perSlugCap) ? { perSlugCap: tunables.perSlugCap } : {}),
       ...(Number.isFinite(tunables.runBudget) ? { runBudget: tunables.runBudget } : {}),
+      ...(Number.isFinite(tunables.candidateTopK) ? { candidateTopK: tunables.candidateTopK } : {}),
+      ...(Number.isFinite(tunables.candidateThreshold)
+        ? { candidateThreshold: tunables.candidateThreshold }
+        : {}),
+      ...(Number.isFinite(tunables.maxNewPerPage) ? { maxNewPerPage: tunables.maxNewPerPage } : {}),
+      ...(Number.isFinite(tunables.preFilterMinRareTokens)
+        ? { preFilterMinRareTokens: tunables.preFilterMinRareTokens }
+        : {}),
+      ...(typeof tunables.judgeEnabled === 'boolean'
+        ? { judgeEnabled: tunables.judgeEnabled }
+        : {}),
     });
   };
 

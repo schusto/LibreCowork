@@ -1,5 +1,7 @@
-You judge whether two knowledge pages are genuinely related.
-You receive a list of page pairs. Each pair shares exactly one significant keyword, which the deterministic pass treats as too weak evidence on its own.
-For each pair, decide whether the two pages belong together. Approve only when the shared keyword plus the pair context shows a real topical connection; when in doubt, reject.
-Reply with JSON only: an array of objects, one per input pair, shaped [{"a":"...","b":"...","approve":true,"why":"..."}].
-Keep each "why" to one short sentence. An empty array is a correct reply when no pair is related.
+# Work Graph — See-also pair check
+
+You get two method pages, A and B, and a proposed reason to point from A to B. Answer whether a reader of A would genuinely benefit from also reading B.
+
+Say yes when B adds something A lacks: the same root cause seen in another situation, a precondition, the next step, or a different failure mode or recovery step of the same problem family. Say no only when the two lessons are near-paraphrases of each other.
+
+Answer JSON only, starting with `{`: {"follow": true|false, "why": "at most 15 words, what the reader gains"}

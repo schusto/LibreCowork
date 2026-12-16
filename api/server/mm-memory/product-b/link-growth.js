@@ -1,7 +1,13 @@
 'use strict';
 // link-growth.js — MM-65 (card BE-12): the work-graph link layer, growth half.
+// MM-112: the LLM pair judgment is the DEFAULT decision path. The proven
+// algorithm from mcp/memory/lib/work-graph.js (READ ONLY reference) is ported
+// here: semantic candidate generation (MM-68 embedding infrastructure), a
+// deterministic pre-filter (the MM-108 token-overlap pass), PER-PAIR LLM
+// judgment (the reference pairCheck, work-graph.js line 1961) and verdict
+// memory (the reference linkKnowledge, work-graph.js line 1430).
 //
-// The nightly growth pass. Two deterministic passes plus one gated LLM pass:
+// The nightly growth pass:
 //
 //   1. COOCCUR (always on, zero-LLM): two pages whose lesson rows were born in
 //      the SAME conversation are related by provenance. Ported pattern from
@@ -11,50 +17,77 @@
 //      (store.appendRow dedupes on (userId, id); this pass also pre-filters
 //      existing ids so `appended` counts honestly).
 //
-//   2. TOKEN-OVERLAP LINK (always on, zero-LLM): page pairs sharing enough
-//      significant tokens get a kind:'link' row with the deterministic id
-//      md5('link|'+min+'|'+max) and why='token-overlap: <shared tokens>'.
-//      MM-99: the threshold is now TWO conditions, both required: >= 3
-//      distinct shared significant tokens AND shared/min(|A|,|B|) >= 0.3.
-//      The old single >= 2 rule flooded the ledger on the live corpus (677
-//      slugs => 40,031 links in one run, ~59 per slug: noise). Absolute 3
-//      alone still links short signatures on incidental vocabulary; the
-//      relative floor kills those. On top: a per-slug cap keeps only the
-//      top-K candidates per slug by overlap strength (ties broken by pair
-//      key, so the choice is deterministic), and a run-level budget caps
-//      appends per run. Every drop is counted in the summary (replaySkipped /
-//      capped / budgetSkipped); nothing is silent. Rows that already exist
-//      are excluded before the cap, so a replay reproduces the first run's
-//      selection instead of re-flooding on already-linked pairs. NEVER re-proposes a link_reject
-//      pair and never re-emits an existing link (append-only: the row id is
-//      stable, so a replay is a no-op anyway, but the pass filters
-//      explicitly). The deterministic id scheme is unchanged, so deleted
-//      noise rows stay deleted under replay.
+//   2. CANDIDATE GENERATION — the union of two sources:
+//      a. SEMANTIC: for each slug, the top-K similar slugs by embedding cosine
+//         via the MM-68 infrastructure (product-b/embeddings.js
+//         createSemanticLeg / core/vector-search.js, collection mm_embeddings).
+//         Proven constants from the reference (RELINK_TOP_K / RELINK_THRESHOLD):
+//         topK=6, threshold=0.6 (vectorSearch.query has no threshold param, so
+//         returned scores are filtered here: score >= candidateThreshold).
+//         The semantic leg is built INSIDE the pass from store.db() + config
+//         (zero route changes). REQUIRES embeddings ON
+//         (memory.mm.embeddings.enabled === true). When embeddings are off the
+//         pass DEGRADES VISIBLY: summary.link.degraded carries the reason, the
+//         deterministic pre-filter still runs, the judge only decides
+//         pre-filter candidates. Never a silent success.
+//      b. DETERMINISTIC PRE-FILTER: the MM-99/MM-108 token-overlap pass (IDF
+//         noise filter kept as-is) generates candidate pairs; a pair proceeds
+//         to the judge only when it shares >= preFilterMinRareTokens (default
+//         2) rare (non-noise) tokens OR it is a semantic candidate.
 //
-//   3. LLM pass (MM_LINK_LLM_PASS=1, DEFAULT OFF): judges the borderline pairs
-//      the deterministic pass did NOT emit (exactly one shared significant
-//      token). When the toggle is unset or != '1', this pass is structurally
-//      inert: no model call, ever. MM-90: the judge runs through the core
-//      model layer's call('link', ...) contract (tier key linkJudgeModel,
-//      wired by MM-89) with the prompt-store slot 'link-judge'; the
-//      zero-LLM default holds: no linkJudgeModel configured => the layer
-//      returns a disabled verdict and the pass records WHY (MM-89 lesson:
-//      degradation is visible in the summary, never silent).
+//   3. LLM PAIR JUDGMENT (DEFAULT ON, judgeEnabled): PER-PAIR, one model call
+//      per undecided candidate pair — the reference pairCheck shape, ported
+//      faithfully: input "PAGE A\n<brief>\n\nPAGE B\n<brief>\n\nPROPOSED
+//      REASON: <why>", the prompt from the prompt-store slot 'link-judge'
+//      (its default text is the exact reference work-graph-pair-prompt.md),
+//      verdict JSON {"follow": boolean, "why": string}. A verdict is accepted
+//      only when follow === true AND why.length >= 8 after trim; why is
+//      trimmed to the first 18 whitespace tokens (reference: 200-token
+//      replies were eaten by the reasoning block; MM caps at 18 tokens /
+//      120 chars). The call goes through the MM model layer:
+//      modelLayer.call('link', { input, userId, promptHash }) (tier key
+//      linkJudgeModel, MM-89/MM-90). Accepted -> kind:'link' row
+//      {id: linkId(a,b), kind, a, b, an, bn, why, date}; rejected ->
+//      kind:'link_reject' row {id: linkRejectId(a,b), kind, a, b, date,
+//      reason}. The env gate MM_LINK_LLM_PASS is REMOVED: judgeEnabled
+//      (default true) replaces it. A disabled verdict from the model layer
+//      (no linkJudgeModel configured) or a missing modelLayer/promptStore is
+//      a VISIBLE degradation in summary.link.degraded (MM-89 lesson).
+//
+//   4. VERDICT MEMORY (linkKnowledge port): link/link_reject/link_invalidate
+//      rows fold into Map pairKey -> accept|reject. Date-stamp tie-break rank
+//      link=2 > reject=1 > invalidate=0, newest wins, ties favor accept. Pairs
+//      whose winning verdict is invalidate are REMOVED (undecided again).
+//      Decided pairs are NEVER re-asked unless force. NOTE: MM writes no
+//      kind:'link_invalidate' rows today (no fact-refutation writer exists);
+//      the reader handles them for projection parity and future-proofing.
+//
+//   5. CAPS (proven reference values): maxNewPerPage=3 (RELINK_MAX_NEW) new
+//      ACCEPTED links per page per run; runBudget=40 judge calls per run
+//      (LINK_CHECK_BUDGET). The budget is counted per DECIDED (non-skip) pair
+//      and reported honestly in the summary (appended + budgetSkipped
+//      accounted).
+//
+//   6. PROJECTION: NO second projection. Accepted rows project to see_also
+//      through the existing MM-110 path: ingest-loop.js collects
+//      summary.slugs from this pass and calls republishPageSeeAlso. The pass
+//      reports every touched slug in summary.slugs (contract unchanged).
 //
 // Writes go through store.appendRow — the same append-only ledger discipline
 // as ingest-loop (contract v1 validated at the store boundary).
 
-// MM-108: _buildSeeAlso was never used in this file and does not exist in
-// core/see-also.js (it exports buildSeeAlso, no underscore). Removed.
 const { pairKey, cooccurId, linkId, linkRejectId } = require('../core/see-also.js');
 const { tokenize } = require('../core/search.js');
 
 // MM-99: minimum distinct shared significant tokens for the deterministic
-// link pass, AND the minimum shared/min(|A|,|B|) ratio. Both must hold.
+// pre-filter, AND the minimum shared/min(|A|,|B|) ratio. Both must hold.
+// (Kept as pre-filter internals; MM-112: the pre-filter now GATES judge
+// candidacy, it no longer writes link rows by itself.)
 const TOKEN_OVERLAP_MIN = 3;
 const TOKEN_OVERLAP_MIN_RATIO = 0.3;
 // MM-99: keep at most this many candidate links per slug (top-K by overlap
-// strength) and at most this many link rows appended per run.
+// strength) and at most this many link rows appended per run. MM-112:
+// the operative cap is the judge budget runBudget (default LINK_CHECK_BUDGET).
 const LINKS_PER_SLUG_CAP = 8;
 const LINK_RUN_BUDGET = 500;
 // MM-108: corpus-frequency (IDF-style) noise filter. A token whose document
@@ -64,9 +97,13 @@ const LINK_RUN_BUDGET = 500;
 // config wiring: memory.mm.ingest.passes.linkGrowth.noiseThreshold.
 const NOISE_THRESHOLD = 0.02;
 
-function llmPassEnabled() {
-  return process.env.MM_LINK_LLM_PASS === '1';
-}
+// MM-112: the proven reference constants (mcp/memory/lib/work-graph.js).
+const RELINK_TOP_K = 6; // reference RELINK_TOP_K: semantic candidates per slug
+const RELINK_THRESHOLD = 0.6; // reference RELINK_THRESHOLD: cosine floor
+const RELINK_MAX_NEW = 3; // reference RELINK_MAX_NEW: new accepted links/page/run
+const LINK_CHECK_BUDGET = 40; // reference LINK_CHECK_BUDGET: judge calls/run
+const PREFILTER_MIN_RARE_TOKENS = 2; // MM-112: deterministic plausibility bar
+const JUDGE_ENABLED_DEFAULT = true; // MM-112: the judge is the DEFAULT path
 
 // Extract the judge's raw text from a model-layer verdict: a string-proposals
 // verdict (the shape transport stubs return) or verdict.text, else null.
@@ -83,29 +120,145 @@ function verdictText(verdict) {
   return typeof verdict.text === 'string' ? verdict.text : null;
 }
 
+// ── MM-112: verdict memory (linkKnowledge port, work-graph.js line 1430) ─────
+//
+// All decided unordered pairs: Map "a|b" -> "accept" | "reject". Newest row
+// wins (by date; tie-break rank link=2 > reject=1 > invalidate=0, ties favor
+// the HIGHER rank, so a same-date tie accepts), so a forced re-check may flip
+// a verdict legitimately while the old one stays in history. A pair whose
+// winning verdict is invalidate is REMOVED from the map = undecided: the pass
+// may re-propose it and a fresh verdict outranks the invalidation.
+// NOTE: MM writes no kind:'link_invalidate' rows today; this reader handles
+// them for projection parity (core/see-also.js reads the same kinds) and for
+// the future fact-refutation writer.
+function linkKnowledge(rows) {
+  const k = new Map();
+  const isLink = (r) => r && r.kind === 'link';
+  const isReject = (r) => r && r.kind === 'link_reject';
+  const isInval = (r) => r && r.kind === 'link_invalidate';
+  const rank = (r) => (isLink(r) ? 2 : isReject(r) ? 1 : 0);
+  const stamp = (r) => `${String(r.date || '')}|${rank(r)}`;
+  for (const r of rows || []) {
+    const key = r && typeof r.a === 'string' && typeof r.b === 'string' ? pairKey(r.a, r.b) : '';
+    if (!key || !(isLink(r) || isReject(r) || isInval(r))) continue;
+    const prev = k.get(key);
+    // >= : a later row wins; an equal-date row wins only on the higher rank
+    // (tie-break favors accept, exactly the reference semantics).
+    if (!prev || stamp(r) >= prev.stamp) {
+      const verdict = isLink(r) ? 'accept' : isReject(r) ? 'reject' : 'invalidate';
+      k.set(key, { verdict, stamp: stamp(r) });
+    }
+  }
+  for (const [key, v] of [...k]) {
+    if (v.verdict === 'invalidate') k.delete(key);
+    else k.set(key, v.verdict);
+  }
+  return k;
+}
+
+// ── MM-112: pageBrief + pairCheck ports (work-graph.js lines 1955/1961) ──────
+
+/**
+ * The first lines of a page, enough for the pair check to judge what it is
+ * about (reference pageBrief: name + appliesWhen + first 4 retrospective
+ * lines, inline links stripped, capped at 900 chars). The MM equivalent:
+ * name/subject line + the first few facts/lessons, markdown links replaced by
+ * their text, ~900 chars.
+ */
+function pageBrief(page) {
+  const p = page || {};
+  const facts = (p.facts || [])
+    .filter((f) => f && f.lifecycle !== 'tombstone' && typeof f.text === 'string')
+    .map((f) => f.text)
+    .slice(0, 4);
+  const stripLinks = (t) => String(t).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+  return [
+    `Name: ${p.name || p.slug || ''}`,
+    p.subject ? `Subject: ${stripLinks(p.subject)}` : '',
+    ...facts.map((t) => `- ${stripLinks(t)}`),
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 900);
+}
+
+/**
+ * pairCheck port (work-graph.js line 1961). PER-PAIR verdict via the MM model
+ * layer: modelLayer.call('link', { input, userId, promptHash }). Input format
+ * mirrors the reference exactly:
+ *   "PAGE A\n<brief>\n\nPAGE B\n<brief>\n\nPROPOSED REASON: <why>"
+ * Returns { follow, why } or null when the answer is unusable. Acceptance
+ * rule (reference): follow === true AND why.length >= 8 after trim; why is
+ * whitespace-normalized and trimmed to the first 18 tokens (the reference
+ * caps the stored why at 120 chars; MM keeps the same 120-char ceiling).
+ */
+async function pairCheck({ pageA, pageB, proposedWhy, promptText, promptHash, modelLayer, userId }) {
+  const input = `${promptText}\n\nPAGE A\n${pageBrief(pageA)}\n\nPAGE B\n${pageBrief(pageB)}\n\nPROPOSED REASON: ${proposedWhy || '(none)'}`;
+  const { verdict } = await modelLayer.call('link', { input, userId, promptHash });
+  if (verdict && verdict.disabled) return { disabled: true, reason: verdict.reason || null };
+  const raw = verdictText(verdict);
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let d = null;
+  const trimmed = raw.trimStart();
+  try {
+    d = JSON.parse(trimmed.startsWith('{') ? trimmed : `{${trimmed}`);
+  } catch (_) {
+    d = null; // unusable answer: the reference parseJsonObject returns null too
+  }
+  if (!d || typeof d.follow !== 'boolean') return null;
+  const why = String(d.why || '').replace(/\s+/g, ' ').trim();
+  return {
+    follow: d.follow && why.length >= 8,
+    why: why.split(/\s+/).slice(0, 18).join(' ').slice(0, 120),
+  };
+}
+
 function createLinkGrowth({
   store,
   modelLayer,
   promptStore,
+  appConfig,
   overlapMin,
   overlapMinRatio,
   perSlugCap,
   runBudget,
   noiseThreshold,
+  // MM-112 knobs (config block memory.mm.ingest.passes.linkGrowth).
+  candidateTopK,
+  candidateThreshold,
+  maxNewPerPage,
+  judgeEnabled,
+  preFilterMinRareTokens,
+  // Test-injection override: a semantic leg shaped like
+  // createSemanticLeg()'s { vectorSearch, embedder }, or null to force the
+  // degraded path. An injected leg WINS over the config-driven leg; when the
+  // option is absent (undefined) the leg is constructed from store.db() +
+  // appConfig through the EXISTING MM-68 path.
+  semanticLeg,
 } = {}) {
   if (!store || typeof store.appendRow !== 'function' || typeof store.listRows !== 'function') {
     throw new Error('link-growth: a store with appendRow/listRows is required');
   }
-  // MM-99: tunables, defaults are the module constants above.
-  const minShared = Number.isFinite(overlapMin) ? overlapMin : TOKEN_OVERLAP_MIN;
+  // MM-99: tunables, defaults are the module constants above. MM-112:
+  // overlapMin is accepted for config compatibility but NOT consulted (the
+  // pre-filter bar is preFilterMinRareTokens).
   const minRatio = Number.isFinite(overlapMinRatio) ? overlapMinRatio : TOKEN_OVERLAP_MIN_RATIO;
   const slugCap = Number.isFinite(perSlugCap) ? perSlugCap : LINKS_PER_SLUG_CAP;
-  const budget = Number.isFinite(runBudget) ? runBudget : LINK_RUN_BUDGET;
+  // MM-112: the judge budget defaults to the PROVEN LINK_CHECK_BUDGET (40),
+  // not the legacy append budget. The knob overrides it per-run from yaml.
+  const budget = Number.isFinite(runBudget) ? runBudget : LINK_CHECK_BUDGET;
   // MM-108: tunable, default is the module constant above (ONE definition).
   const noiseT = Number.isFinite(noiseThreshold) ? noiseThreshold : NOISE_THRESHOLD;
+  // MM-112: the six knobs, proven reference values as defaults.
+  const topK = Number.isFinite(candidateTopK) ? candidateTopK : RELINK_TOP_K;
+  const threshold = Number.isFinite(candidateThreshold) ? candidateThreshold : RELINK_THRESHOLD;
+  const maxNew = Number.isFinite(maxNewPerPage) ? maxNewPerPage : RELINK_MAX_NEW;
+  const judgeOn = typeof judgeEnabled === 'boolean' ? judgeEnabled : JUDGE_ENABLED_DEFAULT;
+  const minRare =
+    Number.isFinite(preFilterMinRareTokens) ? preFilterMinRareTokens : PREFILTER_MIN_RARE_TOKENS;
   // MM-90: the judge's prompt comes from the prompt-store slot 'link-judge'
   // (the same per-user discipline as the ingestion passes). Without a store
-  // the judge is not constructed: the LLM pass records a visible degradation
+  // the judge is not constructed: the pass records a visible degradation
   // instead of guessing a prompt (MM-89 lesson).
   const judgePromptStore =
     promptStore &&
@@ -114,9 +267,32 @@ function createLinkGrowth({
       ? promptStore
       : null;
 
+  // MM-112: the semantic leg. An injected `semanticLeg` (tests) wins;
+  // `null` forces the degraded path; undefined (the default) constructs the
+  // leg from store.db() + appConfig through the EXISTING MM-68 path
+  // (createSemanticLeg reads appConfig.memory.mm.embeddings and returns null
+  // when embeddings are disabled). Construction happens once, lazily, at
+  // run time.
+  let injectedLeg = semanticLeg;
+  let legCache = null;
+  function resolveSemanticLeg() {
+    if (injectedLeg !== undefined) return injectedLeg; // null forces the degraded path
+    try {
+      const { createSemanticLeg } = require('./embeddings.js');
+      const db = typeof store.db === 'function' ? store.db() : null;
+      legCache = createSemanticLeg({ db, appConfig });
+    } catch (e) {
+      legCache = null;
+    }
+    injectedLeg = legCache;
+    return injectedLeg;
+  }
+
   /**
-   * runPass({ userId }) -> { cooccur: {proposed, appended}, link: {proposed, appended, llm}, errors }
+   * runPass({ userId, force? }) -> { cooccur: {proposed, appended}, link: {...}, slugs, errors }
    * Idempotent: re-running produces the same row ids and appends zero new rows.
+   * force: re-litigate decided pairs (the reference --relink); newer verdict
+   * rows outrank older ones, history keeps both.
    */
   async function runPass(args) {
     const a = args || {};
@@ -124,6 +300,7 @@ function createLinkGrowth({
       throw new Error('link-growth: runPass requires a non-empty userId');
     }
     const userId = a.userId;
+    const force = a.force === true;
     const summary = {
       cooccur: { proposed: 0, appended: 0 },
       link: {
@@ -134,6 +311,12 @@ function createLinkGrowth({
         replaySkipped: 0,
         noisyTokens: 0,
         llm: false,
+        // MM-112: honest judge accounting. Identity:
+        // appended + rejected + capped + budgetSkipped + judgeSkipped = proposed.
+        judged: 0, // decided (non-skip) pairs this run = the budget meter
+        rejected: 0, // decided pairs the judge refused (link_reject rows)
+        judgeSkipped: 0, // candidates the judge could not decide (disabled / no injection)
+        semanticCandidates: 0, // pairs from the semantic leg (post threshold)
         degraded: null,
       },
       // MM-110: touched-slug derivation. Every slug named by a row appended
@@ -159,26 +342,19 @@ function createLinkGrowth({
       (r) => r && r.kind === undefined && r.entity && r.entity.slug && r.conv && r.lesson,
     );
     const existingIds = new Set(allRows.map((r) => r && r.id).filter(Boolean));
-    const existingLinks = new Set(
-      allRows
-        .filter((r) => r && r.kind === 'link')
-        .map((r) => pairKey(r.a, r.b))
-        .filter(Boolean),
-    );
-    // MM-99: the current per-slug link degree, so the cap constrains the
-    // TOTAL degree of a slug across runs, not just one run's selection.
+    // MM-112: verdict memory (linkKnowledge port). Decided pairs are NEVER
+    // re-asked unless force; pairs whose winning verdict is invalidate are
+    // absent from the map (undecided again).
+    const known = linkKnowledge(allRows);
+    const decided = (key) => known.has(key);
+    // MM-99: the current per-slug link degree, so perSlugCap constrains the
+    // TOTAL degree of a slug across runs (kept as a pre-filter internal).
     const degree = new Map();
     for (const r of allRows) {
       if (!r || r.kind !== 'link') continue;
       degree.set(r.a, (degree.get(r.a) || 0) + 1);
       degree.set(r.b, (degree.get(r.b) || 0) + 1);
     }
-    const rejected = new Set(
-      allRows
-        .filter((r) => r && r.kind === 'link_reject')
-        .map((r) => pairKey(r.a, r.b))
-        .filter(Boolean),
-    );
 
     // ── 1. cooccur pass ─────────────────────────────────────────────────────
     const byConv = new Map();
@@ -224,7 +400,7 @@ function createLinkGrowth({
       }
     }
 
-    // ── 2. token-overlap link pass ──────────────────────────────────────────
+    // ── 2a. signatures + the deterministic pre-filter (MM-99/MM-108) ────────
     // Signature per slug: tokens over the page name/subject plus the lesson
     // rows' keywords and lesson text (rows exist before pages do).
     const sigBySlug = new Map(); // slug -> { tokens: Set, name }
@@ -265,183 +441,243 @@ function createLinkGrowth({
     }
     summary.link.noisyTokens = noisy.size;
 
-    const candidates = [];
-    const borderline = []; // pairs with exactly one shared token (LLM-pass candidates)
+    // Pre-filter candidates: pairs sharing >= minRare RARE tokens (the MM-112
+    // plausibility bar, default 2) AND the MM-99 ratio floor. MM-112: this is
+    // now a GATE for judge candidacy, not a link writer. overlapMin is NOT
+    // consulted: preFilterMinRareTokens is the effective rare-token bar
+    // (binding ruling: >= 2 shared rare tokens). The ratio floor guards
+    // short signatures that share incidental vocabulary.
+    const prefilter = [];
     for (let i = 0; i < slugs.length; i++) {
       for (let j = i + 1; j < slugs.length; j++) {
         const x = slugs[i],
           y = slugs[j];
         const key = pairKey(x, y);
-        if (!key || rejected.has(key) || existingLinks.has(key)) continue; // negative memory / already decided
+        if (!key || (decided(key) && !force)) continue; // verdict memory: decided once, free forever
         const tx = sigBySlug.get(x).tokens,
           ty = sigBySlug.get(y).tokens;
-        // MM-108: shared counts only NON-NOISY tokens. Everything below
-        // (minShared gate, ratio, why, sort strength, borderline) sees the
-        // rare-token intersection only.
+        // MM-108: shared counts only NON-NOISY tokens.
         const shared = [...tx].filter((t) => ty.has(t) && !noisy.has(t)).sort();
-        // MM-99: absolute AND relative floor. The ratio kills short
-        // signatures that share incidental vocabulary with everything.
         const ratio = shared.length / Math.min(tx.size, ty.size);
-        if (shared.length >= minShared && ratio >= minRatio) {
-          candidates.push({
-            shared,
-            ratio,
-            x,
-            y,
-            row: {
-              id: linkId(x, y),
-              kind: 'link',
-              a: x,
-              b: y,
-              an: sigBySlug.get(x).name,
-              bn: sigBySlug.get(y).name,
-              why: `token-overlap: ${shared.join(' ')}`,
-              date: new Date().toISOString().slice(0, 10),
-            },
-          });
-        } else if (shared.length === 1 && llmPassEnabled()) {
-          // MM-90: the borderline set is collected whenever the toggle is on;
-          // whether the judge can actually run is decided below, so the
-          // degraded reason can report the pair count honestly.
-          borderline.push({ a: x, b: y, shared });
+        if (shared.length >= minRare && ratio >= minRatio) {
+          prefilter.push({ x, y, shared, ratio });
+        } else if (process.env.MM_LINK_DEBUG) {
+          console.log(
+            `[link-growth] pair ${x}/${y}: shared=${shared.length} ratio=${ratio.toFixed(2)} minRare=${minRare} minRatio=${minRatio}`,
+          );
         }
       }
     }
-    // MM-99: strongest-first selection. Strength = shared count, then ratio,
-    // then pair key so the deterministic order never depends on iteration.
-    candidates.sort(
-      (p, q) =>
-        q.shared.length - p.shared.length ||
-        q.ratio - p.ratio ||
-        pairKey(p.x, p.y).localeCompare(pairKey(q.x, q.y)),
-    );
 
-    // Per-slug top-K cap: a slug keeps its strongest candidates only, so no
-    // page accumulates dozens of weak see-also edges.
-    // A link is bidirectional, so it consumes one slot on BOTH sides: a pair
-    // survives only while both slugs still have cap room. Candidates are
-    // strongest-first, so each slug keeps its top-K by overlap strength.
-    const perSlug = new Map();
-    const wantLinks = [];
-    for (const c of candidates) {
-      // MM-99: replay-stable cap. Candidates whose row already exists are
-      // excluded BEFORE the cap consumes slots, so a replay reproduces the
-      // original selection exactly (the cap is computed over the same set
-      // the first run saw) instead of re-flooding on already-linked pairs.
-      if (existingIds.has(c.row.id)) {
-        summary.link.replaySkipped++;
-        continue;
+    // ── 2b. semantic candidates (MM-68 infrastructure, MM-112 default leg) ──
+    const pageBySlug = new Map((pages || []).filter((p) => p && p.slug).map((p) => [p.slug, p]));
+    const semanticPairs = [];
+    const leg = resolveSemanticLeg();
+    if (leg && leg.vectorSearch && typeof leg.vectorSearch.query === 'function') {
+      for (const slug of slugs) {
+        const page = pageBySlug.get(slug);
+        const text = page
+          ? pageBrief(page)
+          : [...(sigBySlug.get(slug) || { tokens: new Set() }).tokens].join(' ');
+        let hits = [];
+        try {
+          hits = await leg.vectorSearch.query(text, topK, { userId });
+        } catch (e) {
+          summary.errors.push({ pass: 'link-semantic', slug, error: e.message });
+          continue;
+        }
+        for (const h of hits || []) {
+          if (!h || h.id === slug || !Number.isFinite(h.score) || h.score < threshold) continue;
+          const key = pairKey(slug, h.id);
+          if (!key || (decided(key) && !force)) continue;
+          if (!semanticPairs.some((p) => p.key === key)) {
+            semanticPairs.push({ key, x: key.split('|')[0], y: key.split('|')[1], score: h.score });
+          }
+        }
       }
-      // The cap is over TOTAL degree: existing links plus this run's picks.
-      const nx = (degree.get(c.x) || 0) + (perSlug.get(c.x) || 0);
-      const ny = (degree.get(c.y) || 0) + (perSlug.get(c.y) || 0);
-      if (nx >= slugCap || ny >= slugCap) {
+    } else if (!leg) {
+      // MM-112 BINDING: the semantic leg REQUIRES embeddings ON. When
+      // memory.mm.embeddings.enabled is not true (or the leg failed to
+      // construct) the pass degrades VISIBLY: the deterministic pre-filter
+      // still runs and the judge only decides pre-filter candidates.
+      summary.link.degraded = {
+        reason:
+          'semantic leg off: memory.mm.embeddings.enabled is not true; ' +
+          'candidates from deterministic pre-filter only',
+      };
+    }
+    summary.link.semanticCandidates = semanticPairs.length;
+
+    // ── 3. candidate union + judge (DEFAULT decision path) ──────────────────
+    const candByPair = new Map();
+    const addCand = (x, y, whyHint, source) => {
+      const key = pairKey(x, y);
+      if (!key) return;
+      const prev = candByPair.get(key);
+      if (prev) {
+        prev.sources.push(source);
+        if (!prev.whyHint && whyHint) prev.whyHint = whyHint;
+        return;
+      }
+      candByPair.set(key, {
+        key,
+        x: key.split('|')[0],
+        y: key.split('|')[1],
+        whyHint: whyHint || '',
+        sources: [source],
+      });
+    };
+    for (const p of prefilter)
+      addCand(p.x, p.y, `shared rare tokens: ${p.shared.join(' ')}`, 'prefilter');
+    for (const p of semanticPairs) addCand(p.x, p.y, '', 'semantic');
+
+    // Per-slug new-links room: maxNewPerPage (RELINK_MAX_NEW) new ACCEPTED
+    // links per page per run, AND the MM-99 total-degree cap (perSlugCap).
+    // Deterministic order: by pair key, so judge selection never depends on
+    // iteration order.
+    const perSlugNew = new Map();
+    const roomLeft = (slug) =>
+      maxNew - (perSlugNew.get(slug) || 0) > 0 &&
+      (degree.get(slug) || 0) + (perSlugNew.get(slug) || 0) < slugCap;
+    const ordered = [...candByPair.values()].sort((p, q) => p.key.localeCompare(q.key));
+
+    // MM-112: the judge-availability checks are RUN-LEVEL, not per-pair: a
+    // disabled judge, a missing injection or an exhausted budget is recorded
+    // ONCE and the remaining candidates are accounted honestly (the cap
+    // check stays per-pair because it depends on in-run state). Degradation
+    // reasons are NOT overwritten by later causes: the FIRST visible cause
+    // stands (the semantic-leg-off reason keeps its place).
+    let judgeOffReason = null;
+    if (ordered.length) {
+      if (!judgeOn) {
+        judgeOffReason =
+          'judge disabled: memory.mm.ingest.passes.linkGrowth.judgeEnabled is not true; ' +
+          'zero judge calls';
+      } else if (!modelLayer || typeof modelLayer.call !== 'function' || !judgePromptStore) {
+        // MM-90 discipline: missing injection is a VISIBLE degradation.
+        judgeOffReason =
+          !modelLayer || typeof modelLayer.call !== 'function'
+            ? 'judgeEnabled but no modelLayer.call injected; pass degraded to off'
+            : 'judgeEnabled but no promptStore with getEffectiveText/promptHash injected; pass degraded to off';
+      }
+    }
+    if (judgeOffReason) summary.link.degraded = summary.link.degraded || { reason: judgeOffReason };
+
+    summary.link.proposed = ordered.length;
+    // MM-112: the judge prompt is loaded ONCE per run (per-user slot, same
+    // text for every pair); lazily, on the first candidate that needs it.
+    let promptBundle = null;
+    for (const cand of ordered) {
+      if (!roomLeft(cand.x) || !roomLeft(cand.y)) {
         summary.link.capped++;
         continue;
       }
-      perSlug.set(c.x, (perSlug.get(c.x) || 0) + 1);
-      perSlug.set(c.y, (perSlug.get(c.y) || 0) + 1);
-      wantLinks.push(c.row);
-    }
-    wantLinks.sort((p, q) => p.id.localeCompare(q.id));
-    summary.link.proposed = wantLinks.length;
-    for (const row of wantLinks) {
-      if (existingIds.has(row.id)) continue; // replay: the row already exists
-      // MM-99: hard run-level budget. Drops are counted, never silent.
-      if (summary.link.appended >= budget) {
+      if (judgeOffReason) {
+        // The judge cannot run at all: the pair is NOT judged and NOT
+        // budget-skipped (no judge call was denied by the budget). The
+        // accounting identity below holds: appended + rejected + capped +
+        // budgetSkipped + judgeSkipped = proposed.
+        summary.link.judgeSkipped++;
+        continue;
+      }
+      // Run budget (LINK_CHECK_BUDGET): judge calls per run, counted per
+      // DECIDED (non-skip) pair, reported honestly below.
+      if (summary.link.judged >= budget) {
         summary.link.budgetSkipped++;
         continue;
       }
-      try {
-        await store.appendRow(userId, row);
-        existingIds.add(row.id);
-        summary.link.appended++;
-        // MM-110: both endpoints of an appended link row are touched.
-        touchSlug(row.a);
-        touchSlug(row.b);
-      } catch (e) {
-        summary.errors.push({ pass: 'link', id: row.id, error: e.message });
-      }
-    }
-
-    // ── 3. LLM pass (gated, default off) ────────────────────────────────────
-    // Structurally inert unless MM_LINK_LLM_PASS=1 AND a modelLayer is
-    // injected. When active it judges the borderline pairs and records the
-    // verdicts as link / link_reject rows (same deterministic ids).
-    if (llmPassEnabled() && borderline.length) {
-      // MM-90: the judge needs a model layer with call() AND a prompt store
-      // for the 'link-judge' slot. Either missing is a VISIBLE degradation
-      // (summary.link.degraded), never a silent no-op (MM-89 lesson).
-      if (!modelLayer || typeof modelLayer.call !== 'function' || !judgePromptStore) {
-        summary.link.degraded = {
-          pairs: borderline.length,
-          reason:
-            !modelLayer || typeof modelLayer.call !== 'function'
-              ? 'MM_LINK_LLM_PASS=1 but no modelLayer.call injected; pass degraded to off'
-              : 'MM_LINK_LLM_PASS=1 but no promptStore with getEffectiveText/promptHash injected; pass degraded to off',
-        };
-      } else {
-        summary.link.llm = true;
+      if (promptBundle === null) {
         try {
-          const promptText = await judgePromptStore.getEffectiveText(userId, 'link-judge');
-          const promptHash = await judgePromptStore.promptHash(userId, 'link-judge');
-          const input = `${promptText}\n\nPAIRS\n${JSON.stringify(borderline.map((p) => ({ a: p.a, b: p.b, shared: p.shared })))}`;
-          const { verdict } = await modelLayer.call('link', { input, userId, promptHash });
-          if (verdict && verdict.disabled) {
-            // Genuinely disabled (e.g. no linkJudgeModel configured): the
-            // reason travels into the summary, the pass proposes nothing.
-            summary.link.degraded = {
-              pairs: borderline.length,
-              reason: verdict.reason || 'zero-llm (no linkJudgeModel configured)',
-            };
-          }
-          const raw = verdictText(verdict);
-          let verdicts = [];
-          try {
-            verdicts = JSON.parse(
-              String(raw).match(/\[[\s\S]*\]/) ? String(raw).match(/\[[\s\S]*\]/)[0] : '[]',
-            );
-          } catch (_) {
-            verdicts = [];
-          }
-          for (const v of Array.isArray(verdicts) ? verdicts : []) {
-            const key = pairKey(v && v.a, v && v.b);
-            if (!key || rejected.has(key) || existingLinks.has(key)) continue;
-            const row =
-              v.approve === true
-                ? {
-                    id: linkId(v.a, v.b),
-                    kind: 'link',
-                    a: v.a,
-                    b: v.b,
-                    an: v.a,
-                    bn: v.b,
-                    why: `llm: ${v.why || 'related pages'}`,
-                    date: new Date().toISOString().slice(0, 10),
-                  }
-                : {
-                    id: linkRejectId(v.a, v.b),
-                    kind: 'link_reject',
-                    a: v.a,
-                    b: v.b,
-                    date: new Date().toISOString().slice(0, 10),
-                    reason: v.why || 'llm: not related',
-                  };
-            if (existingIds.has(row.id)) continue;
-            try {
-              await store.appendRow(userId, row);
-              existingIds.add(row.id);
-              if (row.kind === 'link') summary.link.appended++;
-              // MM-110: a link_reject is negative memory, but the pair is
-              // still touched (the projection must drop any stale edge).
-              touchSlug(row.a);
-              touchSlug(row.b);
-            } catch (e) {
-              summary.errors.push({ pass: 'llm', id: row.id, error: e.message });
-            }
-          }
+          const [promptText, promptHash] = await Promise.all([
+            judgePromptStore.getEffectiveText(userId, 'link-judge'),
+            judgePromptStore.promptHash(userId, 'link-judge'),
+          ]);
+          promptBundle = { promptText, promptHash };
         } catch (e) {
-          summary.errors.push({ pass: 'llm', error: e.message });
+          summary.errors.push({ pass: 'judge', error: e.message });
+          summary.link.degraded = { reason: `prompt store failed: ${e.message}` };
+          continue;
+        }
+        summary.link.llm = true;
+      }
+      // PER-PAIR judgment (the reference pairCheck shape).
+      const pageA =
+        pageBySlug.get(cand.x) ||
+        { slug: cand.x, name: (sigBySlug.get(cand.x) || {}).name };
+      const pageB =
+        pageBySlug.get(cand.y) ||
+        { slug: cand.y, name: (sigBySlug.get(cand.y) || {}).name };
+      let result = null;
+      try {
+        result = await pairCheck({
+          pageA,
+          pageB,
+          proposedWhy: cand.whyHint,
+          promptText: promptBundle.promptText,
+          promptHash: promptBundle.promptHash,
+          modelLayer,
+          userId,
+        });
+      } catch (e) {
+        // Reference discipline: a failed pair check is a skip, never a verdict.
+        summary.errors.push({ pass: 'judge', pair: cand.key, error: e.message });
+        continue;
+      }
+      if (result && result.disabled) {
+        // Genuinely disabled (e.g. no linkJudgeModel configured): the reason
+        // travels into the summary, the pass proposes nothing for this pair.
+        summary.link.degraded = {
+          reason: result.reason || 'zero-llm (no linkJudgeModel configured)',
+        };
+        continue; // skip: NOT counted against the budget (no call decided)
+      }
+      if (!result || typeof result.follow !== 'boolean') {
+        summary.errors.push({ pass: 'judge', pair: cand.key, error: 'unusable verdict' });
+        continue; // skip: not counted
+      }
+      // DECIDED: the budget counts this pair.
+      summary.link.judged++;
+      if (!result.follow) summary.link.rejected++;
+      const [x, y] = cand.key.split('|');
+      const an = (pageBySlug.get(x) || {}).name || (sigBySlug.get(x) || {}).name || x;
+      const bn = (pageBySlug.get(y) || {}).name || (sigBySlug.get(y) || {}).name || y;
+      const row = result.follow
+        ? {
+            id: linkId(x, y),
+            kind: 'link',
+            a: x,
+            b: y,
+            an,
+            bn,
+            why: result.why || 'related pages',
+            date: new Date().toISOString().slice(0, 10),
+          }
+        : {
+            id: linkRejectId(x, y),
+            kind: 'link_reject',
+            a: x,
+            b: y,
+            date: new Date().toISOString().slice(0, 10),
+            reason: result.why || 'not related',
+          };
+      if (!existingIds.has(row.id)) {
+        try {
+          await store.appendRow(userId, row);
+          existingIds.add(row.id);
+          if (row.kind === 'link') {
+            summary.link.appended++;
+            perSlugNew.set(cand.x, (perSlugNew.get(cand.x) || 0) + 1);
+            perSlugNew.set(cand.y, (perSlugNew.get(cand.y) || 0) + 1);
+          }
+          // Verdict memory updated in-run: a second candidate for the same
+          // pair (impossible today, the union is deduped) is not re-asked.
+          known.set(cand.key, result.follow ? 'accept' : 'reject');
+          // MM-110: a link_reject is negative memory, but the pair is still
+          // touched (the projection must drop any stale edge).
+          touchSlug(row.a);
+          touchSlug(row.b);
+        } catch (e) {
+          summary.errors.push({ pass: 'judge', id: row.id, error: e.message });
         }
       }
     }
@@ -449,14 +685,23 @@ function createLinkGrowth({
     return summary;
   }
 
-  return { runPass };
+  return { runPass, linkKnowledge, pageBrief };
 }
 
 module.exports = {
   createLinkGrowth,
+  linkKnowledge,
+  pageBrief,
+  pairCheck,
   TOKEN_OVERLAP_MIN,
   TOKEN_OVERLAP_MIN_RATIO,
   LINKS_PER_SLUG_CAP,
   LINK_RUN_BUDGET,
   NOISE_THRESHOLD,
+  // MM-112: the proven reference constants, exported for tests/wiring.
+  RELINK_TOP_K,
+  RELINK_THRESHOLD,
+  RELINK_MAX_NEW,
+  LINK_CHECK_BUDGET,
+  PREFILTER_MIN_RARE_TOKENS,
 };
