@@ -47,6 +47,9 @@ jest.mock('@librechat/client', () => ({
     </button>
   ),
   useToastContext: () => ({ showToast: jest.fn() }),
+  // MM-116: TooltipAnchor renders its children inside a tooltip trigger.
+  // The test mock just renders the render prop's output directly.
+  TooltipAnchor: ({ render }: { render: React.ReactNode }) => <>{render}</>,
 }));
 // MM-50: localize renders the key with {{count}}/{{convs}} placeholders
 // filled, so tests can assert on interpolated values (recurrence indicator).

@@ -4140,6 +4140,8 @@
   "com_ui_mm_review_assumption_reject": "Reject",
   "com_ui_mm_review_assumption_sources": "{{count}} source(s)",
   "com_ui_mm_review_assumption_two_source_ready": "two-source ready",
+  "com_ui_mm_review_detail_doctrine_title": "Workflow:",
+  "com_ui_mm_review_detail_doctrine_help": "Confirm acts on the STATEMENT (all occurrences). Clean the rows first (reject, move, or supersede) so the card reflects only what should remain. A bit more work, but better quality.",
   "com_ui_mm_review_assumptions_empty": "No assumptions awaiting review.",
   "com_ui_mm_review_assumptions_loading": "Loading assumptions…",
   "com_ui_mm_review_assumptions_title": "Statements awaiting review ({{count}} of {{total}})",

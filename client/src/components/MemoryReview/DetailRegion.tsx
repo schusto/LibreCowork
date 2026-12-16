@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { X, AlertCircle } from 'lucide-react';
-import { Button, Spinner, useToastContext } from '@librechat/client';
+import { X, AlertCircle, CircleHelp } from 'lucide-react';
+import { Button, Spinner, useToastContext, TooltipAnchor } from '@librechat/client';
 import {
   mmAliasRevoke,
   mmAssumptions,
@@ -506,6 +506,33 @@ export default function DetailRegion({
             <p data-testid="mm-detail-empty" className="text-text-secondary text-xs">
               {localize('com_ui_mm_review_detail_empty')}
             </p>
+          )}
+
+          {/* MM-116: workflow doctrine note. Confirm acts on the STATEMENT
+              (all occurrences); rows must be cleaned (reject/move/supersede)
+              first so the card reflects only what should remain. */}
+          {data.assumptions.length > 0 && (
+            <div className="border-border-medium flex items-center gap-1 border-b pb-2">
+              <span className="text-text-secondary text-xs font-medium">
+                {localize('com_ui_mm_review_detail_doctrine_title')}
+              </span>
+              <TooltipAnchor
+                description={localize('com_ui_mm_review_detail_doctrine_help')}
+                side="top"
+                render={
+                  <button
+                    type="button"
+                    className="text-text-secondary hover:text-text-primary rounded p-0.5"
+                    aria-label={localize('com_ui_mm_review_help_aria', {
+                      target: localize('com_ui_mm_review_detail_doctrine_title'),
+                    })}
+                    data-testid="mm-doctrine-help"
+                  >
+                    <CircleHelp className="size-3.5" aria-hidden="true" />
+                  </button>
+                }
+              />
+            </div>
           )}
 
           {/* Assumption detail cards */}
