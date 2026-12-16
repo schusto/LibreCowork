@@ -1032,6 +1032,9 @@ function createIngestionLoop({
             userId: uid,
             cooccur: r.cooccur,
             link: r.link,
+            // MM-110: the slugs this pass appended rows for (surgical
+            // republish input below).
+            slugs: r.slugs || [],
             errors: r.errors,
           });
         } catch (e) {
@@ -1059,6 +1062,8 @@ function createIngestionLoop({
             proposed: r.proposed,
             merged: r.merged,
             skipped: r.skipped,
+            // MM-110: the slugs this pass appended alias rows for.
+            slugs: r.slugs || [],
             errors: r.errors,
           });
         } catch (e) {
@@ -1070,6 +1075,52 @@ function createIngestionLoop({
         enabled: false,
         reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)',
       };
+    }
+
+    // MM-110: surgical see_also republish of the pages the growth passes
+    // TOUCHED. linkGrowth (MM-65) and aliasMerge (MM-67) append ledger rows
+    // but historically left page see_also stale until the next rebuild or a
+    // resolve-driven republish. This block re-projects ONLY the touched
+    // pages, right here in the nightly, using the SAME core projection
+    // (buildSeeAlso + mergeSeeAlso via product-b/republish.js) as the
+    // rebuild's step-5 loop and republishPage — so the projection is
+    // byte-identical to the rebuild path for the same ledger state, and a
+    // republish over unchanged state is a byte-identical no-op (no stamps:
+    // the write is exactly {...page, see_also: links}, mirroring rebuild
+    // step 5). Only EXISTING pages are touched; a touched slug without a
+    // page is never created. Best-effort: a failing page is recorded in
+    // summary.republished.failed and never fails the run.
+    if (users.length && (linkGrowthEnabled() || aliasMergeEnabled())) {
+      const { republishPageSeeAlso } = require('./republish.js');
+      summary.republished = { ok: 0, failed: [] };
+      for (const uid of [...new Set(users)]) {
+        // Touched slugs: from this run's linkGrowth + aliasMerge entries.
+        // Guard: a disabled pass records the disabled-object form (or an
+        // error entry with no slugs); both are skipped.
+        const touched = new Set();
+        for (const entry of Array.isArray(summary.linkGrowth) ? summary.linkGrowth : []) {
+          for (const slug of (entry && entry.slugs) || []) touched.add(slug);
+        }
+        for (const entry of Array.isArray(summary.aliasMerge) ? summary.aliasMerge : []) {
+          for (const slug of (entry && entry.slugs) || []) touched.add(slug);
+        }
+        if (!touched.size) continue;
+        // Deterministic order: sorted slugs.
+        const slugs = [...touched].sort();
+        try {
+          const allRows = await store.listRows(uid, {});
+          for (const slug of slugs) {
+            try {
+              const r = await republishPageSeeAlso(store, uid, slug, allRows);
+              if (r) summary.republished.ok++; // null = no page: never created
+            } catch (e) {
+              summary.republished.failed.push({ slug, error: e.message });
+            }
+          }
+        } catch (e) {
+          summary.republished.failed.push({ userId: uid, error: e.message });
+        }
+      }
     }
 
     if (modelLayer && modelLayer.meter) summary.meter = modelLayer.meter.snapshot();

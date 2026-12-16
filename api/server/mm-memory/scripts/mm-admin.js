@@ -393,6 +393,74 @@ async function costOverview() {
   }
 }
 
+// ── subcommand: republish (MM-110) ──────────────────────────────────────────
+
+/**
+ * republish({ store?, mm?, user? }) -> { ok, failed, edges }
+ *
+ * MM-110: standalone see_also republish. Projects EVERY page of the user(s)
+ * through the SAME alias-aware core projection as the nightly surgical
+ * republish and the rebuild (product-b/republish.js: buildSeeAlso +
+ * mergeSeeAlso over the ledger), so the written projections are
+ * byte-identical to those paths for the same ledger state. No model layer:
+ * resolveConfig + buildStore only.
+ *
+ * `store` may be injected (tests point it at an isolated eval db); without
+ * it the subcommand builds its own store from the resolved config. Without
+ * `user`, ALL users are enumerated the way ingest-run does (the ingestion
+ * stack's listUserIds: every user owning at least one conversation).
+ */
+async function republish(opts = {}) {
+  const { republishAllPages } = require('../product-b/republish.js');
+  const out = { ok: 0, failed: [], edges: 0 };
+  let store = opts.store || null;
+  let owned = false;
+  try {
+    if (!store) {
+      const cfg = resolveConfig(opts.configPath ? { configPath: opts.configPath } : {});
+      store = await buildStore(cfg.mm);
+      owned = true;
+    }
+    let userIds;
+    if (opts.user) {
+      userIds = [opts.user];
+    } else {
+      // Mirror ingest-run's user enumeration: the route-built ingestion
+      // stack's adapter (listUserIds = every user owning a conversation).
+      // The adapter is built over the SAME resolved connection as the store
+      // (resolveConn discipline), so an env-pointed run enumerates the same
+      // deployment's users.
+      const cfg = resolveConfig(opts.configPath ? { configPath: opts.configPath } : {});
+      const route = loadRoute();
+      const { createIngestAdapter } = require('../product-b/ingest.js');
+      const adapter = createIngestAdapter({
+        connectionString: resolveConn(cfg.mm) || undefined,
+        dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
+        stateDbName: (cfg.mm && cfg.mm.dbName) || 'mm_memory',
+      });
+      userIds = await adapter.listUserIds();
+      await adapter.close().catch(() => {});
+    }
+    for (const uid of userIds) {
+      const r = await republishAllPages(store, uid);
+      out.ok += r.ok;
+      out.edges += r.edges;
+      out.failed.push(...r.failed.map((f) => ({ userId: uid, ...f })));
+    }
+    return out;
+  } finally {
+    if (owned && store && typeof store.close === 'function') {
+      await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
+    }
+  }
+}
+
+async function republishSub(flags) {
+  const summary = await republish({ user: flags.user });
+  console.log(JSON.stringify(summary, null, 2));
+  console.error(`[mm-admin] republished: ${summary.ok} pages, ${summary.edges} edges`);
+}
+
 // ── help / CLI surface ───────────────────────────────────────────────────────
 
 const HELP = `mm-admin — MM-94 admin ops CLI (docker exec IS the trust boundary; no auth).
@@ -414,6 +482,16 @@ Subcommands:
                                  --timeout <ms>: hard-stop bound for the run,
                                  positive integer milliseconds. Default 300000
                                  (5 min); use 1800000 for a 30 min run.
+  republish [--user <userId>]    MM-110: standalone see_also republish. Projects
+                                 every page through the alias-aware ledger
+                                 projection (buildSeeAlso + mergeSeeAlso, the
+                                 same core the nightly and rebuild paths use),
+                                 so projections are byte-identical across
+                                 paths. No model layer needed. Without
+                                 --user, runs for ALL users (same enumeration
+                                 as ingest-run). Prints the summary JSON on
+                                 stdout and a verdict line on stderr.
+                                 Writes page projections to the MM store.
   cost-overview                  Read-only cost overview (actual snapshots +
                                  nightly/rebuild projections) as JSON on stdout.
 
@@ -466,6 +544,10 @@ async function main(argv = process.argv.slice(2)) {
     await ingestRun(flags);
     return;
   }
+  if (sub === 'republish') {
+    await republishSub(parseFlags(rest));
+    return;
+  }
   if (sub === 'cost-overview') {
     await costOverview();
     return;
@@ -480,6 +562,7 @@ module.exports = {
   printVerdict,
   resolveHardStopMs,
   withProgressLogging,
+  republish, // MM-110: standalone see_also republish core (store-injectable)
   main,
 };
 

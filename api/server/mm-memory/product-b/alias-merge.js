@@ -89,7 +89,24 @@ function createAliasMerge({ store } = {}) {
       throw new Error('alias-merge: runPass requires a non-empty userId');
     }
     const userId = a.userId;
-    const summary = { proposed: 0, merged: 0, skipped: 0, errors: [] };
+    const summary = {
+      proposed: 0,
+      merged: 0,
+      skipped: 0,
+      // MM-110: touched-slug derivation. Every slug named by an alias /
+      // alias_revoke row appended THIS run (row.old and row.new), so the
+      // nightly loop can surgically re-project exactly the pages this pass
+      // touched. Deduped by the caller.
+      slugs: [],
+      errors: [],
+    };
+    // MM-110: record one touched slug (deduped here; the caller dedupes
+    // across passes too).
+    const touchSlug = (slug) => {
+      if (typeof slug === 'string' && slug && !summary.slugs.includes(slug)) {
+        summary.slugs.push(slug);
+      }
+    };
 
     const [allRows, pages] = await Promise.all([
       store.listRows(userId, {}),
@@ -188,6 +205,10 @@ function createAliasMerge({ store } = {}) {
           try {
             await store.appendRow(userId, row);
             summary.merged++;
+            // MM-110: both sides of an appended alias row are touched (the
+            // absorbed slug republishes through its canonical identity).
+            touchSlug(row.old);
+            touchSlug(row.new);
             decided.add(pk); // no double row within this run either
           } catch (e) {
             summary.errors.push({ pass: 'alias-merge', id: row.id, error: e.message });

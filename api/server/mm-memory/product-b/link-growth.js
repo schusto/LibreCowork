@@ -136,7 +136,19 @@ function createLinkGrowth({
         llm: false,
         degraded: null,
       },
+      // MM-110: touched-slug derivation. Every slug named by a row appended
+      // THIS run (cooccur, link, link_reject), so the nightly loop can
+      // surgically re-project exactly the pages this pass touched instead of
+      // waiting for the next rebuild. Deduped by the caller.
+      slugs: [],
       errors: [],
+    };
+    // MM-110: record one touched slug (deduped here; the caller dedupes
+    // across passes too).
+    const touchSlug = (slug) => {
+      if (typeof slug === 'string' && slug && !summary.slugs.includes(slug)) {
+        summary.slugs.push(slug);
+      }
     };
 
     const [allRows, pages] = await Promise.all([
@@ -204,6 +216,9 @@ function createLinkGrowth({
         await store.appendRow(userId, row);
         existingIds.add(row.id);
         summary.cooccur.appended++;
+        // MM-110: both endpoints of an appended cooccur row are touched.
+        touchSlug(row.a);
+        touchSlug(row.b);
       } catch (e) {
         summary.errors.push({ pass: 'cooccur', id: row.id, error: e.message });
       }
@@ -341,6 +356,9 @@ function createLinkGrowth({
         await store.appendRow(userId, row);
         existingIds.add(row.id);
         summary.link.appended++;
+        // MM-110: both endpoints of an appended link row are touched.
+        touchSlug(row.a);
+        touchSlug(row.b);
       } catch (e) {
         summary.errors.push({ pass: 'link', id: row.id, error: e.message });
       }
@@ -414,6 +432,10 @@ function createLinkGrowth({
               await store.appendRow(userId, row);
               existingIds.add(row.id);
               if (row.kind === 'link') summary.link.appended++;
+              // MM-110: a link_reject is negative memory, but the pair is
+              // still touched (the projection must drop any stale edge).
+              touchSlug(row.a);
+              touchSlug(row.b);
             } catch (e) {
               summary.errors.push({ pass: 'llm', id: row.id, error: e.message });
             }
