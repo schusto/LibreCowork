@@ -509,8 +509,21 @@ Exit codes: 0 = ok, 2 = usage error (unknown/missing subcommand).
 function parseFlags(argv) {
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--user' && i + 1 < argv.length) flags.user = argv[++i];
-    if (argv[i] === '--timeout' && i + 1 < argv.length) flags.timeout = argv[++i];
+    // MM-112 follow-up: accept BOTH `--flag value` and `--flag=value`.
+    // The `=` form was silently ignored (Erik hit it on 2026-12-16:
+    // `--timeout=1000000` ran at the 300s default).
+    let name = argv[i];
+    let inlineValue;
+    const eq = name.indexOf('=');
+    if (name.startsWith('--') && eq > 2) {
+      inlineValue = name.slice(eq + 1);
+      name = name.slice(0, eq);
+    }
+    if (name === '--user') {
+      flags.user = inlineValue !== undefined ? inlineValue : argv[++i];
+    } else if (name === '--timeout') {
+      flags.timeout = inlineValue !== undefined ? inlineValue : argv[++i];
+    }
   }
   return flags;
 }
@@ -561,6 +574,7 @@ module.exports = {
   computeVerdict,
   printVerdict,
   resolveHardStopMs,
+  parseFlags, // MM-112 follow-up: exported for the --flag=value test
   withProgressLogging,
   republish, // MM-110: standalone see_also republish core (store-injectable)
   main,
