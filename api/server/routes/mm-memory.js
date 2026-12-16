@@ -587,11 +587,28 @@ function buildIngestionStack({ mmCfg, store, modelLayer, _appConfig }) {
     dbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
     config: mmCfg || {},
   });
+  // MM-114: the ingestion loop refreshes page vectors on its MM-110 surgical
+  // republish. The semantic leg is constructed here from the SAME config
+  // shape the search path uses (createSemanticLeg never throws; disabled or
+  // failing construction degrades to null = keyword/vector-free, and the
+  // leg reports its own state). Injection via the `embedder` option wins
+  // inside the loop; here we pass the constructed leg's embedder.
+  let ingestEmbedder = null;
+  try {
+    const leg = createSemanticLeg({
+      db: typeof store.db === 'function' ? store.db() : null,
+      appConfig: { memory: { mm: mmCfg || {} } },
+    });
+    ingestEmbedder = leg ? leg.embedder : null;
+  } catch (e) {
+    console.error('[mm-memory] ingestion embedder construction failed, no vectors:', e.message);
+  }
   const loop = createIngestionLoop({
     store,
     modelLayer,
     ingestAdapter,
     config: { memory: { mm: mmCfg || {} } },
+    embedder: ingestEmbedder,
     promptStore: ingestionPromptStore,
     passPrefs: passPrefsStore,
     passes: {

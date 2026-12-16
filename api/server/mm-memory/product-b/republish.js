@@ -47,16 +47,37 @@ function projectSeeAlso(page, slug, allRows) {
 }
 
 /**
- * republishPageSeeAlso(store, userId, slug, allRows) -> { slug, links, edges }
+ * republishPageSeeAlso(store, userId, slug, allRows, embedder) -> { slug, links, edges }
  * Reads the current page, projects it, writes {...page, see_also: links}.
  * Returns null when the page does not exist (the surgical path NEVER creates
  * pages). Throws on store errors: the caller records them, never fatals.
+ *
+ * MM-114: optional embedder. After the projection is stored, the page's
+ * vector is refreshed best-effort (same discipline as mcp-tools.js
+ * republishPage): an endpoint failure never fails the republish — the page
+ * keeps its old vector or none, and the semantic leg degrades to
+ * keyword-only, the honest state. Idempotent: same text+model replaces,
+ * never duplicates. No embedder argument = today's behaviour exactly.
  */
-async function republishPageSeeAlso(store, userId, slug, allRows) {
+async function republishPageSeeAlso(store, userId, slug, allRows, embedder) {
   const page = await store.getPage(userId, { slug });
   if (!page) return null;
   const links = projectSeeAlso(page, slug, allRows);
-  await store.upsertPage(userId, Object.assign({}, page, { see_also: links }));
+  const projected = Object.assign({}, page, { see_also: links });
+  await store.upsertPage(userId, projected);
+  // MM-114 (BE-14 discipline, copied from mcp-tools.js): projection-side
+  // embedding write. Best-effort and AFTER the projection is stored: a
+  // disabled/absent embedder writes nothing, and an endpoint failure must
+  // never fail a republish (the page keeps its old vector or none; the
+  // semantic leg degrades to keyword-only, the honest state). Idempotent:
+  // same text+model replaces, never duplicates.
+  if (embedder && embedder.enabled !== false && typeof embedder.upsertPage === 'function') {
+    try {
+      await embedder.upsertPage(userId, projected);
+    } catch (_) {
+      /* best-effort */
+    }
+  }
   return { slug, links, edges: links.length };
 }
 
@@ -65,8 +86,10 @@ async function republishPageSeeAlso(store, userId, slug, allRows) {
  * Standalone projection over EVERY page of one user (scripts/mm-admin.js
  * `republish`): same per-page rule, deterministic slug order. Best-effort
  * per page: a failing page is recorded in failed[], never fatal.
+ * MM-114: optional embedder passed through to republishPageSeeAlso (the
+ * backfill/republish path refreshes vectors best-effort per page).
  */
-async function republishAllPages(store, userId) {
+async function republishAllPages(store, userId, embedder) {
   const allRows = await store.listRows(userId, {});
   const pages = await store.listPages(userId, {});
   const out = { ok: 0, failed: [], edges: 0 };
@@ -75,7 +98,7 @@ async function republishAllPages(store, userId) {
   const slugs = pages.map((p) => p.slug).sort();
   for (const slug of slugs) {
     try {
-      const r = await republishPageSeeAlso(store, userId, slug, allRows);
+      const r = await republishPageSeeAlso(store, userId, slug, allRows, embedder);
       if (r) {
         out.ok++;
         out.edges += r.edges;

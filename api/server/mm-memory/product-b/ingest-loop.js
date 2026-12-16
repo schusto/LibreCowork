@@ -227,6 +227,7 @@ function createIngestionLoop({
   promptStore,
   passes,
   passPrefs,
+  embedder: embedderOption,
 } = {}) {
   if (!store || typeof store.appendRow !== 'function')
     throw new Error('ingest-loop: store with appendRow is required');
@@ -242,6 +243,11 @@ function createIngestionLoop({
     if (passes && typeof passes[key] === 'boolean') return passes[key];
     return passesCfg[key] !== false;
   };
+
+  // MM-114: lazily constructed embedder cache (constructed once per loop,
+  // reused across runs; null when embeddings are disabled or construction
+  // fails). Injection via the `embedder` option overrides this.
+  let _embedderCache = null;
 
   // MM-39 (BE-2): the two new pass factories, injected for tests; required
   // together with promptStore when a new pass is enabled (the loop cannot
@@ -1118,6 +1124,27 @@ function createIngestionLoop({
     // summary.republished.failed and never fails the run.
     if (users.length && (linkGrowthEnabled() || aliasMergeEnabled())) {
       const { republishPageSeeAlso } = require('./republish.js');
+      // MM-114: refresh the touched pages' vectors best-effort while
+      // republishing. Injection wins; otherwise the embedder is constructed
+      // ONCE from the module config (lazy + cached; disabled or failing
+      // construction degrades to null = today's keyword/vector-free
+      // behaviour, and createSemanticLeg never throws).
+      let mmEmbedder = embedderOption || null;
+      if (mmEmbedder === undefined || mmEmbedder === null) {
+        if (!_embedderCache) {
+          _embedderCache = { embedder: null };
+          try {
+            if (typeof store.db === 'function') {
+              const { createSemanticLeg } = require('./embeddings.js');
+              const leg = createSemanticLeg({ db: store.db(), appConfig: config });
+              _embedderCache.embedder = leg ? leg.embedder : null;
+            }
+          } catch (e) {
+            _embedderCache.embedder = null; // degrade: no vectors, never fatal
+          }
+        }
+        mmEmbedder = _embedderCache.embedder;
+      }
       summary.republished = { ok: 0, failed: [] };
       for (const uid of [...new Set(users)]) {
         // Touched slugs: from this run's linkGrowth + aliasMerge entries.
@@ -1137,7 +1164,7 @@ function createIngestionLoop({
           const allRows = await store.listRows(uid, {});
           for (const slug of slugs) {
             try {
-              const r = await republishPageSeeAlso(store, uid, slug, allRows);
+              const r = await republishPageSeeAlso(store, uid, slug, allRows, mmEmbedder);
               if (r) summary.republished.ok++; // null = no page: never created
             } catch (e) {
               summary.republished.failed.push({ slug, error: e.message });

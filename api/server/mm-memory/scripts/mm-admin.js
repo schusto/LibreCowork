@@ -461,6 +461,97 @@ async function republishSub(flags) {
   console.error(`[mm-admin] republished: ${summary.ok} pages, ${summary.edges} edges`);
 }
 
+// ── subcommand: embed (MM-114) ──────────────────────────────────────────────
+
+/**
+ * embed({ store?, mm?, appConfig?, user? }) -> { users, pages, embedded, failed: [] }
+ *
+ * MM-114: backfill the mm_embeddings collection. Enumerates the users the
+ * same way republish/ingest-run do, lists each user's pages, and runs
+ * embedder.upsertPageMany per user (sequential, idempotent: same
+ * text+model replaces, never duplicates). No see_also projection is touched
+ * — this is the vector-only path (the republish path does its own
+ * best-effort vector refresh since MM-114).
+ *
+ * `store` may be injected (tests point it at an isolated eval db); without
+ * it the subcommand builds its own store from the resolved config.
+ * `appConfig` (full yaml shape, {memory:{mm:{embeddings:...}}}) feeds
+ * resolveEmbeddingsConfig; without it the resolved config's appConfig is
+ * used. Returns null when embeddings are disabled in the config (the
+ * subcommand then exits 2 with a loud message — never silently succeed).
+ */
+async function embed(opts = {}) {
+  const { resolveEmbeddingsConfig } = require('../product-b/embeddings.js');
+  const appConfig = opts.appConfig || opts.cfgAppConfig || null;
+  const embCfg = resolveEmbeddingsConfig(appConfig);
+  if (!embCfg) return null; // disabled: caller exits loud, never silent
+  let store = opts.store || null;
+  let owned = false;
+  try {
+    let cfg = null;
+    if (!store || !userIdsGiven(opts)) {
+      cfg = resolveConfig(opts.configPath ? { configPath: opts.configPath } : {});
+    }
+    if (!store) {
+      store = await buildStore(cfg.mm);
+      owned = true;
+    }
+    const embedder = require('../product-b/embeddings.js').createEmbeddingStore(
+      Object.assign({ db: store.db(), enabled: true }, embCfg),
+    );
+    let userIds;
+    if (opts.user) {
+      userIds = [opts.user];
+    } else {
+      // Mirror republish's user enumeration: the ingestion stack's adapter
+      // (listUserIds = every user owning a conversation).
+      if (!cfg) cfg = resolveConfig(opts.configPath ? { configPath: opts.configPath } : {});
+      const { createIngestAdapter } = require('../product-b/ingest.js');
+      const adapter = createIngestAdapter({
+        connectionString: resolveConn(cfg.mm) || undefined,
+        dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
+        stateDbName: (cfg.mm && cfg.mm.dbName) || 'mm_memory',
+      });
+      userIds = await adapter.listUserIds();
+      await adapter.close().catch(() => {});
+    }
+    const out = { users: userIds.length, pages: 0, embedded: 0, failed: [] };
+    for (const uid of userIds) {
+      const pages = await store.listPages(uid, {});
+      out.pages += pages.length;
+      const results = await embedder.upsertPageMany(uid, pages);
+      for (const r of results) {
+        if (r && r.error) out.failed.push({ userId: uid, slug: r.slug || null, error: r.error });
+        else out.embedded++;
+      }
+    }
+    return out;
+  } finally {
+    if (owned && store && typeof store.close === 'function') {
+      await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
+    }
+  }
+}
+
+function userIdsGiven(opts) {
+  return !!(opts && opts.user);
+}
+
+async function embedSub(flags) {
+  const cfg = resolveConfig(flags.configPath ? { configPath: flags.configPath } : {});
+  const summary = await embed({ user: flags.user, appConfig: cfg.appConfig });
+  if (!summary) {
+    console.error(
+      '[mm-admin] embed: embeddings are DISABLED in the config (memory.mm.embeddings.enabled must be exactly true). Nothing was written; refusing to exit silently.',
+    );
+    process.exit(2);
+  }
+  console.log(JSON.stringify(summary, null, 2));
+  console.error(
+    `[mm-admin] embedded: ${summary.embedded}/${summary.pages} pages across ${summary.users} users, ${summary.failed.length} failed`,
+  );
+}
+
 // ── help / CLI surface ───────────────────────────────────────────────────────
 
 const HELP = `mm-admin — MM-94 admin ops CLI (docker exec IS the trust boundary; no auth).
@@ -492,6 +583,15 @@ Subcommands:
                                  as ingest-run). Prints the summary JSON on
                                  stdout and a verdict line on stderr.
                                  Writes page projections to the MM store.
+  embed [--user <userId>]       MM-114: backfill mm_embeddings. Embeds every
+                                 page of the user(s) (sequential, idempotent:
+                                 same text+model replaces, never duplicates).
+                                 Requires memory.mm.embeddings.enabled to be
+                                 EXACTLY true in the resolved config; when
+                                 disabled, exits 2 with a loud message and
+                                 writes nothing. Prints the summary JSON on
+                                 stdout and a verdict line on stderr.
+                                 Writes vectors to the MM store.
   cost-overview                  Read-only cost overview (actual snapshots +
                                  nightly/rebuild projections) as JSON on stdout.
 
@@ -561,6 +661,10 @@ async function main(argv = process.argv.slice(2)) {
     await republishSub(parseFlags(rest));
     return;
   }
+  if (sub === 'embed') {
+    await embedSub(parseFlags(rest));
+    return;
+  }
   if (sub === 'cost-overview') {
     await costOverview();
     return;
@@ -577,6 +681,7 @@ module.exports = {
   parseFlags, // MM-112 follow-up: exported for the --flag=value test
   withProgressLogging,
   republish, // MM-110: standalone see_also republish core (store-injectable)
+  embed, // MM-114: vector backfill core (store-injectable, config-gated)
   main,
 };
 
