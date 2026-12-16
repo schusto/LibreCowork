@@ -357,10 +357,23 @@ export default function DetailRegion({
     // is accepted by the server resolve surface (MM-54 brief). Widening the
     // shared api.ts is out of scope here, so the one boundary cast lives.
     mmResolve({ id, decision, ...extra })
-      .then(() => {
+      .then((res) => {
+        // MM-115 follow-up: confirm only promotes under the two-source rule or
+        // a verified attestation (core/lifecycle.js). A non-promoted confirm
+        // is NOT a success: surface the core's reason instead of a false
+        // "applied" toast (Erik 2026-12-16: confirms stayed assumptions).
+        const outcome = (res && (res as { outcome?: unknown }).outcome) as
+          | { promoted?: boolean; reason?: string }
+          | undefined;
+        const notPromoted = decision === 'confirm' && outcome && outcome.promoted === false;
         showToast({
-          message: localize('com_ui_mm_review_assumption_applied', { decision }),
-          status: 'success',
+          message: notPromoted
+            ? localize('com_ui_mm_review_assumption_not_promoted', {
+                decision,
+                reason: outcome && outcome.reason ? outcome.reason : 'unknown',
+              })
+            : localize('com_ui_mm_review_assumption_applied', { decision }),
+          status: notPromoted ? 'error' : 'success',
         });
         setUi((cur) => ({ ...cur, [key]: {} }));
         load();

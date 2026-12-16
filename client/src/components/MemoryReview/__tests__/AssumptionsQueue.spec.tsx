@@ -77,7 +77,8 @@ describe('AssumptionsQueue (MM-52 / UI-7: read-only triage)', () => {
     const onCount = jest.fn();
     render(<AssumptionsQueue onCount={onCount} />);
     await screen.findByTestId('mm-queue-item-a1');
-    expect(onCount).toHaveBeenCalledWith(1);
+    // MM-116: onCount now reports (count, total): one item, total 1.
+    expect(onCount).toHaveBeenCalledWith(1, 1);
     expect(screen.getByText('com_ui_mm_review_assumption_sources')).toBeInTheDocument();
     expect(screen.getByText('com_ui_mm_review_assumption_two_source_ready')).toBeInTheDocument();
   });

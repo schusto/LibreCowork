@@ -24,11 +24,14 @@ export default function AssumptionsQueue({
   onCount,
   onSelectPage,
 }: {
-  onCount?: (count: number) => void;
+  /** MM-116: the host shows how many statements remain UNREVIEWED, not
+   *  just how many fit on screen: count = shown, total = server total. */
+  onCount?: (count: number, total: number) => void;
   onSelectPage?: (page: { slug: string; subject?: string }) => void;
 } = {}) {
   const localize = useLocalize();
   const [items, setItems] = useState<MMAssumption[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const load = () => {
@@ -37,11 +40,12 @@ export default function AssumptionsQueue({
       .then((res) => {
         const list = res.assumptions ?? [];
         setItems(list);
-        onCount?.(list.length);
+        setTotal(res.total ?? list.length);
+        onCount?.(list.length, res.total ?? list.length);
       })
       .catch(() => {
         setItems([]);
-        onCount?.(0);
+        onCount?.(0, 0);
       })
       .finally(() => setLoading(false));
   };
@@ -72,8 +76,13 @@ export default function AssumptionsQueue({
     <div>
       {/* Queue help (MM-49 / UI-5c): one (?) explaining what the queue is. */}
       <div className="flex items-center gap-1 px-3 pt-2">
-        <span className="text-text-secondary text-xs font-medium">
-          {localize('com_ui_mm_review_assumptions_title', { count: items.length })}
+        <span className="text-text-secondary text-xs font-medium" data-testid="mm-queue-title">
+          {items.length < total
+            ? localize('com_ui_mm_review_assumptions_title_partial', {
+                count: items.length,
+                total,
+              })
+            : localize('com_ui_mm_review_assumptions_title', { count: items.length, total })}
         </span>
         <TooltipAnchor
           description={localize('com_ui_mm_review_help_assumptions')}

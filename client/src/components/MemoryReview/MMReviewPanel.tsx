@@ -300,6 +300,9 @@ export default function MMReviewPanel({
   /** Guards the "default expanded when there are items" one-time init. */
   const queueInitRef = useRef(false);
   const [queueCount, setQueueCount] = useState(0);
+  /** MM-116: the server's FULL statement-group total (the queue caps at 100
+   *  on screen; the header must show how many remain unreviewed). */
+  const [queueTotal, setQueueTotal] = useState(0);
   /** MM-64 (UI-14): grouping controls + the bulk related-graph cache.
    *  groupByMode 'none' is the default (flat table, as before). */
   const [groupByMode, setGroupByMode] = useState<GroupByMode>('none');
@@ -478,8 +481,9 @@ export default function MMReviewPanel({
     }
   };
 
-  const handleQueueCount = (count: number) => {
+  const handleQueueCount = (count: number, total: number) => {
     setQueueCount(count);
+    setQueueTotal(total);
     if (!queueInitRef.current) {
       queueInitRef.current = true;
       setQueueCollapsed(count === 0);
@@ -619,6 +623,15 @@ export default function MMReviewPanel({
           role="group"
           aria-label={localize('com_ui_mm_review_legend_group')}
         >
+          {/* MM-116: the pills count PAGES; the queue counts STATEMENTS.
+              A visible unit hint keeps the two numbers from being read as
+              a contradiction (Erik 2026-12-16: 27 vs 100). */}
+          <span
+            className="text-text-secondary text-xs"
+            data-testid="mm-legend-unit"
+          >
+            {localize('com_ui_mm_review_legend_pages_unit')}
+          </span>
           {(['assumption', 'confirmed', 'tombstone', 'superseded'] as const).map((lc) => (
             <LifecycleChip
               key={lc}
@@ -702,7 +715,15 @@ export default function MMReviewPanel({
           ) : (
             <ChevronDown className="size-3.5" aria-hidden="true" />
           )}
-          {localize('com_ui_mm_review_assumptions_title', { count: queueCount })}
+          {queueCount < queueTotal
+            ? localize('com_ui_mm_review_assumptions_title_partial', {
+                count: queueCount,
+                total: queueTotal,
+              })
+            : localize('com_ui_mm_review_assumptions_title', {
+                count: queueCount,
+                total: queueTotal,
+              })}
         </button>
         {!queueCollapsed && (
           <div className="max-h-48 overflow-y-auto">

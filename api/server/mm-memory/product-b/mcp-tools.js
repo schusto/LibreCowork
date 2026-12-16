@@ -1184,7 +1184,8 @@ function createConversationTools(opts) {
     requireUserId(a.userId, 'load_conversation');
     const id = requireString(a.conversation_id, 'conversation_id', 'load_conversation');
 
-    const convo = await libDb()
+    const libDbHandle = await libDb();
+    const convo = await libDbHandle
       .collection('conversations')
       .findOne({ conversationId: id, user: a.userId });
     if (!convo) {
@@ -1194,7 +1195,7 @@ function createConversationTools(opts) {
       );
     }
 
-    const allMsgs = await libDb()
+    const allMsgs = await libDbHandle
       .collection('messages')
       .find({ conversationId: id })
       .sort({ createdAt: 1 })
@@ -1255,7 +1256,7 @@ function createConversationTools(opts) {
         ? Math.min(a.limit, CONV_SEARCH_MAX_RESULTS)
         : CONV_SEARCH_MAX_RESULTS;
 
-    const db = libDb();
+    const db = await libDb();
     const convos = await db
       .collection('conversations')
       .find({ user: a.userId, isArchived: { $ne: true } })

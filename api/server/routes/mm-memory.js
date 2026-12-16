@@ -16,6 +16,11 @@ const { requireJwtAuth, configMiddleware } = require('~/server/middleware');
 // memories route uses the same per-route pattern).
 const authed = [requireJwtAuth, configMiddleware];
 const { createResolveTools } = require('../mm-memory/product-b/mcp-tools');
+// MM-115 follow-up: the HOST conversation-db factory for resolve quote
+// verification (MM-77). The MCP server passes libDb; the route did not,
+// so every quoted confirm fell to the non-attested path and single-source
+// confirms silently did not promote. Same cached factory, same db.
+const { getConvDb } = require('../mm-memory/product-b/mcp-server');
 const { createStore } = require('../mm-memory/product-b/store');
 // MM-68 (BE-14): the Mongo-native semantic search leg. Config-gated
 // (memory.mm.embeddings.enabled, DEFAULT OFF); absent/disabled/unreachable =>
@@ -193,8 +198,9 @@ function ensureReady(req) {
             vectorSearch: semanticLeg.vectorSearch,
             embedder: semanticLeg.embedder,
             searchConfig,
+            libDb: () => getConvDb(store),
           }
-        : { store, searchConfig },
+        : { store, searchConfig, libDb: () => getConvDb(store) },
     );
     if (!modelLayer) {
       // MM-94: transport resolution + MM-89 tier wiring moved verbatim into
