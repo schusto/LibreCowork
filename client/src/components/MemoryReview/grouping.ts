@@ -42,6 +42,19 @@ export function clampMaxMembers(value: number): number {
   return Math.min(MAX_MEMBERS_MAX, Math.max(MAX_MEMBERS_MIN, n));
 }
 
+/** MM-111 defect 3: corpus-derived default group size. The fixed
+ *  MAX_MEMBERS_DEFAULT (12, wg-browser's control default) yields ~10-15
+ *  groups only for corpora around 100-200 pages; on a larger corpus (e.g.
+ *  295 pages) it subdivides everything into dozens of chunks. Targeting
+ *  ~12 groups instead: ceil(pageCount / 12) grows the cap with the corpus,
+ *  clamped into the same 4..60 window user input gets. 295 pages -> 25.
+ *  Pure function of its input; the grouping ALGORITHM is untouched. */
+export function defaultMaxMembersFor(pageCount: number): number {
+  const n = Math.trunc(pageCount);
+  if (!Number.isFinite(n) || n <= 0) return MAX_MEMBERS_MIN;
+  return clampMaxMembers(Math.ceil(n / MAX_MEMBERS_DEFAULT));
+}
+
 // ── tokenizer (mirrors api/server/mm-memory/core/search.js doctrine) ────────
 // Lowercase, strip punctuation EXCEPT the hyphen (Swedish compounds like
 // "malmö-blåa" and diacritic letters must survive), drop stopwords and

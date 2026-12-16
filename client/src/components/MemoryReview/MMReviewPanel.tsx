@@ -22,11 +22,18 @@ import {
   MMState,
   MMRelatedEdge,
 } from './api';
-import { groupPages, MAX_MEMBERS_DEFAULT, MAX_MEMBERS_MAX, MAX_MEMBERS_MIN } from './grouping';
+import {
+  groupPages,
+  defaultMaxMembersFor,
+  MAX_MEMBERS_DEFAULT,
+  MAX_MEMBERS_MAX,
+  MAX_MEMBERS_MIN,
+} from './grouping';
 import { PanelHeader, PanelContent } from '~/components/ui';
 import AssumptionsQueue from './AssumptionsQueue';
 import MMDetailDrawer from './MMDetailDrawer';
-import { useLocalize } from '~/hooks';
+import { useLocalize, useAuthContext } from '~/hooks';
+import { readGroupMax, writeGroupMax } from './groupPrefs';
 import { cn } from '~/utils';
 
 const LIFECYCLES = ['', 'assumption', 'confirmed', 'tombstone', 'superseded'];
@@ -272,6 +279,8 @@ export default function MMReviewPanel({
   const localize = useLocalize();
   const headingId = useId();
   const { showToast } = useToastContext();
+  /** MM-111 defect 4: the group size persists per user id (localStorage). */
+  const { user } = useAuthContext();
 
   const [state, setState] = useState<MMState | undefined>(undefined);
   const [pages, setPages] = useState<MMPage[]>([]);
@@ -296,14 +305,23 @@ export default function MMReviewPanel({
   const [groupByMode, setGroupByMode] = useState<GroupByMode>('none');
   const [maxMembersInput, setMaxMembersInput] = useState(String(MAX_MEMBERS_DEFAULT));
   const [groupMax, setGroupMax] = useState(MAX_MEMBERS_DEFAULT);
+  /** MM-111 defect 3: the corpus-derived default (defaultMaxMembersFor) is
+   *  applied ONCE, when pages first arrive and only while the user has not
+   *  touched the input — a user-set value is never clobbered by a reload.
+   *  The initial state stays MAX_MEMBERS_DEFAULT-derived until first load. */
+  const groupMaxInitRef = useRef(false);
   /** slug -> see_also edges from GET /related-graph; null = not loaded. */
   const [graphEdges, setGraphEdges] = useState<Map<string, MMRelatedEdge[]> | null>(null);
   /** True when the bulk endpoint failed or is absent (404): graph mode then
    *  falls back to the flat table with a notice, never crashes. */
   const [graphFailed, setGraphFailed] = useState(false);
-  /** Collapsed group labels (default: every group expanded, wg-browser pattern
-   *  inverted deliberately — the card mandates default-expanded). */
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  /** Expanded group labels. MM-111 defect 2: Erik's ruling 2026-12-16
+   *  OVERRIDES the card's default-expanded mandate — groups default
+   *  COLLAPSED and the overview shows group labels and counts, not member
+   *  lists. Inverting the state model (an "expanded" set instead of a
+   *  "collapsed" one) makes dynamically arriving groups default collapsed
+   *  for free; a group is expanded only when explicitly toggled. */
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
 
   const loadState = () => {
     mmState()
@@ -319,9 +337,20 @@ export default function MMReviewPanel({
       limit: 200,
     })
       .then((res) => {
-        setPages(res.pages ?? []);
+        const loaded = res.pages ?? [];
+        setPages(loaded);
         setTotal(res.total ?? 0);
         setLoadError(null);
+        if (!groupMaxInitRef.current && loaded.length) {
+          groupMaxInitRef.current = true;
+          // MM-111 defect 4: a persisted per-user value wins over the
+          // corpus-derived default; no user id -> skip persistence, keep
+          // the derived default.
+          const persisted = readGroupMax(user?.id);
+          const derived = persisted ?? defaultMaxMembersFor(loaded.length);
+          setMaxMembersInput(String(derived));
+          setGroupMax(derived);
+        }
       })
       .catch((e) => {
         setPages([]);
@@ -638,7 +667,10 @@ export default function MMReviewPanel({
                 value={maxMembersInput}
                 onChange={(e) => {
                   setMaxMembersInput(e.target.value);
-                  setGroupMax(clampGroupMax(e.target.value));
+                  const clamped = clampGroupMax(e.target.value);
+                  setGroupMax(clamped);
+                  // MM-111 defect 4: persist the clamped value per user.
+                  writeGroupMax(user?.id, clamped);
                 }}
               />
             </label>
@@ -722,7 +754,7 @@ export default function MMReviewPanel({
                     // out between renders.
                     if (!g.members.length) return [];
                     const label = g.label ?? '';
-                    const collapsed = collapsedGroups.has(label);
+                    const collapsed = !expandedGroups.has(label);
                     const header = (
                       <tr
                         key={`group-${label}`}
@@ -736,7 +768,7 @@ export default function MMReviewPanel({
                             aria-expanded={!collapsed}
                             data-testid={`mm-group-toggle-${label}`}
                             onClick={() =>
-                              setCollapsedGroups((cur) => {
+                              setExpandedGroups((cur) => {
                                 const next = new Set(cur);
                                 if (next.has(label)) next.delete(label);
                                 else next.add(label);

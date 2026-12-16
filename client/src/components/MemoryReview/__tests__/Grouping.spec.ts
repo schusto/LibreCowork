@@ -10,6 +10,7 @@ import {
   MAX_MEMBERS_MAX,
   MAX_MEMBERS_MIN,
   clampMaxMembers,
+  defaultMaxMembersFor,
   clusterBySubject,
   componentKey,
   groupPages,
@@ -267,5 +268,52 @@ describe('clusterBySubject / componentKey are exported pure helpers', () => {
     const groups = clusterBySubject(pages);
     expect(groups[0].label).toBe('Shared'); // size 2 beats "Other" (size 1)
     expect(groups[0].members.map((m) => m.slug)).toEqual(['b1', 'b2']);
+  });
+});
+
+describe('defaultMaxMembersFor (MM-111 defect 3: ~12 groups by default)', () => {
+  it('clamps ceil(pageCount / 12) into the 4..60 window', () => {
+    // 295 pages -> ceil(295/12) = 25 (the ticket's worked example).
+    expect(defaultMaxMembersFor(295)).toBe(25);
+    // Small corpora clamp to the floor; huge ones to the ceiling.
+    expect(defaultMaxMembersFor(1)).toBe(MAX_MEMBERS_MIN);
+    expect(defaultMaxMembersFor(48)).toBe(4); // ceil(48/12)=4, at the floor
+    expect(defaultMaxMembersFor(600)).toBe(50); // ceil(600/12)=50, under the cap
+    expect(defaultMaxMembersFor(1000)).toBe(MAX_MEMBERS_MAX); // ceil > 60 -> clamped
+    expect(defaultMaxMembersFor(0)).toBe(MAX_MEMBERS_MIN);
+  });
+
+  it('a ~295-page sparse corpus partitions into 10-15 groups', () => {
+    // Synthetic corpus: 295 pages, clustered ring topology with realistic
+    // edge density (average degree ~2.2, within the ticket's 1.5-3 window).
+    // Deterministic: seeded LCG, no Math.random, so the assertion is stable.
+    let seed = 42;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const N = 295;
+    const slugs = Array.from({ length: N }, (_, i) => `page-${String(i).padStart(4, '0')}`);
+    const pages: MMGroupInput[] = slugs.map((slug) => ({ slug, subject: slug }));
+    // Ring backbone: every page links to its neighbours (degree 2 baseline).
+    const link = (a: number, b: number) => {
+      if (a === b) return;
+      pages[a].see_also = [...(pages[a].see_also ?? []), edge(slugs[b])];
+      pages[b].see_also = [...(pages[b].see_also ?? []), edge(slugs[a])];
+    };
+    for (let i = 0; i < N; i++) link(i, (i + 1) % N);
+    // Sparse random chords: ~30 extra edges on top of the 295 ring edges.
+    // Total undirected edges ~325 over 295 nodes -> average degree ~2.2.
+    for (let k = 0; k < 30; k++) {
+      link(Math.floor(rand() * N), Math.floor(rand() * N));
+    }
+    const maxMembers = defaultMaxMembersFor(N);
+    const groups = groupPages(pages, { mode: 'graph', maxMembers });
+    // The ticket expects components + subdivision to land near 12 groups;
+    // assert the 10-15 window and surface the measured count on failure.
+    expect(groups.length).toBeGreaterThanOrEqual(10);
+    expect(groups.length).toBeLessThanOrEqual(15);
+    // Hard guarantee still holds: no group exceeds the cap.
+    for (const g of groups) expect(g.members.length).toBeLessThanOrEqual(maxMembers);
   });
 });

@@ -4241,5 +4241,20 @@
   "com_ui_mm_review_group_max_label": "Max group size",
   "com_ui_mm_review_group_count": "{{count}} pages",
   "com_ui_mm_review_group_ungrouped": "Ungrouped",
-  "com_ui_mm_review_group_graph_unavailable": "Related graph unavailable; showing a flat list."
+  "com_ui_mm_review_group_graph_unavailable": "Related graph unavailable; showing a flat list.",
+  "com_ui_mm_review_lifecycle_assumption": "assumption",
+  "com_ui_mm_review_lifecycle_confirmed": "confirmed",
+  "com_ui_mm_review_lifecycle_tombstone": "tombstone",
+  "com_ui_mm_review_lifecycle_superseded": "superseded",
+  "com_ui_mm_review_staleness_any": "any freshness",
+  "com_ui_mm_review_staleness_fresh": "fresh",
+  "com_ui_mm_review_staleness_stale": "stale",
+  "com_ui_mm_review_staleness_unknown": "unknown",
+  "com_ui_mm_review_status_active": "active",
+  "com_ui_mm_review_status_confirmed": "confirmed",
+  "com_ui_mm_review_status_draft": "draft",
+  "com_ui_mm_review_status_archived": "archived",
+  "com_ui_mm_review_group_mode_none": "none",
+  "com_ui_mm_review_group_mode_graph": "graph",
+  "com_ui_mm_review_group_mode_subject": "subject"
 }

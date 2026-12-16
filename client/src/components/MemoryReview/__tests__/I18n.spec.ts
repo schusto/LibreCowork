@@ -1,0 +1,65 @@
+/**
+ * MM-111 (defect 1): every DYNAMIC translation key MMReviewPanel builds must
+ * resolve in en/translation.json. The panel constructs keys at runtime
+ * (`com_ui_mm_review_lifecycle_${value}` etc.); i18next returns the key
+ * itself when a key is missing, so a missing entry renders as raw key text
+ * in the UI. This spec enumerates every prefix the panel builds and asserts
+ * the constructed key exists in the EN translation file as a non-empty
+ * string that is not the key itself.
+ *
+ * Mirrors the panel's source constants (MMReviewPanel.tsx):
+ *   LIFECYCLES  = ['', 'assumption', 'confirmed', 'tombstone', 'superseded']
+ *   STATUSES    = ['', 'active', 'confirmed', 'draft', 'archived']
+ *   STALENESS   = ['any', 'fresh', 'stale'] (filter) + 'unknown' (stalenessOf output)
+ *   GROUP_MODES = ['none', 'graph', 'subject']
+ * The '' filter values route to the existing *_any keys, so they are covered
+ * via the '_any' assertion rather than an empty suffix.
+ */
+import en from '~/locales/en/translation.json';
+
+const translations = en as Record<string, unknown>;
+
+/** The panel's dynamic key families: base prefix + every suffix it builds. */
+const DYNAMIC_FAMILIES: Array<{ prefix: string; suffixes: string[] }> = [
+  // LifecycleChip + lifecycle filter options ('' -> _any, which exists).
+  {
+    prefix: 'com_ui_mm_review_lifecycle_',
+    suffixes: ['any', 'assumption', 'confirmed', 'tombstone', 'superseded'],
+  },
+  // Staleness filter ('any'|'fresh'|'stale') + stalenessOf output ('unknown').
+  { prefix: 'com_ui_mm_review_staleness_', suffixes: ['any', 'fresh', 'stale', 'unknown'] },
+  // Status filter options ('' -> _any, which exists).
+  {
+    prefix: 'com_ui_mm_review_status_',
+    suffixes: ['any', 'active', 'confirmed', 'draft', 'archived'],
+  },
+  // Group-by select options.
+  { prefix: 'com_ui_mm_review_group_mode_', suffixes: ['none', 'graph', 'subject'] },
+];
+
+describe('MMReviewPanel dynamic i18n keys (MM-111 defect 1)', () => {
+  it.each(DYNAMIC_FAMILIES)('$prefix resolves for every dynamic suffix', ({ prefix, suffixes }) => {
+    for (const suffix of suffixes) {
+      const key = `${prefix}${suffix}`;
+      const value = translations[key];
+      expect(typeof value).toBe('string');
+      // i18next returns the key itself when the entry is missing.
+      expect(value).not.toBe(key);
+      expect((value as string).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('detail recurrence key resolves (i18next plural family)', () => {
+    // DetailRegion.tsx builds com_ui_mm_review_detail_recurrence with
+    // { count, convs }; useLocalize's TranslationKeys type accepts the plural
+    // base key and i18next picks _one/_other from count.
+    for (const suffix of ['one', 'other']) {
+      const key = `com_ui_mm_review_detail_recurrence_${suffix}`;
+      const value = translations[key];
+      expect(typeof value).toBe('string');
+      expect(value).not.toBe(key);
+      expect((value as string)).toContain('{{count}}');
+      expect((value as string)).toContain('{{convs}}');
+    }
+  });
+});

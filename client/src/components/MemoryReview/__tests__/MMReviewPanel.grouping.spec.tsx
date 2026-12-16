@@ -79,6 +79,13 @@ jest.mock('~/hooks', () => ({
     }
     return out;
   },
+  // MM-111 defect 4: the panel persists the group size per user id.
+  // Identity is injected per test through globalThis (ConfigRegion.spec
+  // pattern); default: a stable test user.
+  useAuthContext: () => {
+    const user = (globalThis as { __mmAuthUser?: { id?: string } | null }).__mmAuthUser;
+    return { user: user === undefined ? { id: 'test-user-1' } : user };
+  },
 }));
 jest.mock('~/components/ui', () => ({
   PanelHeader: ({
@@ -126,6 +133,10 @@ const lonely = page({ slug: 'lonely', subject: 'Lonely notes' });
 describe('MMReviewPanel grouping (MM-64 / UI-14)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // MM-111 defect 4: each test starts from a clean persisted store and a
+    // known identity (the ~/hooks mock defaults to { id: 'test-user-1' }).
+    (globalThis as { __mmAuthUser?: { id?: string } | null }).__mmAuthUser = undefined;
+    window.localStorage.clear();
     mockMmState.mockResolvedValue({ mmEnabled: true, upstreamReadable: true });
     // Filter-aware: the panel re-fetches with { lifecycle } when the filter
     // changes; a static mock would defeat the U12/R3 vanish assertion.
@@ -156,7 +167,7 @@ describe('MMReviewPanel grouping (MM-64 / UI-14)', () => {
     expect(mockMmRelatedGraph).not.toHaveBeenCalled();
   });
 
-  it('subject mode groups by subject with expandable headers (default expanded)', async () => {
+  it('subject mode groups by subject with headers DEFAULT COLLAPSED (Erik ruling 2026-12-16)', async () => {
     render(<MMReviewPanel />);
     await screen.findByTestId('mm-page-row-alpha');
     const select = screen.getByTestId('mm-group-mode');
@@ -169,13 +180,18 @@ describe('MMReviewPanel grouping (MM-64 / UI-14)', () => {
     // (wg-browser non-component modes key on the RAW field value; see
     // grouping.ts clusterBySubject), so the testid carries the subject's
     // original casing.
+    // MM-111 defect 2: Erik's ruling 2026-12-16 OVERRIDES the card's
+    // default-expanded mandate: groups default COLLAPSED; the overview shows
+    // group labels and counts, not member lists.
     const planningGroup = await screen.findByTestId('mm-group-Alpha planning');
     expect(within(planningGroup).getByTestId('mm-group-toggle-Alpha planning')).toHaveAttribute(
       'aria-expanded',
-      'true',
+      'false',
     );
-    expect(screen.getByTestId('mm-page-row-alpha')).toBeInTheDocument();
-    expect(screen.getByTestId('mm-page-row-beta')).toBeInTheDocument();
+    // Collapsed by default: NO member rows of any group are visible.
+    expect(screen.queryByTestId('mm-page-row-alpha')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mm-page-row-beta')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mm-page-row-lonely')).not.toBeInTheDocument();
     expect(screen.getByTestId('mm-group-Lonely notes')).toBeInTheDocument();
     // Member count rides the header. The localize mock renders the raw key
     // (it only substitutes '{{key}}' placeholders, not '{key}'), so assert
@@ -188,23 +204,34 @@ describe('MMReviewPanel grouping (MM-64 / UI-14)', () => {
     expect(
       within(planningGroup).getByText(localizeMock('com_ui_mm_review_group_count', { count: 2 })),
     ).toBeInTheDocument();
+    // Toggling the header expands exactly that group's members.
+    await userEvent.click(within(planningGroup).getByTestId('mm-group-toggle-Alpha planning'));
+    expect(
+      within(planningGroup).getByTestId('mm-group-toggle-Alpha planning'),
+    ).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('mm-page-row-alpha')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-page-row-beta')).toBeInTheDocument();
+    // The other group stays collapsed.
+    expect(screen.queryByTestId('mm-page-row-lonely')).not.toBeInTheDocument();
   });
 
-  it('collapsing a group hides its member rows; expanding restores them', async () => {
+  it('expanding a group reveals its member rows; collapsing hides them again', async () => {
     render(<MMReviewPanel />);
     await screen.findByTestId('mm-page-row-alpha');
     fireEvent.change(screen.getByTestId('mm-group-mode'), { target: { value: 'subject' } });
     await screen.findByTestId('mm-group-Alpha planning');
     const toggle = screen.getByTestId('mm-group-toggle-Alpha planning');
+    // MM-111 defect 2: default collapsed; the first click EXPANDS.
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('mm-page-row-alpha')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-page-row-beta')).toBeInTheDocument();
+    // The other group is untouched (still collapsed).
+    expect(screen.queryByTestId('mm-page-row-lonely')).not.toBeInTheDocument();
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('mm-page-row-alpha')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mm-page-row-beta')).not.toBeInTheDocument();
-    // The other group is untouched.
-    expect(screen.getByTestId('mm-page-row-lonely')).toBeInTheDocument();
-    await userEvent.click(toggle);
-    expect(screen.getByTestId('mm-page-row-alpha')).toBeInTheDocument();
-    expect(screen.getByTestId('mm-page-row-beta')).toBeInTheDocument();
   });
 
   it('graph mode fetches the bulk endpoint once and renders components', async () => {
@@ -254,8 +281,34 @@ describe('MMReviewPanel grouping (MM-64 / UI-14)', () => {
     await screen.findByTestId('mm-page-row-alpha');
     fireEvent.change(screen.getByTestId('mm-group-mode'), { target: { value: 'subject' } });
     await screen.findByTestId('mm-group-Alpha planning');
+    // MM-111 defect 2: groups default collapsed; expand first.
+    await userEvent.click(screen.getByTestId('mm-group-toggle-Alpha planning'));
     await userEvent.click(screen.getByTestId('mm-page-row-alpha'));
     expect(onSelectRow).toHaveBeenCalledWith(expect.objectContaining({ slug: 'alpha' }));
+  });
+
+  it('defaults the max group size from the loaded corpus (MM-111 defect 3)', async () => {
+    // 295 pages -> defaultMaxMembersFor(295) = 25 (ceil(295/12), clamped).
+    const N = 295;
+    const many = Array.from({ length: N }, (_, i) =>
+      page({ slug: `bulk-${String(i).padStart(4, '0')}`, subject: `Bulk ${i}` }),
+    );
+    mockMmPages.mockImplementation((opts?: { lifecycle?: string }) => {
+      const all = opts?.lifecycle ? many.filter((p) => p.lifecycle === opts.lifecycle) : many;
+      return Promise.resolve({ pages: all, total: all.length });
+    });
+    mockMmRelatedGraph.mockResolvedValue({
+      nodes: many.map((p) => ({ slug: p.slug, see_also: [] })),
+      total: N,
+    });
+    render(<MMReviewPanel />);
+    await screen.findByTestId('mm-page-row-bulk-0000');
+    fireEvent.change(screen.getByTestId('mm-group-mode'), { target: { value: 'graph' } });
+    await waitFor(() => expect(mockMmRelatedGraph).toHaveBeenCalledTimes(1));
+    // All pages unlinked -> one "unlinked" group; the header shows the count
+    // and the input carries the corpus-derived default, not the fixed 12.
+    await screen.findByTestId('mm-group-unlinked');
+    expect(screen.getByTestId('mm-group-max')).toHaveValue(25);
   });
 
   it('maxMembers input clamps to 4..60', async () => {
@@ -273,5 +326,41 @@ describe('MMReviewPanel grouping (MM-64 / UI-14)', () => {
     // Clamped to 60: still renders, no crash, component intact.
     expect(screen.getByTestId('mm-group-alpha')).toBeInTheDocument();
     expect(screen.getByTestId('mm-group-unlinked')).toBeInTheDocument();
+  });
+
+  it('persists the group size per user and restores it on remount (MM-111 defect 4)', async () => {
+    const { unmount } = render(<MMReviewPanel />);
+    await screen.findByTestId('mm-page-row-alpha');
+    fireEvent.change(screen.getByTestId('mm-group-mode'), { target: { value: 'graph' } });
+    await screen.findByTestId('mm-group-alpha');
+    const maxInput = screen.getByTestId('mm-group-max');
+    await userEvent.clear(maxInput);
+    await userEvent.type(maxInput, '7');
+    // The change wrote to the per-user persisted store (jsdom localStorage).
+    expect(window.localStorage.getItem('mm_review_group_max:test-user-1')).toBe('7');
+    // Remount: the persisted value comes back as the initial input value.
+    unmount();
+    render(<MMReviewPanel />);
+    await screen.findByTestId('mm-page-row-alpha');
+    fireEvent.change(screen.getByTestId('mm-group-mode'), { target: { value: 'graph' } });
+    await screen.findByTestId('mm-group-alpha');
+    expect(screen.getByTestId('mm-group-max')).toHaveValue(7);
+  });
+
+  it('skips persistence when there is no authenticated user', async () => {
+    (globalThis as { __mmAuthUser?: { id?: string } | null }).__mmAuthUser = null;
+    render(<MMReviewPanel />);
+    await screen.findByTestId('mm-page-row-alpha');
+    fireEvent.change(screen.getByTestId('mm-group-mode'), { target: { value: 'graph' } });
+    await screen.findByTestId('mm-group-alpha');
+    const maxInput = screen.getByTestId('mm-group-max');
+    await userEvent.clear(maxInput);
+    await userEvent.type(maxInput, '9');
+    // No user id -> no key written (decision: skip, not a shared fallback).
+    expect(window.localStorage.getItem('mm_review_group_max:')).toBeNull();
+    const keys = Object.keys(window.localStorage).filter((k) =>
+      k.startsWith('mm_review_group_max'),
+    );
+    expect(keys).toHaveLength(0);
   });
 });
