@@ -212,14 +212,21 @@ export function clusterBySubject(pages: MMGroupInput[]): MMGroup[] {
 
 // ── graph mode (cluster.js component port) ──────────────────────────────────
 
-/** Edge kinds that carry the component relation (cluster.js: related ∪
- *  supersedes/superseded_by; the MM projection adds cooccur, which the
- *  review surface renders as a first-class relation since MM-65). */
-const COMPONENT_EDGE_TYPES = new Set(['related', 'cooccur', 'supersedes', 'superseded_by']);
+/** Edge kinds that carry the component relation. Reference rule (wg-browser
+ *  lib/cluster.js, component mode): the union-find runs over related ∪
+ *  supersedes/superseded_by ONLY. cooccur edges contribute to the degree-0
+ *  "unlinked" detection (buildAdjacency keeps ALL edge kinds for adjacency)
+ *  but NEVER to component membership: co-occurrence proves a pair met, not
+ *  that the pages belong together. MM-115 re-pointed the MM projection to
+ *  this reference rule (MM-65 had rendered cooccur as a first-class
+ *  component relation). */
+const COMPONENT_EDGE_TYPES = new Set(['related', 'supersedes', 'superseded_by']);
 
 /** Undirected adjacency over the displayed set: slug -> Map(neighbour, weight).
- *  Edges to slugs outside the displayed set are ignored (a component is only
- *  as real as the pages currently on screen). */
+ *  ALL edge kinds (including cooccur) contribute to degree, so the degree-0
+ *  "unlinked" bucket sees cooccur-only pages as linked. Edges to slugs
+ *  outside the displayed set are ignored (a component is only as real as
+ *  the pages currently on screen). */
 function buildAdjacency(pages: MMGroupInput[]): Map<string, Map<string, number>> {
   const live = new Set(pages.map((p) => p.slug));
   const adj = new Map<string, Map<string, number>>();
@@ -229,8 +236,10 @@ function buildAdjacency(pages: MMGroupInput[]): Map<string, Map<string, number>>
   };
   for (const p of pages) {
     for (const e of p.see_also ?? []) {
-      if (!e || !COMPONENT_EDGE_TYPES.has(e.type)) continue;
-      if (!live.has(e.to)) continue;
+      // ALL edge kinds count for adjacency: a page with only cooccur edges
+      // has non-zero degree and must NOT land in the "unlinked" bucket
+      // (reference rule: cooccur feeds degree/unlinked detection only).
+      if (!e || !live.has(e.to)) continue;
       add(p.slug, e.to);
       add(e.to, p.slug);
     }
@@ -335,6 +344,30 @@ function subdivide(
   return parts;
 }
 
+/** Most-common significant token across the given pages (hSuggest-style
+ *  scoring shape, MM-115): token frequency over member names and subjects
+ *  (name weighed double over subject), via the same tokenizer (stopwords and
+ *  short tokens dropped). Deterministic: ties break to the lexicographically
+ *  lowest token; returns null when no significant token exists. */
+function commonToken(pages: MMGroupInput[]): string | null {
+  const freq = new Map<string, number>();
+  const bump = (t: string, w: number) => freq.set(t, (freq.get(t) ?? 0) + w);
+  for (const p of pages) {
+    for (const t of tokenize(p.name)) bump(t, 2);
+    for (const t of tokenize(p.subject)) bump(t, 1);
+  }
+  let best: string | null = null;
+  let bestN = 0;
+  for (const t of [...freq.keys()].sort()) {
+    const n = freq.get(t)!;
+    if (n > bestN) {
+      best = t;
+      bestN = n;
+    }
+  }
+  return best;
+}
+
 /** Group by connected components over the see_also projected graph.
  *  Zero-degree pages (no component edge to any displayed slug) form ONE
  *  explicit "unlinked" group pinned last. Oversized components are subdivided
@@ -398,10 +431,17 @@ export function groupByGraph(pages: MMGroupInput[], maxMembersRaw: number): MMGr
     // Oversized: deterministic subdivision + hard chunk-split.
     const parts = subdivide(ms, adj, maxMembers);
     parts.forEach((part, idx) => {
+      // MM-115: semantic part label — the most-common significant token of
+      // THAT part's members, not a bare chunk index. Falls back to the
+      // anchor slug when no significant token exists. The parent field
+      // stays the anchor slug; the label stays deterministic (ties break to
+      // the lowest token).
+      const partPages = [...part].sort().map((s) => bySlug.get(s)!);
+      const token = commonToken(partPages);
       groups.push({
-        label: `${min}:p${idx + 1}`,
+        label: token ? `${token}:p${idx + 1}` : `${min}:p${idx + 1}`,
         parent: min,
-        members: [...part].sort().map((s) => bySlug.get(s)!),
+        members: partPages,
       });
     });
   }

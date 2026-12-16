@@ -110,7 +110,11 @@ describe('groupPages mode=subject', () => {
 });
 
 describe('groupPages mode=graph (cluster.js component port)', () => {
-  it('unions see_also related/cooccur/supersedes/superseded_by edges into components', () => {
+  it('unions see_also related/supersedes/superseded_by edges into components (cooccur excluded, MM-115)', () => {
+    // Reference rule (wg-browser lib/cluster.js, component mode): the
+    // union-find runs over related ∪ supersedes/superseded_by ONLY. A
+    // cooccur edge contributes to degree/unlinked detection but NEVER to
+    // component membership.
     const pages = input([
       { slug: 'alpha', seeAlso: [edge('beta'), edge('gamma', 'cooccur')] },
       { slug: 'beta', seeAlso: [edge('alpha')] },
@@ -121,13 +125,43 @@ describe('groupPages mode=graph (cluster.js component port)', () => {
     ]);
     const groups = groupPages(pages, { mode: 'graph' });
     const byLabel = new Map(groups.map((g) => [g.label, g.members.map((m) => m.slug)]));
-    // Component named by its lexicographically smallest member.
-    expect(byLabel.get('alpha')).toEqual(['alpha', 'beta', 'gamma']);
+    // Component named by its lexicographically smallest member: alpha+beta
+    // via the related edge; gamma is NOT unioned in (cooccur only).
+    expect(byLabel.get('alpha')).toEqual(['alpha', 'beta']);
     expect(byLabel.get('delta')).toEqual(['delta', 'epsilon']);
+    // gamma has a non-zero degree (the cooccur edge to alpha), so it is NOT
+    // unlinked: it lands in its own singleton component named by itself.
+    expect(byLabel.get('gamma')).toEqual(['gamma']);
     // Zero-degree pages form ONE explicit "unlinked" group, pinned last.
     const unlinked = groups[groups.length - 1];
     expect(unlinked.label).toBe('unlinked');
     expect(unlinked.members.map((m) => m.slug)).toEqual(['lonely']);
+  });
+
+  it('MM-115: a cooccur-only graph produces NO component groups', () => {
+    // Every page carries cooccur edges only: no component membership at
+    // all. Non-zero degree keeps them out of "unlinked", so they land as
+    // singleton components (named by their own slug) — never one merged
+    // component. With subject data they would group by subject instead.
+    const pages = input([
+      { slug: 'alpha', subject: 'Shared', seeAlso: [edge('beta', 'cooccur')] },
+      { slug: 'beta', subject: 'Shared', seeAlso: [edge('alpha', 'cooccur')] },
+      { slug: 'gamma', seeAlso: [edge('delta', 'cooccur')] },
+      { slug: 'delta', seeAlso: [edge('gamma', 'cooccur')] },
+    ]);
+    const groups = groupPages(pages, { mode: 'graph' });
+    // No group contains more than one member: cooccur never unions.
+    for (const g of groups) {
+      expect(g.members.length).toBe(1);
+      expect(g.pinnedLast).toBeUndefined();
+    }
+    // And the partition covers every slug exactly once (group order is
+    // component-name order: alpha, beta, delta, gamma).
+    const all = groups.flatMap((g) => g.members.map((m) => m.slug)).sort();
+    expect(all).toEqual(['alpha', 'beta', 'delta', 'gamma']);
+    // Subject mode still groups them (the cooccur edges are irrelevant there).
+    const bySubject = groupPages(pages, { mode: 'subject' });
+    expect(bySubject[0].members.map((m) => m.slug)).toEqual(['alpha', 'beta']);
   });
 
   it('ignores edges to slugs outside the displayed set', () => {
@@ -249,12 +283,55 @@ describe('groupPages hard max-size guarantee (adversarial)', () => {
   });
 
   it('subdivided groups carry a deterministic parent-prefixed label', () => {
+    // The chain nodes have no name/subject: no significant token exists, so
+    // the label falls back to the anchor slug (byte-identical for the same
+    // input, deterministic part index).
     const groups = groupPages(chain(40), { mode: 'graph', maxMembers: 4 });
     expect(groups.length).toBeGreaterThanOrEqual(10);
     for (const g of groups) {
       expect(g.parent).toBe('node-000');
       expect(g.label).toMatch(/^node-000:p\d+$/);
     }
+  });
+
+  it('MM-115: subdivided groups carry a semantic token label, not just the anchor', () => {
+    // A 12-node clique over two topics: 'quokka' appears in 8 member names
+    // (freq 16, name weighed double), 'mangosteen' in 4 (freq 8). At
+    // maxMembers 4 the component subdivides; every part label is
+    // "<token>:p<n>" where <token> is the most-common significant token of
+    // THAT part's members (deterministic: ties break to the lowest token).
+    // The parent stays the anchor slug. (No shared word across the two
+    // topics: a shared token would tie at the same frequency in every part
+    // and win the tie-break everywhere.)
+    const slugs = Array.from({ length: 12 }, (_, i) => `hub-${String(i).padStart(2, '0')}`);
+    // Unique trailing word per member: no shared token can tie across
+    // parts and win the deterministic tie-break everywhere.
+    const names = slugs.map((_, i) =>
+      i < 8 ? `Quokka Zz${String(i).padStart(2, '0')}` : `Mangosteen Zz${String(i).padStart(2, '0')}`,
+    );
+    const pages: MMGroupInput[] = slugs.map((slug, i) => ({
+      slug,
+      name: names[i],
+      see_also: slugs.filter((s) => s !== slug).map((s) => edge(s)),
+    }));
+    const groups = groupPages(pages, { mode: 'graph', maxMembers: 4 });
+    expect(groups.length).toBeGreaterThanOrEqual(3); // 12 members / max 4
+    for (const g of groups) {
+      expect(g.parent).toBe('hub-00'); // anchor = lexicographically smallest
+      expect(g.label).toMatch(/^[a-z][a-z0-9-]*:p\d+$/);
+      expect(g.label).not.toBe('hub-00:p1'); // semantic, not the bare anchor
+    }
+    // The dominant token ('quokka', 8 of 12 members) labels the parts that
+    // contain quokka members; 'mangosteen' labels the rest. The parts are
+    // ordered by label-propagation bucket, not by token frequency, so
+    // assert presence, not position.
+    const labels = groups.map((g) => g.label);
+    expect(labels.some((l) => l.startsWith('quokka:'))).toBe(true);
+    expect(labels.some((l) => l.startsWith('mangosteen:'))).toBe(true);
+    // Determinism: same input twice -> byte-identical partition.
+    const a = JSON.stringify(groupPages(pages, { mode: 'graph', maxMembers: 4 }));
+    const b = JSON.stringify(groupPages(pages, { mode: 'graph', maxMembers: 4 }));
+    expect(b).toBe(a);
   });
 });
 

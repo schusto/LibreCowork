@@ -43,7 +43,11 @@ function projectSeeAlso(page, slug, allRows) {
     canon !== slug
       ? (derivedMap[canon] || []).filter((e) => e && e.to !== slug)
       : derivedMap[slug] || [];
-  return mergeSeeAlso(page, derived, slug);
+  // MM-115: the derived-edge whitelist. Explicit related/cooccur entries
+  // survive only when the ledger backs them, so a republish purges stale
+  // token-overlap-era edges (the reference REPLACED, never accumulated).
+  const derivedKeys = new Set(derived.map((e) => `${e.type}|${e.to}`));
+  return mergeSeeAlso(page, derived, slug, derivedKeys);
 }
 
 /**

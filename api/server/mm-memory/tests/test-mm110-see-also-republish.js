@@ -210,7 +210,15 @@ test('nightly: linkGrowth enabled republishes touched pages, summary.republished
   for (const slug of ['alpha-team', 'beta-project', 'zeta-team']) {
     const p = await s.getPage(USER, { slug });
     ok(p, `page ${slug} exists`);
-    const expected = mergeSeeAlso(p, derived[slug] || [], slug);
+    // MM-115: the production republish path passes the derived-edge
+    // whitelist; the expectation must mirror it exactly.
+    const pageDerived = derived[slug] || [];
+    const expected = mergeSeeAlso(
+      p,
+      pageDerived,
+      slug,
+      new Set(pageDerived.map((e) => `${e.type}|${e.to}`)),
+    );
     assert.deepStrictEqual(
       p.see_also,
       expected,
@@ -364,7 +372,14 @@ test('alias indirection: an alias slug derives from canonical rows, no edge back
   assert.strictEqual(canon, 'alpha-team', 'zzz-alias resolves to alpha-team');
   const derived = buildSeeAlso(rows);
   const expected = (derived['alpha-team'] || []).filter((e) => e && e.to !== 'zzz-alias');
-  const merged = mergeSeeAlso({}, expected, 'zzz-alias');
+  // MM-115: empty existing page, whitelist trivially satisfied; the
+  // fourth argument mirrors the production call shape.
+  const merged = mergeSeeAlso(
+    {},
+    expected,
+    'zzz-alias',
+    new Set(expected.map((e) => `${e.type}|${e.to}`)),
+  );
   ok(merged.length >= 1, `canonical projection is non-empty: ${JSON.stringify(merged)}`);
   ok(!merged.some((e) => e.to === 'zzz-alias'), 'no self-edge in the projection');
 

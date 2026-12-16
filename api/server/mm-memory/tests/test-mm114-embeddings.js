@@ -241,7 +241,15 @@ test('case 1: republishPageSeeAlso(store, uid, slug, rows, embedder) records one
   // list may be empty; the assertion is equality with the projection.)
   const allRows2 = await s.listRows(USER, {});
   const derived = buildSeeAlso(allRows2);
-  const expected = mergeSeeAlso(rec[0].page, derived['alpha-team'] || [], 'alpha-team');
+  // MM-115: mirror the production whitelist so the expectation matches the
+  // republishPageSeeAlso projection exactly.
+  const alphaDerived = derived['alpha-team'] || [];
+  const expected = mergeSeeAlso(
+    rec[0].page,
+    alphaDerived,
+    'alpha-team',
+    new Set(alphaDerived.map((e) => `${e.type}|${e.to}`)),
+  );
   eq(rec[0].page.see_also, expected, 'the embedded page carries the projected see_also');
   const stored = await s.getPage(USER, { slug: 'alpha-team' });
   eq(stored.see_also, expected, 'the stored page matches the projection');

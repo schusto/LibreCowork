@@ -243,7 +243,9 @@ test('both paths produce byte-identical see_also for the same ledger state', asy
   assert.deepStrictEqual(b, a, 'rebuild see_also must equal the republish projection');
 
   // The seed must actually exercise the axes (otherwise the test proves
-  // nothing): dedupe left ONE beta-project entry, explicit-related survived,
+  // nothing): dedupe left ONE beta-project entry, the stale explicit
+  // related entry WITHOUT a ledger row was PURGED (MM-115: the reference
+  // REPLACED seeAlso from the ledger, "derived, not accumulated"),
   // supersedes survived, and the list is sorted by (type, to).
   const keys = b.map((e) => `${e.type}:${e.to}`);
   assert.strictEqual(
@@ -251,13 +253,18 @@ test('both paths produce byte-identical see_also for the same ledger state', asy
     1,
     `derived edge appears exactly once: ${JSON.stringify(keys)}`,
   );
-  ok(keys.includes('related:gamma-notes'), 'explicit related entry kept');
+  ok(
+    !keys.includes('related:gamma-notes'),
+    `MM-115: explicit related entry with no ledger row must be purged, got ${JSON.stringify(keys)}`,
+  );
   ok(keys.includes('supersedes:old-alpha'), 'explicit non-related entry kept');
   const sorted = keys.slice().sort((x, y) => x.localeCompare(y));
   assert.deepStrictEqual(keys, sorted, 'merged list sorted by (type, to)');
   // Collision semantics (republishPage's, now shared): on a (type,to)
-  // collision the EXPLICIT entry wins - the stale page copy survives, the
-  // derived `why` does not clobber it. Both paths agree on this.
+  // collision the EXPLICIT entry wins - the whitelisted explicit copy
+  // survives, the derived `why` does not clobber it. Both paths agree on
+  // this. (MM-115: the whitelist only admits explicit entries the ledger
+  // backs; beta-project IS ledger-backed, so this axis still applies.)
   const beta = b.find((e) => e.to === 'beta-project');
   assert.strictEqual(
     beta.why,

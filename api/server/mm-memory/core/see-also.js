@@ -21,6 +21,12 @@
 
 const crypto = require('crypto');
 
+// Reference value from standalone-memory/core/wiki-format.js (MAX_SEE_ALSO =
+// 5): the reference capped the cooccur projection per page at 5 entries,
+// evidence-ordered. MM-115 ports the cap into buildSeeAlso (related entries
+// are LLM-endorsed and stay uncapped).
+const MAX_SEE_ALSO = 5;
+
 // Canonical unordered pair key; "" when unusable (missing/self pair).
 function pairKey(a, b) {
   if (!a || !b || a === b) return '';
@@ -80,11 +86,13 @@ function buildSeeAlso(ledgerRows) {
     if (r.kind === 'link') {
       if (invalidated.has(key)) continue; // undecided again: no edge projected
       const why = typeof r.why === 'string' && r.why ? r.why : 'related page';
-      edges.set(`related|${key}`, { type: 'related', pair: key, why });
+      edges.set(`related|${key}`, { type: 'related', pair: key, why, n: 0 });
     } else if (r.kind === 'cooccur') {
       const n = Number.isInteger(r.n) && r.n >= 1 ? r.n : 1;
       const why = `co-occurred in ${n} conversation${n === 1 ? '' : 's'}`;
-      edges.set(`cooccur|${key}`, { type: 'cooccur', pair: key, why });
+      // n is carried machine-readably on the edge (MM-115): the cap below
+      // orders by it; the why text stays human-readable only.
+      edges.set(`cooccur|${key}`, { type: 'cooccur', pair: key, why, n });
     }
   }
 
@@ -94,8 +102,9 @@ function buildSeeAlso(ledgerRows) {
     const [a, b] = e.pair.split('|'); // pairKey guarantees a < b
     if (!map[a]) map[a] = [];
     if (!map[b]) map[b] = [];
-    map[a].push({ type: e.type, to: b, why: e.why });
-    map[b].push({ type: e.type, to: a, why: e.why });
+    // __n: machine-readable evidence count for the cap below (cooccur only).
+    map[a].push({ type: e.type, to: b, why: e.why, __n: e.n });
+    map[b].push({ type: e.type, to: a, why: e.why, __n: e.n });
   }
 
   // Stable sort: type then to (and why as final tiebreak) — byte-identical
@@ -106,7 +115,45 @@ function buildSeeAlso(ledgerRows) {
         x.type.localeCompare(y.type) || x.to.localeCompare(y.to) || x.why.localeCompare(y.why),
     );
   }
-  return map;
+
+  // MM-115: cooccur projection cap (reference wiki-format.js MAX_SEE_ALSO).
+  // Per slug: related entries are LLM-endorsed and stay UNCAPPED; cooccur
+  // entries are capped at MAX_SEE_ALSO, evidence-ordered (n desc, then to
+  // asc for determinism). The sort above already ordered by type then to, so
+  // the cooccur slice keeps its order once re-sorted by n desc; the output
+  // order (type then to) is preserved by re-sorting after the slice, keeping
+  // the projection byte-identical for the same ledger.
+  for (const slug of Object.keys(map)) {
+    const related = map[slug].filter((e) => e.type === 'related');
+    const cooccurAll = map[slug].filter((e) => e.type === 'cooccur');
+    if (cooccurAll.length <= MAX_SEE_ALSO) continue; // nothing to cap
+    const nOf = (e) => {
+      if (e && e.__n !== undefined) return e.__n;
+      const m = /co-occurred in (\d+) conversation/.exec(e.why || '');
+      return m ? Number(m[1]) : 0;
+    };
+    const kept = [...cooccurAll]
+      .sort((x, y) => nOf(y) - nOf(x) || x.to.localeCompare(y.to))
+      .slice(0, MAX_SEE_ALSO);
+    // Output order when the cap bites: related entries first (uncapped,
+    // LLM-endorsed), then the kept cooccur entries evidence-ordered
+    // (n desc, to asc) — the reference projection order. Deterministic.
+    map[slug] = related.concat(kept);
+  }
+  // Drop the internal __n marker: the projected entry shape (contract v1
+  // §5.2) is { type, to, why } only; __n exists solely for the cap above.
+  // Rebuild the map with slug-sorted keys so JSON.stringify is
+  // byte-identical for the same ledger regardless of input order (the
+  // pre-MM-115 code inherited key order from the edge insertion order,
+  // which flipped when the ledger rows were reordered).
+  const out = {};
+  for (const slug of Object.keys(map).sort()) {
+    out[slug] = map[slug].map((e) => {
+      const { __n, ...rest } = e;
+      return rest;
+    });
+  }
+  return out;
 }
 
 /**
@@ -121,6 +168,14 @@ function buildSeeAlso(ledgerRows) {
  *     superseded_by, ...) are kept as-is;
  *   - explicit related/cooccur entries are kept ONLY when they point at
  *     another page (l.to && l.to !== slug) - a self-edge is never projected;
+ *   - MM-115 (reference: the reference REPLACED seeAlso from the ledger,
+ *     "derived, not accumulated"): when derivedKeys is given, explicit
+ *     related/cooccur entries survive ONLY when their 'type|to' key also
+ *     appears in the derived list (a derived-edge whitelist). A republish
+ *     therefore PURGES every explicit related/cooccur entry that has no
+ *     ledger row (the 1543 stale token-overlap-era edges). When derivedKeys
+ *     is omitted the old accumulate behaviour is kept (backward compat for
+ *     direct test callers); the three production call sites MUST pass it;
  *   - ledger-derived entries come last and never clobber an explicit copy:
  *     on a (type,to) collision the explicit entry wins (added first);
  *   - the merged list is sorted by type then to (localeCompare), so output
@@ -128,13 +183,19 @@ function buildSeeAlso(ledgerRows) {
  *
  * Pure and deterministic; stdlib-only (core discipline).
  */
-function mergeSeeAlso(existingPage, derivedLinks, slug) {
+function mergeSeeAlso(existingPage, derivedLinks, slug, derivedKeys) {
   const existing = (existingPage && existingPage.see_also) || [];
   const derived = Array.isArray(derivedLinks) ? derivedLinks : [];
   const explicit = existing.filter((l) => l && l.type !== 'related' && l.type !== 'cooccur');
-  const explicitRel = existing.filter(
-    (l) => l && (l.type === 'related' || l.type === 'cooccur') && l.to && l.to !== slug,
-  );
+  const whitelist = derivedKeys instanceof Set ? derivedKeys : null;
+  const explicitRel = existing.filter((l) => {
+    if (!l || (l.type !== 'related' && l.type !== 'cooccur')) return false;
+    if (!l.to || l.to === slug) return false; // a self-edge is never projected
+    // MM-115: with derivedKeys, explicit related/cooccur survive only when
+    // the ledger backs them (whitelist); without it, accumulate as before.
+    if (whitelist && !whitelist.has(`${l.type}|${l.to}`)) return false;
+    return true;
+  });
   const seenKeys = new Set();
   const links = [];
   for (const l of explicit.concat(explicitRel, derived)) {
@@ -150,4 +211,12 @@ function mergeSeeAlso(existingPage, derivedLinks, slug) {
   return links;
 }
 
-module.exports = { buildSeeAlso, mergeSeeAlso, pairKey, cooccurId, linkId, linkRejectId };
+module.exports = {
+  buildSeeAlso,
+  mergeSeeAlso,
+  pairKey,
+  cooccurId,
+  linkId,
+  linkRejectId,
+  MAX_SEE_ALSO,
+};

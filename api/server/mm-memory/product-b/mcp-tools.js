@@ -699,7 +699,10 @@ function createMcpTools(opts) {
     // MM-81: the merge itself lives in core/see-also.js (mergeSeeAlso) and is
     // shared with the rebuild's republish loop, so both paths produce
     // byte-identical projections for the same ledger state.
-    const links = mergeSeeAlso(existing, derived, slug);
+    // MM-115: derived-edge whitelist — explicit related/cooccur entries
+    // without a ledger row are purged (the reference REPLACED seeAlso).
+    const derivedKeys = new Set(derived.map((e) => `${e.type}|${e.to}`));
+    const links = mergeSeeAlso(existing, derived, slug, derivedKeys);
     // One stamp per republish: top-level and front_matter mirror agree.
     const page_updated = new Date().toISOString();
     const page = {

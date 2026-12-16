@@ -430,7 +430,14 @@ test('republishPage REBUILDS see_also from the ledger; explicit entries survive'
     types.includes('related:beta-project'),
     `ledger-derived edge projected: ${JSON.stringify(types)}`,
   );
-  ok(types.includes('related:hand-written-page'), 'explicit wiki-parsed entry not clobbered');
+  // MM-115 re-point: the reference REPLACED seeAlso from the ledger
+  // ("derived, not accumulated"). An explicit related entry with NO ledger
+  // row is now PURGED by the republish (derived-edge whitelist); the
+  // ledger-derived edge is what survives.
+  ok(
+    !types.includes('related:hand-written-page'),
+    `MM-115: explicit related entry with no ledger row must be purged, got ${JSON.stringify(types)}`,
+  );
 });
 
 // ── B. GROW: link-growth pass ───────────────────────────────────────────────

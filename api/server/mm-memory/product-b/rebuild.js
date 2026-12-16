@@ -490,7 +490,12 @@ function createRebuild(deps = {}) {
           const derived = buildSeeAlso(rows);
           for (const p of pages) {
             try {
-              const links = mergeSeeAlso(p, derived[p.slug] || [], p.slug);
+              // MM-115: derived-edge whitelist (same rule as republish.js):
+              // explicit related/cooccur entries without a ledger row are
+              // purged by the rebuild's republish loop.
+              const pageDerived = derived[p.slug] || [];
+              const derivedKeys = new Set(pageDerived.map((e) => `${e.type}|${e.to}`));
+              const links = mergeSeeAlso(p, pageDerived, p.slug, derivedKeys);
               await store.upsertPage(uid, { ...p, see_also: links });
               summary.republished.ok++;
             } catch (e) {
