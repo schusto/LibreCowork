@@ -10,6 +10,18 @@ const { buildMessages, SYSTEM_PROMPT } = require('./extraction-prompt');
 
 const DEFAULT_TIMEOUT_MS = 120000;
 
+// MM-113: the LINK tier is a pair judgment, not an extraction. When the call
+// site supplies no promptText the transport falls back to this minimal judge
+// instruction (the prompt-store slot 'link-judge' text normally wins). The
+// extraction SYSTEM_PROMPT must NEVER wrap a link-tier call: under it the
+// model answers {"proposals":[]} and the judge produces zero verdicts.
+const LINK_JUDGE_FALLBACK_SYSTEM_PROMPT = [
+  'You judge whether two knowledge-base pages should be linked.',
+  'Decide if the two pages below are genuinely related: do they cover the same subject, workflow, or decision, such that following a link between them helps?',
+  'Answer JSON only, no prose, no code fences, starting with { :',
+  '{"follow": true|false, "why": "one sentence naming the concrete shared subject"}',
+].join('\n');
+
 function createExtractionTransport(opts = {}) {
   const baseUrl = String(opts.baseUrl || '').replace(/\/+$/, '');
   const apiKey = opts.apiKey || '';
@@ -88,12 +100,27 @@ function createExtractionTransport(opts = {}) {
     const model = req.model || defaultModel;
     if (!model) return disabled('no model id for this tier');
 
-    // MM-104: the combined call site supplies PREBUILT messages from
-    // combined-prompt.js buildCombinedMessages (two prompt texts + envelope
-    // spec + cleaned transcript). Without req.messages the request body is
-    // byte-identical to before: extraction-prompt buildMessages(req.input).
-    const messages =
-      Array.isArray(req.messages) && req.messages.length ? req.messages : buildMessages(req.input);
+    // MM-113: the LINK tier builds a pair-judgment request, NOT the extraction
+    // envelope. Prebuilt messages (MM-104 combined tier) still win; then the
+    // link tier: system = req.promptText (the prompt-store 'link-judge' text)
+    // or the built-in fallback, user = req.input VERBATIM (no 'Transcript:'
+    // prefix). Every other tier keeps the byte-identical pre-MM-113
+    // construction: extraction-prompt buildMessages(req.input).
+    let messages;
+    if (Array.isArray(req.messages) && req.messages.length) {
+      messages = req.messages;
+    } else if (req.tier === 'link') {
+      const system =
+        typeof req.promptText === 'string' && req.promptText.trim()
+          ? req.promptText
+          : LINK_JUDGE_FALLBACK_SYSTEM_PROMPT;
+      messages = [
+        { role: 'system', content: system },
+        { role: 'user', content: String(req.input == null ? '' : req.input) },
+      ];
+    } else {
+      messages = buildMessages(req.input);
+    }
 
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -141,6 +168,15 @@ function createExtractionTransport(opts = {}) {
     if (it || ot) {
       usage.input_tokens = it;
       usage.output_tokens = ot;
+    }
+
+    // ── MM-113: the LINK tier returns the RAW judge text. verdictText() in
+    // link-growth.js reads verdict.text; returning normalized proposal
+    // OBJECTS here made verdictText return null, pairCheck return null, and
+    // the pair skipped WITHOUT counting against the budget (the 401-call,
+    // zero-link defect). The disabled paths above are unchanged for this tier.
+    if (req.tier === 'link') {
+      return { verdict: { verdict: 'ok', text: content }, usage };
     }
 
     // ── NEW PATH (MM-104): combined envelope {"extraction": [...], "personal": [...]}
@@ -194,4 +230,4 @@ function createExtractionTransport(opts = {}) {
   return { call, _systemPrompt: SYSTEM_PROMPT };
 }
 
-module.exports = { createExtractionTransport };
+module.exports = { createExtractionTransport, LINK_JUDGE_FALLBACK_SYSTEM_PROMPT };
