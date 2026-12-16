@@ -174,6 +174,41 @@ function eq(a, b, msg) {
   assert.deepStrictEqual(a, b, msg);
 }
 
+// ── MM-114 follow-up: baseUrl normalization (the live 404) ─────────────────
+//
+// The yaml supplies the BASE ('http://host.docker.internal:9000/v1'); the
+// store POSTs it verbatim unless normalized. Live run 2026-12-16: 295/295
+// pages failed with HTTP 404 because the base URL was POSTed without
+// '/embeddings'. The store now accepts both forms.
+
+test('baseUrl normalization: base form gets /embeddings appended, full form kept', async () => {
+  const { createEmbeddingStore } = require('../product-b/embeddings.js');
+  // A minimal db stub: createEmbeddingStore requires a collection()-shaped
+  // handle at construction, but embed() never touches it.
+  const dbStub = { collection: () => ({}) };
+  const fromBase = createEmbeddingStore({ db: dbStub, enabled: true, baseUrl: 'http://x:9000/v1' });
+  const fromFull = createEmbeddingStore({ db: dbStub, enabled: true, baseUrl: 'http://x:9000/v1/embeddings' });
+  const fromBaseSlash = createEmbeddingStore({ db: dbStub, enabled: true, baseUrl: 'http://x:9000/v1/' });
+  const captured = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    captured.push(String(url));
+    return { ok: true, json: async () => ({ data: [{ embedding: [0.1, 0.2] }] }) };
+  };
+  try {
+    await fromBase.embed('t');
+    await fromFull.embed('t');
+    await fromBaseSlash.embed('t');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  eq(captured, [
+    'http://x:9000/v1/embeddings',
+    'http://x:9000/v1/embeddings',
+    'http://x:9000/v1/embeddings',
+  ]);
+});
+
 // ── lifecycle ───────────────────────────────────────────────────────────────
 
 let client, s, dbsBefore = [];

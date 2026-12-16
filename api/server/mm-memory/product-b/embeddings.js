@@ -69,8 +69,16 @@ function createEmbeddingStore(opts) {
   }
   const enabled = options.enabled === true; // DEFAULT OFF: embedding costs calls
   const model = typeof options.model === 'string' && options.model ? options.model : DEFAULT_MODEL;
-  const baseUrl =
+  // MM-114 follow-up: baseUrl may be EITHER the full endpoint
+  // ('.../v1/embeddings') OR the base ('.../v1'), the form the yaml uses.
+  // Normalize: a trailing '/embeddings' is kept, otherwise it is appended.
+  // The 404 on the live run was this mismatch: the yaml base URL was
+  // POSTed verbatim.
+  const rawBaseUrl =
     typeof options.baseUrl === 'string' && options.baseUrl ? options.baseUrl : DEFAULT_BASE_URL;
+  const baseUrl = rawBaseUrl.replace(/\/+$/, '').endsWith('/embeddings')
+    ? rawBaseUrl.replace(/\/+$/, '')
+    : `${rawBaseUrl.replace(/\/+$/, '')}/embeddings`;
   const timeoutMs =
     Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
       ? options.timeoutMs
