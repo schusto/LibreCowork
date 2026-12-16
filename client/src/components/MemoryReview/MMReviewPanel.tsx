@@ -636,7 +636,13 @@ export default function MMReviewPanel({
         {/* MM-64 (UI-14): grouping controls (wg-browser app.js pattern:
             groupBy select + maxMembers input clamped 4..60, default 12). */}
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <div className="relative inline-flex items-center">
+          <div className="relative inline-flex items-center gap-1">
+            {/* MM-115 follow-up: Erik 2026-12-16 — the select had only an
+                aria-label (screen-reader only, invisible on screen). A
+                visible text label now names the control. */}
+            <span className="text-text-secondary text-xs">
+              {localize('com_ui_mm_review_group_mode_label')}
+            </span>
             <select
               className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
               value={groupByMode}
