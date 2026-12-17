@@ -79,6 +79,16 @@
 //      superseded (no live row left) proposes no new pairs and is excluded
 //      from the candidate universe; a page with ANY live row still does.
 //      Reported honestly in summary.link.supersededSkipped.
+//   MM-138 (nightly relink, docs/design/2026-12-18-mm-129-nightly-relink-
+//      design.md §4): a pass-local wall-clock budgetMs (default PLACEHOLDER
+//      BUDGET_MS_PLACEHOLDER_MS until the first run records wall-clock) is
+//      checked BETWEEN pairs (the MM-109 pattern, ingest-loop.js:606-611):
+//      the run stops cleanly with link.budgetExhausted true and an honest
+//      pairsRemaining count. Resumability needs no cursor: every verdict
+//      persists immediately, so a cut run resumes at the next undecided pair
+//      (verdict memory). Per-run wall-clock and avg seconds per judged call
+//      are recorded (summary.link.wallClockMs / avgSecPerCall): the
+//      measurement that settles the 2.5s vs 47s latency question (MM-124 §3).
 //
 // Writes go through store.appendRow — the same append-only ledger discipline
 // as ingest-loop (contract v1 validated at the store boundary).
@@ -111,6 +121,12 @@ const RELINK_MAX_NEW = 3; // reference RELINK_MAX_NEW: new accepted links/page/r
 const LINK_CHECK_BUDGET = 40; // reference LINK_CHECK_BUDGET: judge calls/run
 const PREFILTER_MIN_RARE_TOKENS = 2; // MM-112: deterministic plausibility bar
 const JUDGE_ENABLED_DEFAULT = true; // MM-112: the judge is the DEFAULT path
+// MM-138: the pass-local wall-clock budget default. PLACEHOLDER until the
+// first scheduled run records wall-clock (summary.link.wallClockMs /
+// avgSecPerCall settle the 2.5s vs 47s question, MM-124 §3): 900000 = 15
+// minutes, the design doc's proposed value (§4). Override: the
+// memory.mm.ingest.passes.linkGrowth.budgetMs yaml knob or runPass({ budgetMs }).
+const BUDGET_MS_PLACEHOLDER_MS = 900000;
 
 // Extract the judge's raw text from a model-layer verdict: a string-proposals
 // verdict (the shape transport stubs return) or verdict.text, else null.
@@ -236,6 +252,9 @@ function createLinkGrowth({
   maxNewPerPage,
   judgeEnabled,
   preFilterMinRareTokens,
+  // MM-138: pass-local wall-clock budget (ms). runPass({ budgetMs }) wins
+  // over this construction option, which wins over the PLACEHOLDER default.
+  budgetMs,
   // MM-70: per-user override of the judge toggle. runPass({ userId, judgeEnabled })
   // wins over the construction option (which carries the yaml ceiling); the
   // ingest loop resolves it from the per-user pass prefs. undefined/absent
@@ -275,6 +294,10 @@ function createLinkGrowth({
   const judgeOn = judgeOnRun(undefined);
   const minRare =
     Number.isFinite(preFilterMinRareTokens) ? preFilterMinRareTokens : PREFILTER_MIN_RARE_TOKENS;
+  // MM-138: the pass-local wall-clock budget. Positive finite number wins;
+  // anything else keeps the PLACEHOLDER default (documented as such until
+  // the first run records wall-clock).
+  const budgetMsDefault = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : BUDGET_MS_PLACEHOLDER_MS;
   // MM-90: the judge's prompt comes from the prompt-store slot 'link-judge'
   // (the same per-user discipline as the ingestion passes). Without a store
   // the judge is not constructed: the pass records a visible degradation
@@ -308,10 +331,14 @@ function createLinkGrowth({
   }
 
   /**
-   * runPass({ userId, force? }) -> { cooccur: {proposed, appended}, link: {...}, slugs, errors }
+   * runPass({ userId, force?, budgetMs? }) -> { cooccur: {proposed, appended}, link: {...}, slugs, errors }
    * Idempotent: re-running produces the same row ids and appends zero new rows.
    * force: re-litigate decided pairs (the reference --relink); newer verdict
    * rows outrank older ones, history keeps both.
+   * MM-138: budgetMs (positive ms) overrides the construction budget for
+   * this run; the pass checks the wall clock BETWEEN pairs (never mid-call,
+   * the MM-109 pattern) and stops cleanly with link.budgetExhausted true.
+   * MM-138: dryRun counts what WOULD be judged and writes nothing.
    */
   async function runPass(args) {
     const a = args || {};
@@ -320,6 +347,16 @@ function createLinkGrowth({
     }
     const userId = a.userId;
     const force = a.force === true;
+    // MM-138: per-run wall-clock budget override (MM-109 pattern: the run
+    // option beats the construction option, which beats the placeholder).
+    const runBudgetMs =
+      Number.isFinite(a.budgetMs) && a.budgetMs > 0 ? a.budgetMs : budgetMsDefault;
+    const dryRun = a.dryRun === true;
+    const runStart = Date.now();
+    // MM-138: checked BETWEEN pairs, never mid-call (the MM-109 discipline,
+    // ingest-loop.js:606-611). force bypasses the budget (the manual full
+    // run, mm-admin.js link-run --force).
+    const budgetExceeded = () => !force && Date.now() - runStart >= runBudgetMs;
     // MM-70: per-user judge override from the pass prefs (the loop resolves
     // it); absent => the construction option (ceiling) stands.
     const judgeOn = judgeOnRun(a.judgeEnabled);
@@ -342,6 +379,16 @@ function createLinkGrowth({
         // MM-137: slugs excluded from candidate generation because every
         // ledger row on the slug is superseded (work-graph.js:2023 parity).
         supersededSkipped: 0,
+        // MM-138: honest cut accounting. budgetExhausted is true only when
+        // the wall-clock budget stopped the run; pairsRemaining is the
+        // backlog (proposed minus judged) the next run resumes at.
+        budgetExhausted: false,
+        pairsRemaining: 0,
+        // MM-138: the latency measurement (settles the 2.5s vs 47s question,
+        // MM-124 §3): total wall-clock of this run and the average seconds
+        // per DECIDED pair (null when nothing was judged).
+        wallClockMs: 0,
+        avgSecPerCall: null,
         degraded: null,
       },
       // MM-110: touched-slug derivation. Every slug named by a row appended
@@ -628,10 +675,27 @@ function createLinkGrowth({
         summary.link.judgeSkipped++;
         continue;
       }
+      // MM-138: the pass-local wall-clock budget, checked BETWEEN pairs
+      // (never mid-call). The run stops cleanly; the remaining candidates
+      // are accounted as pairsRemaining, and the next run resumes at the
+      // first undecided pair (verdict memory: every verdict persisted
+      // immediately, so no cursor is needed).
+      if (budgetExceeded()) {
+        summary.link.budgetExhausted = true;
+        summary.link.pairsRemaining++;
+        continue;
+      }
       // Run budget (LINK_CHECK_BUDGET): judge calls per run, counted per
       // DECIDED (non-skip) pair, reported honestly below.
       if (summary.link.judged >= budget) {
         summary.link.budgetSkipped++;
+        continue;
+      }
+      // MM-138 dry run: the candidate count and the caps are already
+      // computed above; a dry run records what WOULD be judged and writes
+      // nothing (no prompt load, no judge call, no ledger row).
+      if (dryRun) {
+        summary.link.judgeSkipped++;
         continue;
       }
       if (promptBundle === null) {
@@ -730,6 +794,15 @@ function createLinkGrowth({
       }
     }
 
+    // MM-138: the latency measurement. wallClockMs is the whole run's
+    // wall-clock (candidate generation included); avgSecPerCall divides it
+    // by the DECIDED pair count (the judge-call denominator the 2.5s vs 47s
+    // question is about). Recorded on every run, including cut runs.
+    summary.link.wallClockMs = Date.now() - runStart;
+    summary.link.avgSecPerCall = summary.link.judged
+      ? Number((summary.link.wallClockMs / 1000 / summary.link.judged).toFixed(3))
+      : null;
+
     return summary;
   }
 
@@ -752,4 +825,7 @@ module.exports = {
   RELINK_MAX_NEW,
   LINK_CHECK_BUDGET,
   PREFILTER_MIN_RARE_TOKENS,
+  // MM-138: the pass-local wall-clock budget PLACEHOLDER (until the first
+  // run records wall-clock).
+  BUDGET_MS_PLACEHOLDER_MS,
 };

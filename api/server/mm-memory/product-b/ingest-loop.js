@@ -56,6 +56,18 @@
 // distill runs over accumulated pages; per-conversation folding below two
 // lessons has nothing to merge). runDistillSubPass is all-or-nothing: a
 // refused or failed fold keeps every lesson.
+//
+// MM-138 (nightly relink, docs/design/2026-12-18-mm-129-nightly-relink-
+// design.md): runLinkPassOnly({ userId?, userIds?, force?, budgetMs?,
+// dryRun? }) runs ONE link pass over the whole graph through the EXISTING
+// link-growth mechanism (candidate generation + judge + verdict memory, no
+// new algorithm) plus the MM-110 surgical republish of the touched slugs,
+// WITHOUT touching conversation ingest. Whole-graph nightly is the default
+// (old-system faithful, work-graph.js:2016); force stays manual-only.
+// Resumable: verdict memory makes decided pairs free, so a cut run resumes
+// at the next undecided pair. The relink timer knob is
+// memory.mm.relinkIntervalHours (SEPARATE from ingest.intervalHours, Erik
+// ruling 2026-12-18); product-b/scheduler.js drives it.
 
 const crypto = require('crypto');
 // MM-65 (BE-12): the nightly link-growth pass (cooccur + token-overlap links).
@@ -327,6 +339,9 @@ function createIngestionLoop({
       ...(typeof tunables.judgeEnabled === 'boolean'
         ? { judgeEnabled: tunables.judgeEnabled }
         : {}),
+      // MM-138: the pass-local wall-clock budget (yaml knob; the pass's own
+      // PLACEHOLDER default stands when absent).
+      ...(Number.isFinite(tunables.budgetMs) ? { budgetMs: tunables.budgetMs } : {}),
     });
   };
 
@@ -358,6 +373,65 @@ function createIngestionLoop({
     if (passPrefs && typeof passPrefs === 'object')
       return { getEffective: async () => passPrefs[uid] || null };
     return null;
+  }
+
+  // MM-138: the MM-110 surgical republish of touched slugs, extracted
+  // VERBATIM from runPass's republish block (same code, same semantics:
+  // only EXISTING pages are touched, best-effort, byte-identical
+  // projections) so runLinkPassOnly and runPass share ONE implementation.
+  // summary must carry `republished: { ok: 0, failed: [] }` before the call.
+  async function republishTouchedSlugs(summary, users) {
+    const { republishPageSeeAlso } = require('./republish.js');
+    // MM-114: refresh the touched pages' vectors best-effort while
+    // republishing. Injection wins; otherwise the embedder is constructed
+    // ONCE from the module config (lazy + cached; disabled or failing
+    // construction degrades to null = today's keyword/vector-free
+    // behaviour, and createSemanticLeg never throws).
+    let mmEmbedder = embedderOption || null;
+    if (mmEmbedder === undefined || mmEmbedder === null) {
+      if (!_embedderCache) {
+        _embedderCache = { embedder: null };
+        try {
+          if (typeof store.db === 'function') {
+            const { createSemanticLeg } = require('./embeddings.js');
+            const leg = createSemanticLeg({ db: store.db(), appConfig: config });
+            _embedderCache.embedder = leg ? leg.embedder : null;
+          }
+        } catch (e) {
+          _embedderCache.embedder = null; // degrade: no vectors, never fatal
+        }
+      }
+      mmEmbedder = _embedderCache.embedder;
+    }
+    summary.republished = { ok: 0, failed: [] };
+    for (const uid of [...new Set(users)]) {
+      // Touched slugs: from this run's linkGrowth + aliasMerge entries.
+      // Guard: a disabled pass records the disabled-object form (or an
+      // error entry with no slugs); both are skipped.
+      const touched = new Set();
+      for (const entry of Array.isArray(summary.linkGrowth) ? summary.linkGrowth : []) {
+        for (const slug of (entry && entry.slugs) || []) touched.add(slug);
+      }
+      for (const entry of Array.isArray(summary.aliasMerge) ? summary.aliasMerge : []) {
+        for (const slug of (entry && entry.slugs) || []) touched.add(slug);
+      }
+      if (!touched.size) continue;
+      // Deterministic order: sorted slugs.
+      const slugs = [...touched].sort();
+      try {
+        const allRows = await store.listRows(uid, {});
+        for (const slug of slugs) {
+          try {
+            const r = await republishPageSeeAlso(store, uid, slug, allRows, mmEmbedder);
+            if (r) summary.republished.ok++; // null = no page: never created
+          } catch (e) {
+            summary.republished.failed.push({ slug, error: e.message });
+          }
+        }
+      } catch (e) {
+        summary.republished.failed.push({ userId: uid, error: e.message });
+      }
+    }
   }
 
   /**
@@ -1158,57 +1232,10 @@ function createIngestionLoop({
     // page is never created. Best-effort: a failing page is recorded in
     // summary.republished.failed and never fails the run.
     if (users.length && (linkGrowthEnabled() || aliasMergeEnabled())) {
-      const { republishPageSeeAlso } = require('./republish.js');
-      // MM-114: refresh the touched pages' vectors best-effort while
-      // republishing. Injection wins; otherwise the embedder is constructed
-      // ONCE from the module config (lazy + cached; disabled or failing
-      // construction degrades to null = today's keyword/vector-free
-      // behaviour, and createSemanticLeg never throws).
-      let mmEmbedder = embedderOption || null;
-      if (mmEmbedder === undefined || mmEmbedder === null) {
-        if (!_embedderCache) {
-          _embedderCache = { embedder: null };
-          try {
-            if (typeof store.db === 'function') {
-              const { createSemanticLeg } = require('./embeddings.js');
-              const leg = createSemanticLeg({ db: store.db(), appConfig: config });
-              _embedderCache.embedder = leg ? leg.embedder : null;
-            }
-          } catch (e) {
-            _embedderCache.embedder = null; // degrade: no vectors, never fatal
-          }
-        }
-        mmEmbedder = _embedderCache.embedder;
-      }
-      summary.republished = { ok: 0, failed: [] };
-      for (const uid of [...new Set(users)]) {
-        // Touched slugs: from this run's linkGrowth + aliasMerge entries.
-        // Guard: a disabled pass records the disabled-object form (or an
-        // error entry with no slugs); both are skipped.
-        const touched = new Set();
-        for (const entry of Array.isArray(summary.linkGrowth) ? summary.linkGrowth : []) {
-          for (const slug of (entry && entry.slugs) || []) touched.add(slug);
-        }
-        for (const entry of Array.isArray(summary.aliasMerge) ? summary.aliasMerge : []) {
-          for (const slug of (entry && entry.slugs) || []) touched.add(slug);
-        }
-        if (!touched.size) continue;
-        // Deterministic order: sorted slugs.
-        const slugs = [...touched].sort();
-        try {
-          const allRows = await store.listRows(uid, {});
-          for (const slug of slugs) {
-            try {
-              const r = await republishPageSeeAlso(store, uid, slug, allRows, mmEmbedder);
-              if (r) summary.republished.ok++; // null = no page: never created
-            } catch (e) {
-              summary.republished.failed.push({ slug, error: e.message });
-            }
-          }
-        } catch (e) {
-          summary.republished.failed.push({ userId: uid, error: e.message });
-        }
-      }
+      // MM-138: the block moved VERBATIM into republishTouchedSlugs (one
+      // implementation shared with runLinkPassOnly); the call site keeps
+      // the same gate and the same summary shape.
+      await republishTouchedSlugs(summary, users);
     }
 
     if (modelLayer && modelLayer.meter) summary.meter = modelLayer.meter.snapshot();
@@ -1234,7 +1261,112 @@ function createIngestionLoop({
     return summary;
   }
 
-  return { runPass, proposalToRow };
+  /**
+   * MM-138: runLinkPassOnly({ userId?, userIds?, force?, budgetMs?, dryRun? })
+   *   -> { linkGrowth: [...], republished: { ok, failed }, errors: [...] }
+   *
+   * ONE link pass over the whole graph through the EXISTING link-growth
+   * mechanism (ensureLinkGrowth -> runPass: candidate generation + judge +
+   * verdict memory; no new algorithm) plus the MM-110 surgical republish of
+   * the touched slugs. Conversation ingest is NOT touched: no readConversations,
+   * no proposeLessons, no pointer advance. Whole-graph nightly is the
+   * default (old-system faithful, work-graph.js:2016); force re-litigates
+   * decided pairs and bypasses the wall-clock budget (manual-only, the
+   * mm-admin.js link-run --force surface). A cut run resumes at the next
+   * undecided pair: every verdict persists immediately (verdict memory),
+   * so no cursor is needed (design doc §4).
+   *
+   * Enablement: the linkGrowth pass toggle (memory.mm.ingest.passes.linkGrowth)
+   * governs the pass as everywhere; a disabled toggle records the same
+   * reason object runPass records. The per-user linkJudge pref applies
+   * exactly as in runPass (MM-70).
+   */
+  async function runLinkPassOnly(opts = {}) {
+    let users = [];
+    if (Array.isArray(opts.userIds) && opts.userIds.length) {
+      users = opts.userIds.slice();
+    } else if (typeof opts.userId === 'string' && opts.userId) {
+      users = [opts.userId];
+    } else if (ingestAdapter && typeof ingestAdapter.listUserIds === 'function') {
+      users = await ingestAdapter.listUserIds();
+    }
+
+    const summary = {
+      linkGrowth: [],
+      republished: { ok: 0, failed: [] },
+      errors: [],
+      // MM-138: honest cut accounting at the loop level too (the pass-level
+      // fields live on each linkGrowth entry's link summary).
+      budgetExhausted: false,
+      dryRun: opts.dryRun === true,
+    };
+    const runStart = Date.now();
+
+    if (!users.length) {
+      summary.reason = 'no-users (nothing to relink)';
+      return summary;
+    }
+    if (!linkGrowthEnabled()) {
+      summary.linkGrowth = {
+        enabled: false,
+        reason: 'pass-disabled (enable via memory.mm.ingest.passes.linkGrowth)',
+      };
+      return summary;
+    }
+
+    for (const uid of [...new Set(users)]) {
+      try {
+        const g = await ensureLinkGrowth();
+        // MM-70: the per-user pass pref (linkJudge) overrides the yaml
+        // judgeEnabled ceiling for this run, same resolution as runPass.
+        let judgeEnabledForUser;
+        const lgPrefs = prefsResolverFor(uid);
+        if (lgPrefs) {
+          try {
+            const r0 = await lgPrefs.getEffective(uid);
+            const eff0 = r0 && (r0.user || r0);
+            if (eff0 && typeof eff0 === 'object' && typeof eff0.linkJudge === 'boolean') {
+              judgeEnabledForUser = eff0.linkJudge;
+            }
+          } catch (e) {
+            summary.errors.push({
+              userId: uid,
+              error: `link-judge pass-pref lookup failed: ${e.message}`,
+            });
+          }
+        }
+        const r = await g.runPass({
+          userId: uid,
+          judgeEnabled: judgeEnabledForUser,
+          ...(opts.force === true ? { force: true } : {}),
+          ...(Number.isFinite(opts.budgetMs) && opts.budgetMs > 0 ? { budgetMs: opts.budgetMs } : {}),
+          ...(opts.dryRun === true ? { dryRun: true } : {}),
+        });
+        summary.linkGrowth.push({
+          userId: uid,
+          cooccur: r.cooccur,
+          link: r.link,
+          slugs: r.slugs || [],
+          errors: r.errors,
+        });
+        if (r.link && r.link.budgetExhausted) summary.budgetExhausted = true;
+      } catch (e) {
+        summary.linkGrowth.push({ userId: uid, error: e.message });
+      }
+    }
+
+    // MM-110 surgical republish of the touched slugs (the SAME projection
+    // the nightly republish block uses; a dry run writes nothing).
+    if (!summary.dryRun && Array.isArray(summary.linkGrowth)) {
+      await republishTouchedSlugs(summary, users);
+    } else {
+      summary.republished = { ok: 0, failed: [], skipped: summary.dryRun ? 'dry-run' : undefined };
+    }
+    summary.wallClockMs = Date.now() - runStart;
+    return summary;
+  }
+
+  return { runPass, runLinkPassOnly, proposalToRow };
 }
 
 module.exports = {

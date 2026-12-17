@@ -305,6 +305,66 @@ async function ingestRun(flags) {
   }
 }
 
+// ── subcommand: link-run (MM-138) ───────────────────────────────────────────
+
+/**
+ * MM-138: the standalone relink pass core (store-injectable, the
+ * classify-domains/republish pattern). Runs ONE link pass over the whole
+ * graph through the loop's runLinkPassOnly (the existing link-growth
+ * mechanism: candidate generation + judge + verdict memory) plus the MM-110
+ * surgical republish of touched slugs. Conversation ingest is NOT touched.
+ *
+ * flags: { user?, force?, dryRun?, budgetMs? }
+ *   --force   manual full run: re-litigates decided pairs AND bypasses the
+ *             pass-local wall-clock budget (Erik ruling: force stays
+ *             manual-only).
+ *   --dry-run counts what WOULD be judged and writes nothing (consistent
+ *             with classify-domains).
+ *   --budget-ms overrides the pass-local wall-clock budget for this run.
+ * Returns the run summary (JSON on stdout by the caller).
+ */
+async function linkRun(opts = {}) {
+  const cfg = resolveConfig({ configPath: opts.configPath });
+  const route = loadRoute();
+  const builtLayer = route.buildModelLayer(cfg.mm, cfg.appConfig);
+  printTierReport(builtLayer, cfg.mm);
+  const { modelLayer, stats } = withProgressLogging(builtLayer);
+  const store = await buildStore(cfg.mm);
+  const startedAt = Date.now();
+  // Heartbeat: same discipline as ingest-run (60s stderr line; unref'd).
+  const heartbeat = setInterval(() => {
+    console.error(
+      `[mm-admin] still running, elapsed=${Math.round((Date.now() - startedAt) / 1000)}s, calls completed=${stats.callCount}`,
+    );
+  }, 60000);
+  heartbeat.unref();
+  try {
+    const stack = route.buildIngestionStack({
+      mmCfg: cfg.mm,
+      store,
+      modelLayer,
+      appConfig: cfg.appConfig,
+    });
+    await stack.promptStore.init(); // fail loud; the builder's own init is fire-and-forget
+    if (typeof stack.loop.runLinkPassOnly !== 'function') {
+      throw new Error('the ingestion loop exposes no runLinkPassOnly (stale build?)');
+    }
+    const flags = opts.flags || {};
+    const summary = await stack.loop.runLinkPassOnly({
+      ...(flags.user ? { userId: flags.user } : {}),
+      ...(flags.force === true ? { force: true } : {}),
+      ...(flags.dryRun === true ? { dryRun: true } : {}),
+      ...(Number.isFinite(flags.budgetMs) && flags.budgetMs > 0 ? { budgetMs: flags.budgetMs } : {}),
+    });
+    console.log(JSON.stringify(summary, null, 2));
+    printVerdict(summary);
+    return summary;
+  } finally {
+    clearInterval(heartbeat);
+    await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
+  }
+}
+
 // ── subcommand: cost-overview ────────────────────────────────────────────────
 
 async function costOverview() {
@@ -896,6 +956,29 @@ Subcommands:
                                  --timeout <ms>: hard-stop bound for the run,
                                  positive integer milliseconds. Default 300000
                                  (5 min); use 1800000 for a 30 min run.
+  link-run [--user <userId>] [--force] [--dry-run] [--budget-ms <ms>]
+                                 MM-138: the standalone nightly relink pass.
+                                 ONE link pass over the whole graph (the
+                                 existing link-growth mechanism: candidate
+                                 generation + judge + verdict memory) plus
+                                 the surgical see_also republish of touched
+                                 slugs. Conversation ingest is NOT touched.
+                                 Without --user, runs for ALL users (same
+                                 enumeration as ingest-run). Prints the run
+                                 summary JSON on stdout, a verdict line on
+                                 stderr; per-run wall-clock and avg seconds
+                                 per judged call are in the summary (the
+                                 latency measurement, MM-124 §3).
+                                 --force: manual full run — re-litigates
+                                 decided pairs and bypasses the wall-clock
+                                 budget. Manual-only by design.
+                                 --dry-run: counts what WOULD be judged and
+                                 writes nothing.
+                                 --budget-ms <ms>: override the pass-local
+                                 wall-clock budget for this run (yaml knob:
+                                 memory.mm.ingest.passes.linkGrowth.budgetMs).
+                                 --timeout <ms>: hard-stop bound (default
+                                 300000; use 1800000 for a 30 min run).
   republish [--user <userId>]    MM-110: standalone see_also republish. Projects
                                  every page through the alias-aware ledger
                                  projection (buildSeeAlso + mergeSeeAlso, the
@@ -962,6 +1045,15 @@ function parseFlags(argv) {
     } else if (name === '--dry-run') {
       // MM-122: classify-domains dry run (count what WOULD be stamped).
       flags.dryRun = inlineValue !== undefined ? inlineValue === 'true' : true;
+    } else if (name === '--force') {
+      // MM-138: link-run --force: manual full run (re-litigate decided
+      // pairs, bypass the wall-clock budget). Manual-only surface.
+      flags.force = inlineValue !== undefined ? inlineValue === 'true' : true;
+    } else if (name === '--budget-ms') {
+      // MM-138: override the pass-local wall-clock budget for this run.
+      const raw = inlineValue !== undefined ? inlineValue : argv[++i];
+      const n = Number(raw);
+      if (Number.isFinite(n) && n > 0) flags.budgetMs = n;
     } else if (name === '--test') {
       // MM-122: sample mode — classify at most N rows per user (default 10).
       // A diagnostic run without burning the full 1324-row batch time.
@@ -1002,6 +1094,21 @@ async function main(argv = process.argv.slice(2)) {
     await ingestRun(flags);
     return;
   }
+  if (sub === 'link-run') {
+    // MM-138: same hard-stop discipline as ingest-run (the driver's
+    // server-selection wait must never wedge the operator's terminal).
+    const flags = parseFlags(rest);
+    const hardStopMs = resolveHardStopMs(flags);
+    const hardStop = setTimeout(() => {
+      console.error(
+        `[mm-admin] fatal: hard stop after ${Math.round(hardStopMs / 1000)}s — run still in progress? raise --timeout <ms> or check the model endpoint`,
+      );
+      process.exit(1);
+    }, hardStopMs);
+    hardStop.unref();
+    await linkRun({ flags });
+    return;
+  }
   if (sub === 'republish') {
     await republishSub(parseFlags(rest));
     return;
@@ -1032,6 +1139,7 @@ module.exports = {
   republish, // MM-110: standalone see_also republish core (store-injectable)
   embed, // MM-114: vector backfill core (store-injectable, config-gated)
   classifyDomains, // MM-122: legacy domain backfill core (store-injectable)
+  linkRun, // MM-138: standalone relink pass core
   classifyVerdict, // MM-122: exported for the unit test
   verdictDomains, // MM-122 fix: the verdict-shape reader (proposals | text)
   main,
