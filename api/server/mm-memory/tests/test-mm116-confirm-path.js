@@ -299,6 +299,54 @@ test('case 3b: list_assumptions slug filter returns only that page\'s statements
   }
 });
 
+test('case 4: a LEGACY row (no lifecycle field) is detected as an assumption', async () => {
+  // MM-118: the live store carries 640 lesson rows with NO lifecycle field
+  // (dated before the lifecycle discipline). The old list_assumptions filtered
+  // on lifecycle==='assumption', so these rows were invisible: a page could
+  // show 'holds assumptions' (stamped by an older projection path) while the
+  // detail view returned 'No assumptions await review'. Detection must be
+  // semantic: a live, unconfirmed, non-edge lesson row IS an assumption
+  // whether or not it carries the stamp.
+  await s.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000c1',
+      lesson: 'Legacy row: Erik bor inte ensam.',
+      conv: 'conv-mm116-legacy',
+      // deliberately NO lifecycle field — this is the legacy shape
+    }),
+  );
+  const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
+  const tools = createResolveTools({ store: s });
+  const res = await tools.list_assumptions({
+    userId: USER_A,
+    limit: 200,
+    slug: 'example-person',
+  });
+  const found = res.assumptions.find((a) => a.id === 'aaaaaa0000c1');
+  ok(found, 'the legacy un-stamped row appears in the assumption list');
+  eq(found.lifecycle, 'assumption', 'classified as an assumption');
+});
+
+test('case 5: a CONFIRMED row is NOT an assumption (semantic gate holds)', async () => {
+  // The fix must not over-collect: a confirmed row is a decision, not an
+  // assumption awaiting review.
+  await s.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000c2',
+      lesson: 'Confirmed row: not awaiting review.',
+      conv: 'conv-mm116-conf',
+      lifecycle: 'confirmed',
+    }),
+  );
+  const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
+  const tools = createResolveTools({ store: s });
+  const res = await tools.list_assumptions({ userId: USER_A, limit: 200 });
+  const found = res.assumptions.find((a) => a.id === 'aaaaaa0000c2');
+  ok(!found, 'a confirmed row is not returned as an assumption');
+});
+
 test('teardown: drop mm_mm116_eval and assert the db list is unchanged', async () => {
   await db.dropDatabase();
   await s.close();

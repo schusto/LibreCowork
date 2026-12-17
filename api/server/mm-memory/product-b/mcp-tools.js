@@ -317,13 +317,31 @@ function createMcpTools(opts) {
     const limit =
       Number.isInteger(a.limit) && a.limit >= 1 ? Math.min(a.limit, 200) : LIST_DEFAULT_LIMIT;
 
-    const rows = await store.listRows(a.userId, { lifecycle: 'assumption' });
+    // MM-118: assumption detection must not depend on the row carrying the
+    // 'assumption' lifecycle STAMP. Legacy rows (640 in the live store, dated
+    // before the lifecycle discipline) have NO lifecycle field yet are
+    // unconfirmed lessons awaiting review. The page projection stamps a page
+    // 'assumption' through a path that does not require the row stamp, so a
+    // page could show 'holds assumptions' while this query (filtered on
+    // lifecycle==='assumption') returned nothing — the exact contradiction
+    // Erik hit 2026-12-17. Fix: fetch ALL lesson rows (no lifecycle filter)
+    // and classify in JS. A row is an assumption when its lifecycle is
+    // 'assumption' OR ABSENT, and it is NOT confirmed/tombstone/superseded
+    // and NOT an edge row (kind present). This is the semantic definition;
+    // the stamp is a convenience the legacy data never received.
+    const rows = await store.listRows(a.userId, {});
     // MM-117: optional per-page filter, applied BEFORE grouping so the total
     // is the page's real statement count (the detail view passes its slug).
     const slugFilter = typeof a.slug === 'string' && a.slug ? a.slug : null;
     const groups = new Map(); // lowercased statement -> entry
     for (const row of rows) {
-      if (row.kind !== undefined || !row.lesson) continue;
+      if (row.kind !== undefined || !row.lesson) continue; // edge rows / non-lessons
+      const lc = row.lifecycle;
+      // Confirmed, tombstoned and superseded rows are NOT assumptions.
+      if (lc === 'confirmed' || lc === 'tombstone' || lc === 'superseded') continue;
+      // 'assumption' or absent (legacy un-stamped) are assumptions; anything
+      // else (an unexpected enum value) is not, to stay conservative.
+      if (lc !== undefined && lc !== 'assumption') continue;
       if (slugFilter && (row.entity || {}).slug !== slugFilter) continue;
       const key = String(row.lesson).toLowerCase();
       let entry = groups.get(key);
@@ -730,7 +748,20 @@ function createMcpTools(opts) {
       ...(subject ? { subject } : {}),
       scope,
       status: live.length ? 'active' : 'tombstone',
-      ...(live.some((r) => r.lifecycle === 'assumption') ? { lifecycle: 'assumption' } : {}),
+      // MM-118: same semantic definition as list_assumptions. A page holds
+      // assumptions when a live lesson row is unconfirmed AND not an edge
+      // row, whether or not the row carries the 'assumption' stamp. Legacy
+      // rows (no lifecycle field) must stamp the page too, or the pill and
+      // the detail view drift (the row is invisible to the stamp filter but
+      // the page was stamped by an older path).
+      ...(live.some(
+        (r) =>
+          r.kind === undefined &&
+          r.lesson &&
+          (r.lifecycle === 'assumption' || r.lifecycle === undefined),
+      )
+        ? { lifecycle: 'assumption' }
+        : {}),
       ...(live.some((r) => r.attested === true) ? { attested: true } : {}),
       facts,
       see_also: links,
