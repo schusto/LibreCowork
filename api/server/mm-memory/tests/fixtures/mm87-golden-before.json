@@ -1,0 +1,184 @@
+{
+  "republishedSummary": {
+    "ok": 2,
+    "failed": []
+  },
+  "afterRepublish": {
+    "slug": "alpha-team",
+    "name": "Alpha Team",
+    "scope": "collaboration",
+    "status": "active",
+    "lifecycle": "confirmed",
+    "facts": [
+      {
+        "text": "Synthetic lesson about planning cadence.",
+        "provenance": {
+          "type": "inferred"
+        },
+        "lifecycle": "confirmed"
+      },
+      {
+        "text": "Synthetic promotion trigger fact for golden capture.",
+        "provenance": {
+          "type": "inferred"
+        },
+        "lifecycle": "confirmed"
+      }
+    ],
+    "see_also": [
+      {
+        "type": "cooccur",
+        "to": "zeta-team",
+        "why": "co-occurred in 2 conversations"
+      },
+      {
+        "type": "related",
+        "to": "beta-project",
+        "why": "stale hand-written why"
+      },
+      {
+        "type": "supersedes",
+        "to": "old-alpha",
+        "why": "merged from old-alpha"
+      }
+    ],
+    "sources": 3,
+    "fact_count": 2,
+    "updated": "<TS>",
+    "front_matter": {
+      "title": "Alpha Team",
+      "scope": "collaboration",
+      "links": [
+        {
+          "type": "cooccur",
+          "to": "zeta-team"
+        },
+        {
+          "type": "related",
+          "to": "beta-project"
+        },
+        {
+          "type": "supersedes",
+          "to": "old-alpha"
+        }
+      ],
+      "updated": "<TS>"
+    },
+    "userId": "b87-synthetic-user"
+  },
+  "afterBeta": {
+    "slug": "beta-project",
+    "name": "Beta Project",
+    "userId": "b87-synthetic-user",
+    "scope": "collaboration",
+    "status": "active",
+    "facts": [
+      {
+        "text": "Synthetic lesson about planning cadence.",
+        "provenance": {
+          "type": "inferred"
+        }
+      }
+    ],
+    "see_also": [],
+    "sources": 1,
+    "fact_count": 1,
+    "front_matter": {
+      "title": "Beta Project",
+      "scope": "collaboration",
+      "links": []
+    }
+  },
+  "afterRebuild": {
+    "slug": "alpha-team",
+    "name": "Alpha Team",
+    "scope": "collaboration",
+    "status": "active",
+    "lifecycle": "confirmed",
+    "facts": [
+      {
+        "text": "Synthetic lesson about planning cadence.",
+        "provenance": {
+          "type": "inferred"
+        },
+        "lifecycle": "confirmed"
+      },
+      {
+        "text": "Synthetic promotion trigger fact for golden capture.",
+        "provenance": {
+          "type": "inferred"
+        },
+        "lifecycle": "confirmed"
+      }
+    ],
+    "see_also": [
+      {
+        "type": "cooccur",
+        "to": "zeta-team",
+        "why": "co-occurred in 2 conversations"
+      },
+      {
+        "type": "related",
+        "to": "beta-project",
+        "why": "stale hand-written why"
+      },
+      {
+        "type": "supersedes",
+        "to": "old-alpha",
+        "why": "merged from old-alpha"
+      }
+    ],
+    "sources": 3,
+    "fact_count": 2,
+    "updated": "<TS>",
+    "front_matter": {
+      "title": "Alpha Team",
+      "scope": "collaboration",
+      "links": [
+        {
+          "type": "cooccur",
+          "to": "zeta-team"
+        },
+        {
+          "type": "related",
+          "to": "beta-project"
+        },
+        {
+          "type": "supersedes",
+          "to": "old-alpha"
+        }
+      ],
+      "updated": "<TS>"
+    },
+    "userId": "b87-synthetic-user"
+  },
+  "afterRebuildBeta": {
+    "slug": "beta-project",
+    "name": "Beta Project",
+    "userId": "b87-synthetic-user",
+    "scope": "collaboration",
+    "status": "active",
+    "facts": [
+      {
+        "text": "Synthetic lesson about planning cadence.",
+        "provenance": {
+          "type": "inferred"
+        }
+      }
+    ],
+    "see_also": [
+      {
+        "type": "related",
+        "to": "alpha-team",
+        "why": "token-overlap: planning"
+      }
+    ],
+    "sources": 1,
+    "fact_count": 1,
+    "front_matter": {
+      "title": "Beta Project",
+      "scope": "collaboration",
+      "links": []
+    }
+  }
+}

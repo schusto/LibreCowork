@@ -481,22 +481,18 @@ function createRebuild(deps = {}) {
       for (const uid of uniqueUsers) {
         try {
           const pages = await store.listPages(uid, {});
-          // republishPage lives inside createMcpTools' closure and the rebuild
-          // cannot reach it; both paths share ONE merge function (core/see-also.js
-          // mergeSeeAlso), so the projection written here is byte-identical to
-          // the one a resolve-driven republish produces for the same ledger state.
-          const { buildSeeAlso, mergeSeeAlso } = require('../core/see-also.js');
-          const rows = await store.listRows(uid, {});
-          const derived = buildSeeAlso(rows);
+          // MM-87 (BE-15): the rebuild now calls the SAME shared projection
+          // (product-b/republish.js republishPage) that the resolve-driven
+          // path uses. The hand-rolled see_also derivation and the false
+          // parity comment are gone: ONE implementation, so the projections
+          // cannot drift (finding M5). The full projection also re-derives
+          // facts, domains and the lifecycle stamp from the fresh ledger, and
+          // stamps `updated` (MM-41); see_also semantics are unchanged
+          // (MM-115 derived-edge whitelist, explicit entries win collisions).
+          const { republishPage } = require('./republish.js');
           for (const p of pages) {
             try {
-              // MM-115: derived-edge whitelist (same rule as republish.js):
-              // explicit related/cooccur entries without a ledger row are
-              // purged by the rebuild's republish loop.
-              const pageDerived = derived[p.slug] || [];
-              const derivedKeys = new Set(pageDerived.map((e) => `${e.type}|${e.to}`));
-              const links = mergeSeeAlso(p, pageDerived, p.slug, derivedKeys);
-              await store.upsertPage(uid, { ...p, see_also: links });
+              await republishPage(store, uid, p.slug, null);
               summary.republished.ok++;
             } catch (e) {
               summary.republished.failed.push({ slug: p.slug, error: e.message });

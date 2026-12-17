@@ -26,10 +26,12 @@
 
 const path = require('path');
 const { hybridSearch } = require(path.resolve(__dirname, '..', 'core', 'search.js'));
-const { buildSeeAlso, mergeSeeAlso } = require(
-  path.resolve(__dirname, '..', 'core', 'see-also.js'),
-); // MM-65 (BE-12), MM-81
+// MM-87 (BE-15): buildSeeAlso/mergeSeeAlso are no longer used here; the
+// derived see_also computation moved with republishPage into
+// product-b/republish.js (core/see-also.js remains the shared merge home,
+// MM-65/BE-12, MM-81).
 const { resolveSlug, aliasMap } = require(path.resolve(__dirname, '..', 'core', 'alias.js')); // MM-67 (BE-13)
+const republishMod = require(path.resolve(__dirname, 'republish.js')); // MM-87 (BE-15): shared full-page projection
 const lifecycle = require(path.resolve(__dirname, '..', 'core', 'lifecycle.js'));
 
 const DEFAULT_LIMIT = 4; // live-server parity: search_work_graph defaults to 4
@@ -790,181 +792,13 @@ function createMcpTools(opts) {
   }
 
   // ── page republish (deterministic, no model) ──────────────────────────────
-  // The page projection mirrors the ledger for one slug after a decision:
-  // live rows become facts, tombstoned rows stay as tombstone-marked facts
-  // (the page survives; deletion never exists). No model call.
+  // MM-87 (BE-15): the projection itself moved to product-b/republish.js
+  // (republishPage) so rebuild.js and every future consumer share ONE
+  // implementation instead of hand-rolling the derivation (finding M5:
+  // merge drift). This closure function is now a thin delegate; the exported
+  // surface (republishPage(userId, slug)) is unchanged.
   async function republishPage(userId, slug) {
-    // MM-67 (BE-13): alias indirection first. An absorbed slug republishes
-    // through its CANONICAL identity: the derived see_also is built from the
-    // canonical slug's ledger rows (buildSeeAlso projects link/cooccur rows
-    // keyed by slug; an alias slug carries no rows of its own), and the page
-    // carries `aliasOf` so readers know the projection's identity.
-    const allRowsForAlias = await store.listRows(userId, {});
-    const canon = resolveSlug(allRowsForAlias, slug);
-    // m3 fix: filter at the query when the slug is known (republish always knows it).
-    const rows = await store.listRows(userId, { entitySlug: slug });
-    const scoped = rows.filter((r) => r.kind === undefined && r.entity && r.entity.slug === slug);
-    // MM-119: 'forgotten' rows are deleted from the live view: excluded from
-    // both live facts and the tombstone list (a forget is not a rejection;
-    // the row must not reappear as a tombstone fact).
-    const live = scoped.filter((r) => r.lifecycle !== 'tombstone' && r.lifecycle !== 'forgotten');
-    const dead = scoped.filter((r) => r.lifecycle === 'tombstone');
-    const existing = await store.getPage(userId, { slug });
-    if (!scoped.length && !existing) return null; // nothing to publish
-
-    const first = live[0] || scoped[0] || existing;
-    const entity = (first && first.entity) || {};
-    const scope = entity.scope || (existing && existing.scope) || 'person';
-    let name = entity.name || (existing && existing.name) || slug;
-    let subject = entity.subject || (existing && existing.subject);
-
-    // MM-67: an alias page with no rows of its own takes its identity from
-    // the canonical page (name/subject), so the projection reads as the
-    // canonical subject wearing the alias slug.
-    if (canon !== slug) {
-      const canonPage = await store.getPage(userId, { slug: canon });
-      if (canonPage) {
-        if (!entity.name && canonPage.name) name = canonPage.name;
-        if (!entity.subject && canonPage.subject) subject = canonPage.subject;
-      }
-    }
-
-    // One fact per distinct statement (recurrence rows are the same fact
-    // seen twice; the page shows the fact once, with the strongest state).
-    const byText = new Map();
-    for (const r of live) {
-      const key = String(r.lesson || '').toLowerCase();
-      const prev = byText.get(key);
-      if (
-        !prev ||
-        (r.lifecycle === 'confirmed' && prev.lifecycle !== 'confirmed') ||
-        r.attested === true
-      ) {
-        byText.set(key, r);
-      }
-    }
-    const facts = [];
-    for (const r of byText.values()) {
-      const f = { text: r.lesson };
-      if (r.provenance) f.provenance = r.provenance;
-      if (r.quote) f.quote = r.quote;
-      // A confirmed fact is stamped explicitly: the projection must show the
-      // decision, not just the absence of a mark.
-      if (r.lifecycle) f.lifecycle = r.lifecycle;
-      if (r.attested === true) {
-        f.attested = true;
-        if (r.quote) f.quote = r.quote;
-        if (r.quote_provenance) f.quote_provenance = r.quote_provenance;
-      }
-      facts.push(f);
-    }
-    for (const r of dead) {
-      const f = { text: r.lesson, lifecycle: 'tombstone' };
-      if (r.invalid_at) f.invalid_at = r.invalid_at;
-      if (r.reason) f.quote_provenance = 'rejected: ' + r.reason;
-      facts.push(f);
-    }
-
-    const convs = new Set(live.map((r) => r.conv).filter(Boolean));
-    // MM-65 (BE-12): see_also is DERIVED, never copied stale. Rebuild from
-    // the ledger (link/cooccur rows, honouring link_reject/link_invalidate)
-    // and merge with any explicitly-set entries (wiki parsing): explicit
-    // entries win on (type,to) collisions; ledger-derived entries are never
-    // clobbered by an old projection copy.
-    const allRows = allRowsForAlias;
-    // MM-67 (BE-13): see_also is DERIVED from the CANONICAL slug's ledger
-    // rows when this page is an alias (the ledger carries the rows under the
-    // canonical entity.slug; an alias slug has none of its own).
-    const derived =
-      canon !== slug
-        ? (buildSeeAlso(allRows)[canon] || []).filter((e) => e && e.to !== slug)
-        : buildSeeAlso(allRows)[slug] || [];
-    // MM-81: the merge itself lives in core/see-also.js (mergeSeeAlso) and is
-    // shared with the rebuild's republish loop, so both paths produce
-    // byte-identical projections for the same ledger state.
-    // MM-115: derived-edge whitelist — explicit related/cooccur entries
-    // without a ledger row are purged (the reference REPLACED seeAlso).
-    const derivedKeys = new Set(derived.map((e) => `${e.type}|${e.to}`));
-    const links = mergeSeeAlso(existing, derived, slug, derivedKeys);
-    // One stamp per republish: top-level and front_matter mirror agree.
-    const page_updated = new Date().toISOString();
-    const page = {
-      slug,
-      name,
-      ...(subject ? { subject } : {}),
-      scope,
-      status: live.length ? 'active' : 'tombstone',
-      // MM-118: same semantic definition as list_assumptions. A page holds
-      // assumptions when a live lesson row is unconfirmed AND not an edge
-      // row, whether or not the row carries the 'assumption' stamp. Legacy
-      // rows (no lifecycle field) must stamp the page too, or the pill and
-      // the detail view drift (the row is invisible to the stamp filter but
-      // the page was stamped by an older path).
-      // MM-124: the stamp is DERIVED, not additive. The old code only ever
-      // ADDED 'assumption' and never removed it, so a page whose rows were
-      // all later confirmed kept a stale 'assumption' stamp (and a page
-      // stamped 'confirmed' by an older path kept it while assumption rows
-      // sat on it — the table-vs-content contradiction caught live 2026-12-17:
-      // the table said confirmed, the detail view said assumption). One rule:
-      // any unconfirmed live row -> 'assumption'; every live row confirmed ->
-      // 'confirmed'; no live rows -> no stamp.
-      ...(live.some(
-        (r) =>
-          r.kind === undefined &&
-          r.lesson &&
-          (r.lifecycle === 'assumption' || r.lifecycle === undefined),
-      )
-        ? { lifecycle: 'assumption' }
-        : live.length
-          ? { lifecycle: 'confirmed' }
-          : {}),
-      ...(live.some((r) => r.attested === true) ? { attested: true } : {}),
-      // MM-120: the SET of domains the page's live facts carry (a page can
-      // hold facts from several domains). Absent when no live row is stamped
-      // (legacy): the review UI's 'unsegmented' bucket. Derived, never
-      // accumulated (the projection is rebuilt from the ledger each republish).
-      ...(
-        [...new Set(live.map((r) => r.domain).filter(Boolean))].length
-          ? { domains: [...new Set(live.map((r) => r.domain).filter(Boolean))].sort() }
-          : {}
-      ),
-      facts,
-      see_also: links,
-      // MM-67 (BE-13): additive projection field - present only when the page
-      // IS an alias (the absorbed slug names its canonical identity).
-      ...(canon !== slug ? { aliasOf: canon } : {}),
-      sources: Math.max(convs.size, live.length ? 1 : 0),
-      fact_count: facts.length,
-      // MM-41 (BE-3, contract v1.2.0): top-level `updated` stamped on EVERY
-      // republish so the MM-36 staleness filter has a real publish timestamp.
-      updated: page_updated,
-      // `last_used` survives a republish when it exists (a republish is not a
-      // usage event, but it must not erase observed usage either).
-      ...(existing && existing.last_used ? { last_used: existing.last_used } : {}),
-      front_matter: {
-        title: name,
-        scope,
-        links: links.map((l) => ({ type: l.type, to: l.to })),
-        // n3 fix: republished pages carry `updated` so digest.js staleness
-        // markers work for resolved pages, not just imported ones.
-        updated: page_updated,
-        ...(existing && existing.last_used ? { last_used: existing.last_used } : {}),
-      },
-    };
-    await store.upsertPage(userId, page);
-    // MM-68 (BE-14): projection-side embedding write. Best-effort and AFTER
-    // the projection is stored: a disabled/absent embedder writes nothing,
-    // and an endpoint failure must never fail a republish (the page keeps its
-    // old vector or none; the semantic leg degrades to keyword-only, the
-    // honest state). Idempotent: same text+model replaces, never duplicates.
-    if (embedder && embedder.enabled !== false && typeof embedder.upsertPage === 'function') {
-      try {
-        await embedder.upsertPage(userId, page);
-      } catch (_) {
-        /* best-effort */
-      }
-    }
-    return page;
+    return republishMod.republishPage(store, userId, slug, embedder);
   }
 
   return {
