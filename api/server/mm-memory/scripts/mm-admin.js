@@ -90,15 +90,29 @@ function resolveConfig(opts = {}) {
 // (same pattern as tests/test-mm89-tier-wiring.js).
 function loadRoute() {
   const stub = { requireJwtAuth: () => {}, configMiddleware: () => {} };
+  // MM-96 follow-up (live failure 2026-12-18, post-rebuild): the route now
+  // requires the capability system at load time, and the CLI runs OUTSIDE
+  // the server's module-alias context (~ -> /app/api per api/package.json),
+  // so '~/server/middleware/roles/capabilities' is unresolvable here. The
+  // CLI never serves HTTP; the gate is unreachable from this process. Stub
+  // it fail-CLOSED (deny) so a mis-wired future call cannot grant anything.
+  const capStub = { hasCapability: async () => false };
   const stubbedIds = new Set([
     '~/server/middleware',
+    '~/server/middleware/roles/capabilities',
+    '@librechat/data-schemas',
     path.resolve(__dirname, '..', '..', 'middleware.js'),
   ]);
+  const stubExports = {
+    '~/server/middleware': stub,
+    '~/server/middleware/roles/capabilities': capStub,
+    '@librechat/data-schemas': { SystemCapabilities: { ACCESS_ADMIN: 'access:admin' } },
+  };
   for (const id of stubbedIds) {
     const m = new Module();
     m.id = m.filename = id;
     m.loaded = true;
-    m.exports = stub;
+    m.exports = stubExports[id] || stub;
     require.cache[id] = m;
   }
   const origResolve = Module._resolveFilename;
