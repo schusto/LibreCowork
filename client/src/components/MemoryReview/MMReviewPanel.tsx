@@ -290,6 +290,10 @@ export default function MMReviewPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [lifecycleFilter, setLifecycleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  /** MM-120: the domain filter (personal | reflection | world | unsegmented).
+   *  Empty = no filter. The pills count pages whose projection carries the
+   *  domain (the `domains` set stamped at republish). */
+  const [domainFilter, setDomainFilter] = useState('');
   const [stalenessFilter, setStalenessFilter] = useState<StalenessFilter>('any');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<MMSearchHit[] | null>(null);
@@ -337,6 +341,7 @@ export default function MMReviewPanel({
     mmPages({
       lifecycle: lifecycleFilter || undefined,
       status: statusFilter || undefined,
+      domain: domainFilter || undefined, // MM-120
       limit: 200,
     })
       .then((res) => {
@@ -361,7 +366,7 @@ export default function MMReviewPanel({
         setLoadError((e?.message as string) || String(e));
       })
       .finally(() => setLoading(false));
-  }, [lifecycleFilter, statusFilter]);
+  }, [lifecycleFilter, statusFilter, domainFilter]);
 
   useEffect(() => {
     loadState();
@@ -469,6 +474,23 @@ export default function MMReviewPanel({
     for (const p of allPages) {
       const lc = (p.lifecycle as string) || '';
       if (lc in counts) counts[lc] += 1;
+    }
+    return counts;
+  }, [allPages]);
+
+  /** MM-120: per-domain page counts for the domain pills. A page counts
+   *  toward EVERY domain in its `domains` set (a page can hold facts from
+   *  several domains). 'unsegmented' counts pages with no domains stamp. */
+  const domainCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const d of ['personal', 'reflection', 'world', 'unsegmented']) counts[d] = 0;
+    for (const p of allPages) {
+      const domains = (p as { domains?: string[] }).domains;
+      if (!domains || domains.length === 0) {
+        counts.unsegmented += 1;
+      } else {
+        for (const d of domains) if (d in counts) counts[d] += 1;
+      }
     }
     return counts;
   }, [allPages]);
@@ -639,6 +661,25 @@ export default function MMReviewPanel({
               count={legendCounts[lc]}
               active={lifecycleFilter === lc}
               onToggle={(value) => setLifecycleFilter((cur) => (cur === value ? '' : value))}
+            />
+          ))}
+          {/* MM-120: the domain pills. The producing prompt's domain:
+              personal (personal-learning) | reflection (agent-improvement) |
+              world (memory-extraction) | unsegmented (legacy, never guessed).
+              A page counts toward every domain in its `domains` set. */}
+          <span
+            className="text-text-secondary text-xs"
+            data-testid="mm-domain-unit"
+          >
+            {localize('com_ui_mm_review_domain_unit')}
+          </span>
+          {(['personal', 'reflection', 'world', 'unsegmented'] as const).map((d) => (
+            <LifecycleChip
+              key={d}
+              value={d}
+              count={domainCounts[d]}
+              active={domainFilter === d}
+              onToggle={(value) => setDomainFilter((cur) => (cur === value ? '' : value))}
             />
           ))}
           <HelpButton

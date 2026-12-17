@@ -104,6 +104,8 @@ export const mmState = (): Promise<MMState> => request.get('/api/mm-memory/state
 export const mmPages = (params: {
   status?: string;
   lifecycle?: string;
+  /** MM-120: domain filter (personal | reflection | world | unsegmented). */
+  domain?: string;
   limit?: number;
   offset?: number;
 }): Promise<{ pages: MMPage[]; total: number }> => request.get(`/api/mm-memory/pages${qs(params)}`);

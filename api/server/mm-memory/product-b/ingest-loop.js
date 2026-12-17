@@ -181,7 +181,13 @@ function personalSectionProposals(section, cleanedTurns) {
 }
 
 /** Map one contract proposal (post-mapProposal) to a ledger lessonRow. */
-function proposalToRow(proposal, batch) {
+// MM-120: the producing prompt's DOMAIN. The ingestion loop knows which pass
+// produced each row, so the domain is stamped at append time (same discipline
+// as lifecycle). Legacy rows carry no domain: the review UI shows them under
+// an 'unsegmented' bucket rather than guessing (inference dressed as data).
+const DOMAINS = Object.freeze(['personal', 'reflection', 'world']);
+
+function proposalToRow(proposal, batch, domain) {
   const lesson = String((proposal && proposal.lesson) || '').trim();
   if (!lesson) return null;
   const convId = (batch && batch.source && batch.source.conversation_id) || 'unknown';
@@ -207,6 +213,9 @@ function proposalToRow(proposal, batch) {
     entity,
     lesson,
     lifecycle: 'assumption',
+    // MM-120: the producing prompt's domain (personal | reflection | world).
+    // Absent when the caller passes no domain (legacy/test callers).
+    ...(DOMAINS.includes(domain) ? { domain } : {}),
     attested: false,
     provenance: { type: 'inferred' },
   };
@@ -622,7 +631,8 @@ function createIngestionLoop({
               }
               let allOk = true;
               for (const pr of batch.proposals || []) {
-                const row = proposalToRow(pr, batch);
+                // MM-120: the standalone extraction pass produces 'world'.
+                const row = proposalToRow(pr, batch, 'world');
                 if (!row) continue;
                 userResult.proposals++;
                 summary.proposals++;
@@ -777,10 +787,11 @@ function createIngestionLoop({
 
             let allOk = true;
             // Extraction section -> the proposalToRow path (same consumer).
+            // MM-120: the extraction section produces 'world'.
             for (const p of (verdict.sections.extraction &&
               verdict.sections.extraction.proposals) ||
               []) {
-              const row = proposalToRow(p, batchRef);
+              const row = proposalToRow(p, batchRef, 'world');
               if (!row) continue;
               userResult.proposals++;
               summary.proposals++;
@@ -813,7 +824,8 @@ function createIngestionLoop({
               });
             }
             for (const p of personal.proposals) {
-              const row = proposalToRow(p, batchRef);
+              // MM-120: the personal section produces 'personal'.
+              const row = proposalToRow(p, batchRef, 'personal');
               if (!row) continue;
               userResult.proposals++;
               summary.proposals++;
@@ -950,12 +962,16 @@ function createIngestionLoop({
                 const date = (firstTs instanceof Date ? firstTs : new Date(firstTs))
                   .toISOString()
                   .split('T')[0];
+                // MM-120: the pass name IS the domain. agentImprovement
+                // produces 'reflection' (the system reflecting on how it
+                // works); personalLearning produces 'personal'.
+                const passDomain = passName === 'agentImprovement' ? 'reflection' : 'personal';
                 for (const p of (res && res.proposals) || []) {
                   if (!kept.has(p.lesson)) continue; // folded away: not persisted
                   const row = proposalToRow(p, {
                     source: { conversation_id: cid, date },
                     batch_id: `${passName}-${cid}`,
-                  });
+                  }, passDomain);
                   if (!row) continue;
                   userResult.proposals++;
                   summary.proposals++;

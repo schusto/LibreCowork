@@ -411,6 +411,15 @@ function createStore(opts) {
     const q = { userId };
     if (f.status !== undefined) q.status = f.status;
     if (f.lifecycle !== undefined) q.lifecycle = f.lifecycle;
+    // MM-120: domain filter. A page matches when its projection carries the
+    // domain in `domains` (the set stamped at republish from the live rows).
+    // 'unsegmented' matches pages with NO domains stamp (legacy). Mongo can
+    // express both with one query shape.
+    if (f.domain === 'unsegmented') {
+      q.domains = { $exists: false };
+    } else if (f.domain !== undefined) {
+      q.domains = f.domain;
+    }
     const docs = await pages().find(q).sort({ slug: 1 }).toArray();
     return docs.map(strip);
   }

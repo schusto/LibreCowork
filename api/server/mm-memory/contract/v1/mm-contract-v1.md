@@ -136,7 +136,8 @@ Two row classes:
 | `who` | string enum | no | `user` \| `agent` \| `?` — who spoke the quoted line |
 | `context` | string | no | surrounding transcript excerpt |
 | `tag` | string | no | pipeline label (e.g. `concrete`); open string, products may extend |
-| `lifecycle` | string enum | no | `assumption` \| `confirmed` \| `tombstone` \| `superseded` |
+| `lifecycle` | string enum | no | `assumption` \| `confirmed` \| `tombstone` \| `superseded` \| `forgotten` |
+| `domain` | string enum | no | MM-120: the producing prompt's domain — `personal` (personal-learning) \| `reflection` (agent-improvement) \| `world` (memory-extraction). Stamped at append time by the ingestion loop. Legacy rows carry no domain (the review UI shows them under an 'unsegmented' bucket; never guessed). |
 | `valid_from` | RFC 3339 | no | |
 | `invalid_at` | RFC 3339 | no | tombstone stamp; never deletion |
 | `userId` | string | no | Product B scoping; absent in Product A |

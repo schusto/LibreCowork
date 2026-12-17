@@ -463,6 +463,53 @@ test('case 8: a FORGOTTEN row never surfaces in search (contract backstop)', asy
   ok(slugs.includes('live-page'), 'the live row still surfaces');
 });
 
+test('case 9: MM-120 domain stamping — proposalToRow stamps the producing domain', async () => {
+  // The ingestion loop stamps `domain` at append time. Verify the row shape
+  // the loop produces carries it, and that list_assumptions surfaces it.
+  const { proposalToRow } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
+  const batch = { source: { conversation_id: 'conv-dom', date: '2026-12-17' }, batch_id: 'b1' };
+  const proposal = { lesson: 'Example Person domains this fact.', entity_hint: { name: 'example-person', slug: 'example-person' } };
+  const worldRow = proposalToRow(proposal, batch, 'world');
+  const reflectionRow = proposalToRow(proposal, batch, 'reflection');
+  const legacyRow = proposalToRow(proposal, batch); // no domain: legacy shape
+  eq(worldRow.domain, 'world', 'the world domain is stamped');
+  eq(reflectionRow.domain, 'reflection', 'the reflection domain is stamped');
+  ok(legacyRow.domain === undefined, 'no domain passed -> no domain field (legacy)');
+  // An invalid domain is rejected (never stamped).
+  const badRow = proposalToRow(proposal, batch, 'nonsense');
+  ok(badRow.domain === undefined, 'an invalid domain is never stamped');
+});
+
+test('case 10: MM-120 list_assumptions domain filter (personal | reflection | world | unsegmented)', async () => {
+  await s.appendRow(
+    USER_A,
+    assumptionRow({ id: 'aaaaaa0000f1', lesson: 'Example Person world fact.', conv: 'conv-dom-w', domain: 'world' }),
+  );
+  await s.appendRow(
+    USER_A,
+    assumptionRow({ id: 'aaaaaa0000f2', lesson: 'Example Person personal fact.', conv: 'conv-dom-p', domain: 'personal' }),
+  );
+  await s.appendRow(
+    USER_A,
+    assumptionRow({ id: 'aaaaaa0000f3', lesson: 'Example Person legacy fact.', conv: 'conv-dom-l' }), // no domain
+  );
+  const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
+  const tools = createResolveTools({ store: s, libDb: () => db });
+  const world = await tools.list_assumptions({ userId: USER_A, limit: 200, domain: 'world' });
+  ok(world.assumptions.every((a) => a.domain === 'world'), 'the world filter returns only world rows');
+  const personal = await tools.list_assumptions({ userId: USER_A, limit: 200, domain: 'personal' });
+  ok(personal.assumptions.every((a) => a.domain === 'personal'), 'the personal filter returns only personal rows');
+  const unseg = await tools.list_assumptions({ userId: USER_A, limit: 200, domain: 'unsegmented' });
+  ok(
+    unseg.assumptions.every((a) => a.domain === undefined),
+    'the unsegmented bucket is exactly the domain-less rows',
+  );
+  // The domain rides the payload.
+  const all = await tools.list_assumptions({ userId: USER_A, limit: 200 });
+  const worldEntry = all.assumptions.find((a) => a.id === 'aaaaaa0000f1');
+  eq(worldEntry.domain, 'world', 'the domain rides the assumption payload');
+});
+
 test('teardown: drop mm_mm116_eval and assert the db list is unchanged', async () => {
   await db.dropDatabase();
   await s.close();

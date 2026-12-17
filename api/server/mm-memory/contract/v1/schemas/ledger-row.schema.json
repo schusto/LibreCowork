@@ -38,6 +38,10 @@
         "forgotten"
       ]
     },
+    "domain": {
+      "type": "string",
+      "enum": ["personal", "reflection", "world"]
+    },
     "scope": {
       "type": "string",
       "enum": [

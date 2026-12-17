@@ -64,6 +64,9 @@ function rowToDoc(row) {
     scope: e.scope,
     type: e.type,
     lifecycle: row.lifecycle,
+    // MM-120: the producing prompt's domain (personal | reflection | world).
+    // Absent on legacy rows: the review UI shows them under 'unsegmented'.
+    ...(row.domain ? { domain: row.domain } : {}),
     ...(row.attested === true ? { attested: true } : {}),
     ...(row.attested_from ? { attested_from: row.attested_from } : {}),
     ...(row.provenance ? { provenance: row.provenance } : {}),
@@ -337,6 +340,8 @@ function createMcpTools(opts) {
     // MM-117: optional per-page filter, applied BEFORE grouping so the total
     // is the page's real statement count (the detail view passes its slug).
     const slugFilter = typeof a.slug === 'string' && a.slug ? a.slug : null;
+    // MM-120: optional domain filter (personal | reflection | world | unsegmented).
+    const domainFilter = typeof a.domain === 'string' && a.domain ? a.domain : null;
     const groups = new Map(); // lowercased statement -> entry
     for (const row of rows) {
       if (row.kind !== undefined || !row.lesson) continue; // edge rows / non-lessons
@@ -347,6 +352,14 @@ function createMcpTools(opts) {
       // else (an unexpected enum value) is not, to stay conservative.
       if (lc !== undefined && lc !== 'assumption') continue;
       if (slugFilter && (row.entity || {}).slug !== slugFilter) continue;
+      // MM-120: optional domain filter (personal | reflection | world).
+      // 'unsegmented' matches rows with NO domain (legacy): the review UI's
+      // fourth bucket. Applied before grouping, like the slug filter.
+      if (domainFilter === 'unsegmented') {
+        if (row.domain) continue;
+      } else if (domainFilter && row.domain !== domainFilter) {
+        continue;
+      }
       const key = String(row.lesson).toLowerCase();
       let entry = groups.get(key);
       if (!entry) {
@@ -356,6 +369,8 @@ function createMcpTools(opts) {
           slug: (row.entity || {}).slug || null,
           subject: (row.entity || {}).subject || null,
           scope: (row.entity || {}).scope || null,
+          // MM-120: the producing prompt's domain; absent on legacy rows.
+          ...(row.domain ? { domain: row.domain } : {}),
           date: row.date || null,
           conv: row.conv || null,
           seen_in: [],
@@ -392,6 +407,8 @@ function createMcpTools(opts) {
         slug: entry.slug,
         subject: entry.subject,
         scope: entry.scope,
+        // MM-120: the producing prompt's domain; absent on legacy rows.
+        ...(entry.domain ? { domain: entry.domain } : {}),
         date: entry.date,
         conv: entry.conv,
         seen_in: entry.seen_in,
@@ -808,6 +825,15 @@ function createMcpTools(opts) {
         ? { lifecycle: 'assumption' }
         : {}),
       ...(live.some((r) => r.attested === true) ? { attested: true } : {}),
+      // MM-120: the SET of domains the page's live facts carry (a page can
+      // hold facts from several domains). Absent when no live row is stamped
+      // (legacy): the review UI's 'unsegmented' bucket. Derived, never
+      // accumulated (the projection is rebuilt from the ledger each republish).
+      ...(
+        [...new Set(live.map((r) => r.domain).filter(Boolean))].length
+          ? { domains: [...new Set(live.map((r) => r.domain).filter(Boolean))].sort() }
+          : {}
+      ),
       facts,
       see_also: links,
       // MM-67 (BE-13): additive projection field - present only when the page

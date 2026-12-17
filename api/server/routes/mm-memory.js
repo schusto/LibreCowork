@@ -299,6 +299,7 @@ router.post('/assumptions', ...authed, async (req, res) => {
       limit: req.body.limit,
       slug: req.body.slug, // MM-117: server-side per-page filter (the client
       // fetched limit:200 and filtered by slug; pages past the cap showed none)
+      domain: req.body.domain, // MM-120: domain filter (personal | reflection | world | unsegmented)
     });
     res.json(out);
   } catch (e) {
@@ -348,6 +349,10 @@ router.get('/pages', ...authed, async (req, res) => {
     if (typeof req.query.status === 'string' && req.query.status) filter.status = req.query.status;
     if (typeof req.query.lifecycle === 'string' && req.query.lifecycle)
       filter.lifecycle = req.query.lifecycle;
+    // MM-120: domain filter (personal | reflection | world | unsegmented).
+    // 'unsegmented' matches pages whose facts carry no domain (legacy).
+    if (typeof req.query.domain === 'string' && req.query.domain)
+      filter.domain = req.query.domain;
     const { limit, offset } = parsePaging(req.query);
     const all = await store.listPages(req.user.id, filter);
     const page = all.slice(offset, offset + limit);
