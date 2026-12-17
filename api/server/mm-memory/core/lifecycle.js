@@ -334,14 +334,13 @@ function doRefile(action, state, cfg) {
 // conversation may be suggested again — that is the point. The ledger is
 // append-only for AUDIT, so the row is never physically deleted; the
 // 'forgotten' stamp + a fact_forget audit row are the deletion record.
-// Erik's ruling 2026-12-17: "Basically this is a delete operation. Reject is
-// too strong. ... Since they are deleted a similar find in a future
-// conversation might be suggested again."
+// Owner ruling 2026-12-17: forget is a delete operation, not a reject; a
+// deleted fact may be re-suggested by a future conversation.
 function doForget(action, state, cfg) {
   const rows = (state.rows || []).map(clone);
   const row = findTargetRow(rows, action.id);
   const date = dateOr(action, new Date().toISOString().slice(0, 10));
-  // MM-119 CHANGE (Erik's ruling 2026-12-17: "I think I want delete"): forget
+  // MM-119 CHANGE (owner ruling 2026-12-17): forget
   // is PHYSICAL DELETION, not a stamp. The row leaves the ledger entirely:
   // the lesson text, the verbatim quote and the context are GONE. The stamp
   // version retained the content forever (backups, dumps, any view leak) —

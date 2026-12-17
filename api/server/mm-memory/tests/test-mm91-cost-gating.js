@@ -79,6 +79,21 @@ const MIDDLEWARE_STUB = {
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
 
+// MM-96: the route's admin gate is the capability system. The test controls
+// the verdict per user via capVerdicts (id -> boolean); unknown users deny.
+// This mirrors how the real gate behaves for a user whose role holds no
+// access:admin system grant.
+const capVerdicts = new Map();
+stubModule('~/server/middleware/roles/capabilities', {
+  hasCapability: async (user, cap) => {
+    if (cap !== 'access:admin') return false;
+    return capVerdicts.get(String(user && user.id)) === true;
+  },
+});
+stubModule('@librechat/data-schemas', {
+  SystemCapabilities: { ACCESS_ADMIN: 'access:admin' },
+});
+
 // Recording transport stub: every transport.call is recorded so metering is
 // measured, not narrated.
 const transportStub = {
@@ -174,8 +189,11 @@ async function callRoute(routePath, user) {
 const USER_A = 'mm91-synthetic-user-a';
 const USER_B = 'mm91-synthetic-user-b';
 const NON_ADMIN = { id: USER_A };
-const ADMIN = { id: USER_B, roles: [{ key: 'ADMIN' }] };
-const ADMIN_ALT = { id: 'mm91-synthetic-admin-alt', roles: [{ role: 'ADMIN' }] };
+// MM-96: the real user doc carries role as a string (or an unpopulated ref);
+// the gate is the capability system, NOT req.user.roles. Admin = a user whose
+// role holds the access:admin system grant (seedSystemGrants seeds ADMIN).
+const ADMIN = { id: USER_B, role: 'ADMIN' };
+const ADMIN_ALT = { id: 'mm91-synthetic-admin-alt', role: 'ADMIN' };
 
 // ── setup ───────────────────────────────────────────────────────────────────
 
@@ -194,6 +212,8 @@ test('connect to live Mongo, record db list BEFORE, isolated eval db ready', asy
   // The route's env-driven construction: everything points at the eval db.
   process.env.MM_MONGO_URI = URI;
   process.env.MM_LIBRECHAT_DB = DB_NAME;
+  capVerdicts.set(USER_B, true);
+  capVerdicts.set('mm91-synthetic-admin-alt', true);
   config = {
     memory: {
       mm: {
@@ -229,14 +249,15 @@ test('RED->GREEN: non-admin authenticated GET /cost gets 403, no meter payload',
   ok(!res.body || !res.body.meter, 'the 403 body must NOT carry the meter snapshot');
 });
 
-test('non-admin with an empty roles array still gets 403', async () => {
-  const res = await callRoute('/cost', { id: USER_A, roles: [] });
-  eq(res.statusCode, 403, `empty roles must not pass the gate, got ${res.statusCode}`);
+test('MM-96: a user doc carrying roles:[{key:ADMIN}] but NO capability still gets 403', async () => {
+  // The old broken predicate passed on this shape; the capability gate must not.
+  const res = await callRoute('/cost', { id: 'mm91-fake-roles-admin', roles: [{ key: 'ADMIN' }] });
+  eq(res.statusCode, 403, `a roles-shaped user without the capability must get 403, got ${res.statusCode}`);
 });
 
-test('non-admin with a non-ADMIN role key still gets 403', async () => {
-  const res = await callRoute('/cost', { id: USER_A, roles: [{ key: 'USER' }] });
-  eq(res.statusCode, 403, `non-ADMIN role key must not pass the gate, got ${res.statusCode}`);
+test('non-admin with a non-ADMIN role string still gets 403', async () => {
+  const res = await callRoute('/cost', { id: USER_A, role: 'USER' });
+  eq(res.statusCode, 403, `non-ADMIN role must not pass the gate, got ${res.statusCode}`);
 });
 
 test('unauthenticated request still gets 401 (auth chain untouched)', async () => {
@@ -255,7 +276,7 @@ test('admin (roles key ADMIN) GET /cost gets 200 with the meter snapshot', async
   console.log(`ADMIN RESPONSE: ${JSON.stringify(res.body).slice(0, 300)}`);
 });
 
-test('admin via the role (not key) shape also passes (same predicate as /rebuild)', async () => {
+test('admin via the role string (the real user-doc shape) also passes', async () => {
   const res = await callRoute('/cost', ADMIN_ALT);
   eq(res.statusCode, 200, `roles:[{role:'ADMIN'}] must pass, got ${res.statusCode}`);
 });

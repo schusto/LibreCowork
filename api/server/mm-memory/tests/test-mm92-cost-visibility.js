@@ -94,6 +94,18 @@ const MIDDLEWARE_STUB = {
 };
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
+// MM-96: the route's admin gate is the capability system. The test controls
+// the verdict per user via capVerdicts (id -> boolean); unknown users deny.
+const capVerdicts = new Map();
+stubModule('~/server/middleware/roles/capabilities', {
+  hasCapability: async (user, cap) => {
+    if (cap !== 'access:admin') return false;
+    return capVerdicts.get(String(user && user.id)) === true;
+  },
+});
+stubModule('@librechat/data-schemas', {
+  SystemCapabilities: { ACCESS_ADMIN: 'access:admin' },
+});
 
 // Recording transport stub: every transport.call is recorded so metering is
 // measured, not narrated. Per-tier token sizes so per-pass aggregation can be
@@ -196,8 +208,8 @@ async function callRoute(routePath, user, extra = {}) {
 const USER_A = 'mm92-synthetic-user-a';
 const USER_B = 'mm92-synthetic-user-b';
 const NON_ADMIN = { id: USER_A };
-const ADMIN = { id: USER_B, roles: [{ key: 'ADMIN' }] };
-const ADMIN_ALT = { id: 'mm92-synthetic-admin-alt', roles: [{ role: 'ADMIN' }] };
+const ADMIN = { id: USER_B, role: 'ADMIN' };
+const ADMIN_ALT = { id: 'mm92-synthetic-admin-alt', role: 'ADMIN' };
 
 // ── fixtures (synthetic; LibreChat message shape, mirroring test-ingest-loop) ──
 
@@ -252,6 +264,8 @@ test('connect to live Mongo, record db list BEFORE, isolated eval db ready', asy
 
   // The route's env-driven construction: everything points at the eval db.
   process.env.MM_MONGO_URI = URI;
+  capVerdicts.set(USER_B, true);
+  capVerdicts.set('mm92-synthetic-admin-alt', true);
   process.env.MM_LIBRECHAT_DB = DB_NAME;
   config = {
     memory: {

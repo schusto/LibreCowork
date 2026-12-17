@@ -331,7 +331,7 @@ function createMcpTools(opts) {
     // 'assumption' through a path that does not require the row stamp, so a
     // page could show 'holds assumptions' while this query (filtered on
     // lifecycle==='assumption') returned nothing — the exact contradiction
-    // Erik hit 2026-12-17. Fix: fetch ALL lesson rows (no lifecycle filter)
+    // observed live 2026-12-17. Fix: fetch ALL lesson rows (no lifecycle filter)
     // and classify in JS. A row is an assumption when its lifecycle is
     // 'assumption' OR ABSENT, and it is NOT confirmed/tombstone/superseded
     // and NOT an edge row (kind present). This is the semantic definition;
@@ -489,7 +489,7 @@ function createMcpTools(opts) {
     // Ledger state for the action: the target plus every live row sharing its
     // statement (recurrence rows ride the same decision) and the tombstones
     // (the core's resurrection gate needs them in state).
-    // MM-119 CHANGE (Erik's ruling 2026-12-17): forget is PHYSICAL DELETION
+    // MM-119 CHANGE (owner ruling 2026-12-17): forget is PHYSICAL DELETION
     // and it FANS OUT across recurrence siblings — forgetting one occurrence
     // of a statement deletes ALL live rows carrying that text, or the fact
     // survives through its siblings and the erasure is cosmetic. Resurrect
@@ -826,7 +826,7 @@ function createMcpTools(opts) {
       // ADDED 'assumption' and never removed it, so a page whose rows were
       // all later confirmed kept a stale 'assumption' stamp (and a page
       // stamped 'confirmed' by an older path kept it while assumption rows
-      // sat on it — the table-vs-content contradiction Erik caught 2026-12-17:
+      // sat on it — the table-vs-content contradiction caught live 2026-12-17:
       // the table said confirmed, the detail view said assumption). One rule:
       // any unconfirmed live row -> 'assumption'; every live row confirmed ->
       // 'confirmed'; no live rows -> no stamp.

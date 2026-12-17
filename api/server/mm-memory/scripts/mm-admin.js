@@ -535,7 +535,7 @@ async function embed(opts = {}) {
 
 // ── MM-122: classify-domains — assign the LEGACY rows their domains ────────
 //
-// Erik's ruling 2026-12-17: option 2 (scope mapping for the unambiguous rows)
+// Owner ruling 2026-12-17: option 2 (scope mapping for the unambiguous rows)
 // PLUS a quick short-LLM pass that classifies the rest. The classification
 // source is the EXTRACTS we have (the lesson text itself), never the source
 // conversations: much cheaper than a full rebuild.
@@ -791,7 +791,7 @@ async function classifyDomainsSub(flags) {
     dryRun: flags.dryRun === true,
     testLimit: flags.testLimit,
   });
-  // MM-123 (Erik: "couldn't we just have it live?"): the backfill ends by
+  // MM-123 (owner ruling: have the backfill live): the backfill ends by
   // republishing the touched pages, so the domain pills are live immediately
   // — no second command. Dry runs never write, never republish.
   // MM-123 follow-up: the gate used to require NEW stamps this run, so a run
@@ -932,7 +932,7 @@ function parseFlags(argv) {
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
     // MM-112 follow-up: accept BOTH `--flag value` and `--flag=value`.
-    // The `=` form was silently ignored (Erik hit it on 2026-12-16:
+    // The `=` form was silently ignored (hit live 2026-12-16:
     // `--timeout=1000000` ran at the 300s default).
     let name = argv[i];
     let inlineValue;

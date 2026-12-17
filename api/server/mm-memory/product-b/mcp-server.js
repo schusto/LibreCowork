@@ -563,8 +563,8 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
       throw err;
     }
     await store.appendRow(userId, row);
-    // MM-123 follow-up (Erik: "are there other steps in republish we should
-    // make live?"): the projection follows immediately. store_learning was
+    // MM-123 follow-up (owner ruling: make the remaining republish steps
+    // live): the projection follows immediately. store_learning was
     // the last row-writing path that appended WITHOUT republishing, so the
     // target page stayed stale until the next republish — the same drift
     // class as the domains stamp (two write paths, one updates the view).

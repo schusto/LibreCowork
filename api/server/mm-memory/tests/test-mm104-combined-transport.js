@@ -146,6 +146,15 @@ test('B1: buildModelLayer wires combinedModel from mm.tiers; unset defaults to e
     requireJwtAuth: (q, s, n) => n(),
     configMiddleware: (q, s, n) => n(),
   });
+  // MM-96: the route loads the capability system at require time; stub it so
+  // the route file loads in this unit-scope test (the admin gate is not under
+  // test here).
+  stubModule('~/server/middleware/roles/capabilities', {
+    hasCapability: async () => true,
+  });
+  stubModule('@librechat/data-schemas', {
+    SystemCapabilities: { ACCESS_ADMIN: 'access:admin' },
+  });
   // NOTE: the _resolveFilename override is intentionally NOT restored: the
   // route module is now cached and test-mm89 runs in its own process.
   // The canonical mirror has no routes file (it mirrors module + test files

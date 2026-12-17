@@ -33,6 +33,27 @@ const { createExtractionTransport } = require('../mm-memory/product-b/transport'
 const { createIngestionLoop } = require('../mm-memory/product-b/ingest-loop');
 const { startIngestionScheduler } = require('../mm-memory/product-b/scheduler');
 const { createPromptStore } = require('../mm-memory/product-b/prompt-store');
+
+// MM-96: ONE admin gate for every MM admin route. The old predicate read
+// req.user.roles, a field that does not exist on the user schema (the field
+// is `role`, an ObjectId reference to the roles collection, unpopulated on
+// the lean user doc), so isAdmin was ALWAYS false and even the ADMIN holder
+// got 403 on every admin route. The canonical pattern is the capability
+// system (api/server/routes/config.js): hasCapability(user, ACCESS_ADMIN).
+// Fail-closed: a capability-check error denies, never grants.
+const { hasCapability } = require('~/server/middleware/roles/capabilities');
+const { SystemCapabilities } = require('@librechat/data-schemas');
+async function isAdminUser(user) {
+  if (!user) return false;
+  try {
+    return await hasCapability(
+      { id: user.id ?? user._id, role: user.role ?? '', tenantId: user.tenantId },
+      SystemCapabilities.ACCESS_ADMIN,
+    );
+  } catch (e) {
+    return false;
+  }
+}
 const {
   createAgentImprovementPass,
   createPersonalLearningPass,
@@ -676,9 +697,7 @@ router.post('/ingest/run', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     const mm = req.config && req.config.memory && req.config.memory.mm;
-    const isAdmin = !!(
-      req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN'))
-    );
+    const isAdmin = await isAdminUser(req.user);
     const allUsers = !!(mm && mm.ingest && mm.ingest.allUsersOnRun) && isAdmin;
     const loop = ensureIngestion(mm || {});
     const summary = await loop.runPass(allUsers ? {} : { userId: req.user.id });
@@ -715,9 +734,7 @@ router.get('/cost', ...authed, async (req, res) => {
     // Admin-only: the meter snapshot is GLOBAL (byUser buckets for every
     // user). Exposing it to any authenticated user leaks cross-user token
     // spend. Same gate as /rebuild and /ingest/run.
-    const isAdmin = !!(
-      req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN'))
-    );
+    const isAdmin = await isAdminUser(req.user);
     if (!isAdmin) {
       return res.status(403).json({ error: 'cost meter is admin-only' });
     }
@@ -750,9 +767,7 @@ router.get('/cost/overview', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     // Same isAdmin predicate as MM-91's /cost gate and /rebuild.
-    const isAdmin = !!(
-      req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN'))
-    );
+    const isAdmin = await isAdminUser(req.user);
     if (!isAdmin) {
       return res.status(403).json({ error: 'cost overview is admin-only' });
     }
@@ -904,7 +919,7 @@ router.post('/backfill/run', ...authed, async (req, res) => {
 // Estimate is a MODE of this one endpoint ({ mode: "estimate" }), not a
 // separate path: estimate and run share one scan path, so the estimate
 // cannot drift from what the run would do (rationale in product-b/rebuild.js).
-// Admin check mirrors /ingest/run exactly (req.user.roles ADMIN key).
+// Admin check mirrors /ingest/run exactly (isAdminUser, MM-96 capability gate).
 // scope: "all" (all-users variant) requires the same admin + confirm gate.
 
 let rebuildRunner = null;
@@ -963,9 +978,7 @@ router.post('/rebuild', ...authed, async (req, res) => {
   try {
     ensureReady(req);
     // Admin-only, exactly the /ingest/run pattern.
-    const isAdmin = !!(
-      req.user && (req.user.roles || []).some((r) => r && (r.key === 'ADMIN' || r.role === 'ADMIN'))
-    );
+    const isAdmin = await isAdminUser(req.user);
     if (!isAdmin) {
       return res.status(403).json({ error: 'rebuild is admin-only' });
     }

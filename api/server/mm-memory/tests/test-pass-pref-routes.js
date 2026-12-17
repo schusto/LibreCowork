@@ -78,6 +78,14 @@ const MIDDLEWARE_STUB = {
 };
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
+// MM-96: the route loads the capability system at require time; these tests
+// never exercise the admin gate, so a permissive stub keeps the route loadable.
+stubModule('~/server/middleware/roles/capabilities', {
+  hasCapability: async () => true,
+});
+stubModule('@librechat/data-schemas', {
+  SystemCapabilities: { ACCESS_ADMIN: 'access:admin' },
+});
 
 // Layout-aware route resolution (same candidates as test-prompt-routes.js).
 const ROUTE_CANDIDATES = [

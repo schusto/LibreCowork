@@ -331,7 +331,7 @@ function createStore(opts) {
   }
 
   /**
-   * deleteRow(userId, id) — MM-119 CHANGE (Erik's ruling 2026-12-17): forget
+   * deleteRow(userId, id) — MM-119 CHANGE (owner ruling 2026-12-17): forget
    * is PHYSICAL DELETION. This is the store's erase surface: the row document
    * leaves the ledger entirely (the lesson text, quote and context are gone).
    * Scoped to (userId, id): a foreign id deletes nothing. Returns the count

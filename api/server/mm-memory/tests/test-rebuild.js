@@ -79,6 +79,18 @@ const MIDDLEWARE_STUB = {
 };
 stubModule(path.join(MM_DIR, '..', 'middleware.js'), MIDDLEWARE_STUB);
 stubModule('~/server/middleware', MIDDLEWARE_STUB);
+// MM-96: the route's admin gate is the capability system. The test controls
+// the verdict per user via capVerdicts (id -> boolean); unknown users deny.
+const capVerdicts = new Map();
+stubModule('~/server/middleware/roles/capabilities', {
+  hasCapability: async (user, cap) => {
+    if (cap !== 'access:admin') return false;
+    return capVerdicts.get(String(user && user.id)) === true;
+  },
+});
+stubModule('@librechat/data-schemas', {
+  SystemCapabilities: { ACCESS_ADMIN: 'access:admin' },
+});
 
 // Counting transport stub: every transport.call is counted and returns a
 // deterministic verdict. The route's ensureReady builds the model layer from
@@ -251,8 +263,10 @@ async function callRebuild(body, user) {
   return res;
 }
 
-const ADMIN = { id: USER_A, roles: [{ key: 'ADMIN' }] };
-const PLAIN = { id: USER_A };
+const ADMIN = { id: USER_A, role: 'ADMIN' };
+// MM-96: PLAIN must be a user WITHOUT the access:admin capability. USER_A is
+// the capability-registered admin in this suite, so PLAIN gets its own id.
+const PLAIN = { id: 'b45-synthetic-plain-user' };
 
 // ── setup ───────────────────────────────────────────────────────────────────
 
@@ -287,6 +301,7 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
 
   // The route's env-driven construction: everything points at the eval db.
   process.env.MM_MONGO_URI = URI;
+  capVerdicts.set(USER_A, true);
   process.env.MM_LIBRECHAT_DB = DB_NAME;
   process.env.MEMORY_MODEL_TIERS = JSON.stringify({ extractionModel: 'synthetic-test-model' });
   config = {
