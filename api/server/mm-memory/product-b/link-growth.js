@@ -229,6 +229,11 @@ function createLinkGrowth({
   maxNewPerPage,
   judgeEnabled,
   preFilterMinRareTokens,
+  // MM-70: per-user override of the judge toggle. runPass({ userId, judgeEnabled })
+  // wins over the construction option (which carries the yaml ceiling); the
+  // ingest loop resolves it from the per-user pass prefs. undefined/absent
+  // keeps the construction value (ceiling), same explicit-boolean discipline.
+  runJudgeEnabled,
   // Test-injection override: a semantic leg shaped like
   // createSemanticLeg()'s { vectorSearch, embedder }, or null to force the
   // degraded path. An injected leg WINS over the config-driven leg; when the
@@ -253,7 +258,14 @@ function createLinkGrowth({
   const topK = Number.isFinite(candidateTopK) ? candidateTopK : RELINK_TOP_K;
   const threshold = Number.isFinite(candidateThreshold) ? candidateThreshold : RELINK_THRESHOLD;
   const maxNew = Number.isFinite(maxNewPerPage) ? maxNewPerPage : RELINK_MAX_NEW;
-  const judgeOn = typeof judgeEnabled === 'boolean' ? judgeEnabled : JUDGE_ENABLED_DEFAULT;
+  // MM-70: run-level resolution; per-run override (MM-70, pass prefs) beats
+  // the construction option (yaml ceiling), which beats the module default.
+  const judgeOnRun = (override) => {
+    if (typeof override === 'boolean') return override;
+    if (typeof judgeEnabled === 'boolean') return judgeEnabled;
+    return JUDGE_ENABLED_DEFAULT;
+  };
+  const judgeOn = judgeOnRun(undefined);
   const minRare =
     Number.isFinite(preFilterMinRareTokens) ? preFilterMinRareTokens : PREFILTER_MIN_RARE_TOKENS;
   // MM-90: the judge's prompt comes from the prompt-store slot 'link-judge'
@@ -301,6 +313,9 @@ function createLinkGrowth({
     }
     const userId = a.userId;
     const force = a.force === true;
+    // MM-70: per-user judge override from the pass prefs (the loop resolves
+    // it); absent => the construction option (ceiling) stands.
+    const judgeOn = judgeOnRun(a.judgeEnabled);
     const summary = {
       cooccur: { proposed: 0, appended: 0 },
       link: {
@@ -551,8 +566,8 @@ function createLinkGrowth({
     if (ordered.length) {
       if (!judgeOn) {
         judgeOffReason =
-          'judge disabled: memory.mm.ingest.passes.linkGrowth.judgeEnabled is not true; ' +
-          'zero judge calls';
+          'judge disabled: memory.mm.ingest.passes.linkGrowth.judgeEnabled is not true ' +
+          '(or the per-user pass preference linkJudge is off); zero judge calls';
       } else if (!modelLayer || typeof modelLayer.call !== 'function' || !judgePromptStore) {
         // MM-90 discipline: missing injection is a VISIBLE degradation.
         judgeOffReason =

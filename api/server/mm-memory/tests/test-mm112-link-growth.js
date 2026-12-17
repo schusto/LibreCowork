@@ -450,6 +450,56 @@ async function main() {
     eq(links.length, 0, 'no silent success: nothing linked while the judge is off');
   });
 
+  test('3c: MM-70 per-user override: runPass judgeEnabled false beats the true construction option', async () => {
+    const userId = await freshUser(hubSpokeFixture('mm70-hub', ['mm70-spoke']));
+    const layer = stubModelLayer(() => '{"follow": true, "why": "same problem family"}');
+    // Construction option judgeEnabled: true (the yaml ceiling says on)...
+    const g = linkGrowth.createLinkGrowth({
+      store,
+      modelLayer: layer,
+      promptStore,
+      semanticLeg: null,
+      noiseThreshold: 1.0,
+      judgeEnabled: true,
+    });
+    // ...but the per-user pass pref (MM-70) says off for this run.
+    const out = await g.runPass({ userId, judgeEnabled: false });
+    eq(layer.calls.length, 0, 'the per-user override beats the construction option: zero calls');
+    eq(out.link.llm, false, 'summary reports the judge off');
+    ok(out.link.degraded, `degradation is VISIBLE: ${JSON.stringify(out.link)}`);
+    // The semantic-leg-off reason stands FIRST (recorded earlier, MM-112
+    // first-cause discipline); this test's proof is zero calls + llm:false
+    // + judgeSkipped accounting, not the reason string.
+    eq(out.link.judgeSkipped, out.link.proposed, 'every candidate accounted as judgeSkipped');
+    // Override true on a fresh fixture: the judge runs.
+    const userId2 = await freshUser(hubSpokeFixture('mm70b-hub', ['mm70b-spoke']));
+    const layer2 = stubModelLayer(() => '{"follow": true, "why": "same problem family"}');
+    const g2 = linkGrowth.createLinkGrowth({
+      store,
+      modelLayer: layer2,
+      promptStore,
+      semanticLeg: null,
+      noiseThreshold: 1.0,
+      judgeEnabled: true,
+    });
+    const out2 = await g2.runPass({ userId: userId2, judgeEnabled: true });
+    eq(layer2.calls.length, 1, 'override true: the judge runs');
+    // No override at all: the construction option (ceiling) stands.
+    const userId3 = await freshUser(hubSpokeFixture('mm70c-hub', ['mm70c-spoke']));
+    const layer3 = stubModelLayer(() => '{"follow": true, "why": "same problem family"}');
+    const g3 = linkGrowth.createLinkGrowth({
+      store,
+      modelLayer: layer3,
+      promptStore,
+      semanticLeg: null,
+      noiseThreshold: 1.0,
+      judgeEnabled: true,
+    });
+    const out3 = await g3.runPass({ userId: userId3 });
+    eq(layer3.calls.length, 1, 'absent override => the ceiling (true) stands');
+    eq(out3.link.llm, true);
+  });
+
   // ── 4. CAPS: maxNewPerPage ────────────────────────────────────────────────
 
   test('4: a hub with 10 candidate pairs gets at most maxNewPerPage (3) new links per run', async () => {

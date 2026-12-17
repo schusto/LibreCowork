@@ -59,7 +59,7 @@ const {
   createPersonalLearningPass,
   runDistillSubPass,
 } = require('../mm-memory/product-b/ingest-passes');
-const { createPassPrefsStore, PASS_KEYS } = require('../mm-memory/product-b/user-pass-prefs');
+const { createPassPrefsStore, PASS_KEYS, ceilingFromConfig } = require('../mm-memory/product-b/user-pass-prefs');
 
 // MM memory module (opt-in). Enabled via memory.mm.enabled (see
 // packages/data-provider/src/config.ts memorySchema).
@@ -1064,15 +1064,22 @@ router.get('/config', ...authed, async (req, res) => {
     const ingestCfg = (mm.ingest && typeof mm.ingest.passes === 'object' && mm.ingest.passes) || {};
     // Same default-true semantics as the ingest loop's toggle(): only an
     // explicit false disables a pass.
+    // MM-70: linkJudge joins the surface, resolved from the NESTED
+    // linkGrowth.judgeEnabled ceiling (same shared function as the
+    // pass-prefs routes; the UI reads this for defaults provenance only).
     const passes = {
       extraction: ingestCfg.extraction !== false,
       agentImprovement: ingestCfg.agentImprovement !== false,
       personalLearning: ingestCfg.personalLearning !== false,
+      linkJudge: ceilingFromConfig(ingestCfg).linkJudge,
     };
     const defaultsCfg =
       (mm.prompts && typeof mm.prompts.defaults === 'object' && mm.prompts.defaults) || {};
     const defaultsProvenance = {};
-    for (const slot of ['memory-extraction', 'agent-improvement', 'personal-learning']) {
+    // MM-70: link-judge joins the provenance surface (the slot exists in
+    // the prompt store; the client renders the three slot cards, the judge
+    // toggle card carries no provenance label).
+    for (const slot of ['memory-extraction', 'agent-improvement', 'personal-learning', 'link-judge']) {
       const override = defaultsCfg[slot];
       defaultsProvenance[slot] =
         typeof override === 'string' && override.trim().length > 0 ? 'yaml' : 'file';
@@ -1115,14 +1122,14 @@ function ensurePassPrefsStore(req) {
 }
 
 // Ceiling resolution from the request config: same default-true semantics as
-// GET /config (only an explicit false disables a pass).
+// GET /config (only an explicit false disables a pass). MM-70: delegated to
+// user-pass-prefs.ceilingFromConfig so the route and the store can never
+// disagree (linkJudge reads the NESTED linkGrowth.judgeEnabled ceiling).
 function ceilingOf(req) {
   const mm = req.config && req.config.memory && req.config.memory.mm;
   const ingestCfg =
     (mm && mm.ingest && typeof mm.ingest.passes === 'object' && mm.ingest.passes) || {};
-  const ceil = {};
-  for (const k of PASS_KEYS) ceil[k] = ingestCfg[k] !== false;
-  return ceil;
+  return ceilingFromConfig(ingestCfg);
 }
 
 router.get('/pass-prefs', ...authed, async (req, res) => {

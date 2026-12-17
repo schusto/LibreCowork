@@ -1,7 +1,8 @@
 // user-pass-prefs.js — per-user ingestion pass preferences (MM card MM-48).
 //
 // Collection mm_user_pass_prefs. One doc per user:
-//   { userId, passes: { extraction, agentImprovement, personalLearning }, updatedAt }
+//   { userId, passes: { extraction, agentImprovement, personalLearning,
+//                       linkJudge }, updatedAt }
 //
 // DELIBERATE DEVIATION FROM prompt-store.js (MM-38): NO revisions. Prompt
 // texts are content with a review trail, so they are append-only. Pass
@@ -27,7 +28,31 @@
 'use strict';
 
 const COLLECTION = 'mm_user_pass_prefs';
-const PASS_KEYS = Object.freeze(['extraction', 'agentImprovement', 'personalLearning']);
+// MM-70: linkJudge joins the three MM-48 pass keys. It is the per-user
+// ceiling for the LLM link judge (memory.mm.ingest.passes.linkGrowth.judgeEnabled,
+// default true, MM-112). The deterministic linkage inside the link-growth pass
+// (cooccur + token overlap) stays background: always on, zero-LLM, no toggle.
+// NOTE: the ceiling for this key lives in a NESTED config block (passes.linkGrowth.judgeEnabled),
+// not at passes.linkJudge; see judgeCeilingFor().
+const PASS_KEYS = Object.freeze([
+  'extraction',
+  'agentImprovement',
+  'personalLearning',
+  'linkJudge',
+]);
+
+/** MM-70: the linkJudge ceiling is nested: memory.mm.ingest.passes.linkGrowth.judgeEnabled
+ *  (object form; the legacy boolean linkGrowth form carries no judgeEnabled and
+ *  therefore leaves the judge at its default). Default true, same explicit-false
+ *  semantics as the flat keys. Pure. */
+function judgeCeilingFor(passesCfg) {
+  const cfg = passesCfg && typeof passesCfg === 'object' ? passesCfg : {};
+  const lg = cfg.linkGrowth;
+  if (lg && typeof lg === 'object' && !Array.isArray(lg)) {
+    return lg.judgeEnabled !== false;
+  }
+  return true;
+}
 
 // ── driver resolution (reused from store.js; no npm installs) ───────────────
 const { resolveDriverPath } = require('./store.js');
@@ -53,11 +78,13 @@ function ceilingFromConfig(passesCfg) {
   const cfg = passesCfg && typeof passesCfg === 'object' ? passesCfg : {};
   const out = {};
   for (const key of PASS_KEYS) out[key] = cfg[key] !== false;
+  out.linkJudge = judgeCeilingFor(cfg);
   return out;
 }
 
 /**
- * effective(passesCfg, userDoc) -> { extraction, agentImprovement, personalLearning }
+ * effective(passesCfg, userDoc) -> { extraction, agentImprovement,
+ *   personalLearning, linkJudge }
  * Pure. A config-disabled pass is ALWAYS false, whatever the user doc says;
  * otherwise the user's stored boolean wins, falling back to the ceiling when
  * the user has no doc or the doc lacks that key.
@@ -254,4 +281,5 @@ module.exports = {
   ceilingFromConfig,
   effective,
   clampToCeiling,
+  judgeCeilingFor,
 };

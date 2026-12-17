@@ -207,8 +207,8 @@ test('GET /pass-prefs: ceiling + effective user booleans (doc-less user = ceilin
     { userId: 'user-a', config: configDefault },
   );
   eq(res.statusCode, 200);
-  eq(res.body.ceiling, { extraction: true, agentImprovement: true, personalLearning: true });
-  eq(res.body.user, { extraction: true, agentImprovement: true, personalLearning: true });
+  eq(res.body.ceiling, { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true });
+  eq(res.body.user, { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true });
   eq(await db.collection('mm_user_pass_prefs').countDocuments({}), 0, 'GET wrote nothing');
 });
 
@@ -223,7 +223,7 @@ test('GET /pass-prefs: reflects the stored preference; user isolation holds', as
     {},
     { userId: 'user-a', config: configDefault },
   );
-  eq(a.body.user, { extraction: false, agentImprovement: true, personalLearning: true });
+  eq(a.body.user, { extraction: false, agentImprovement: true, personalLearning: true, linkJudge: true });
   const b = await call(
     firstHandler('/pass-prefs'),
     {},
@@ -231,7 +231,7 @@ test('GET /pass-prefs: reflects the stored preference; user isolation holds', as
   );
   eq(
     b.body.user,
-    { extraction: true, agentImprovement: true, personalLearning: true },
+    { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true },
     'user B never sees user A preference',
   );
 });
@@ -250,10 +250,10 @@ test('PUT /pass-prefs: stores the choice, clamps to the ceiling, reports clamped
     },
   );
   eq(res.statusCode, 200);
-  eq(res.body.ceiling, { extraction: false, agentImprovement: true, personalLearning: true });
+  eq(res.body.ceiling, { extraction: false, agentImprovement: true, personalLearning: true, linkJudge: true });
   eq(
     res.body.user,
-    { extraction: false, agentImprovement: false, personalLearning: true },
+    { extraction: false, agentImprovement: false, personalLearning: true, linkJudge: true },
     'extraction forced off (ceiling), agentImprovement off (user choice), personalLearning at ceiling',
   );
   eq(res.body.clamped, ['extraction'], 'the forced pass is reported');
@@ -272,7 +272,12 @@ test('PUT /pass-prefs: stores the choice, clamps to the ceiling, reports clamped
       body: { passes: { personalLearning: false } },
     },
   );
-  eq(res2.body.user, { extraction: false, agentImprovement: true, personalLearning: false });
+  eq(res2.body.user, {
+    extraction: false,
+    agentImprovement: true,
+    personalLearning: false,
+    linkJudge: true,
+  });
   eq(
     await client
       .db(`${DB_NAME}_capped`)
@@ -281,6 +286,34 @@ test('PUT /pass-prefs: stores the choice, clamps to the ceiling, reports clamped
     1,
     'one doc: last-write-wins, no revisions',
   );
+});
+
+test('MM-70: the judge ceiling is nested (linkGrowth.judgeEnabled); a judge opt-in is clamped', async () => {
+  // Same caching discipline: a distinct dbName keys a fresh pass-prefs store
+  // with this ceiling frozen at construction.
+  const configJudgeCapped = {
+    memory: {
+      mm: {
+        enabled: true,
+        dbName: `${DB_NAME}_judge`,
+        connectionString: URI,
+        ingest: { passes: { linkGrowth: { judgeEnabled: false } } },
+      },
+    },
+  };
+  const res = await call(
+    writeHandler('/pass-prefs'),
+    {},
+    {
+      userId: 'user-judge',
+      config: configJudgeCapped,
+      body: { passes: { linkJudge: true } },
+    },
+  );
+  eq(res.statusCode, 200);
+  eq(res.body.ceiling.linkJudge, false, 'the nested judgeEnabled:false is the ceiling');
+  eq(res.body.user.linkJudge, false, 'the judge opt-in is clamped off');
+  ok(res.body.clamped.includes('linkJudge'), `clamped names linkJudge: ${JSON.stringify(res.body.clamped)}`);
 });
 
 test('PUT /pass-prefs: missing passes body -> 400', async () => {
@@ -329,6 +362,7 @@ test('teardown: drop mm_b48_prefs (and the _capped variant) and print db list AF
   // Drop BEFORE listing: Mongo only materialises a db once it holds data,
   // so the AFTER list must be taken after both drops.
   await client.db(`${DB_NAME}_capped`).dropDatabase();
+  await client.db(`${DB_NAME}_judge`).dropDatabase();
   const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
   // The safety claim is about THIS test's footprint, not about the shared
@@ -339,6 +373,7 @@ test('teardown: drop mm_b48_prefs (and the _capped variant) and print db list AF
   // Assert instead: this test's dbs are gone, and no NEW db appeared.
   ok(!dbsAfter.includes(DB_NAME), 'mm_b48_prefs is gone');
   ok(!dbsAfter.includes(`${DB_NAME}_capped`), 'mm_b48_prefs_capped is gone');
+  ok(!dbsAfter.includes(`${DB_NAME}_judge`), 'mm_b48_prefs_judge is gone');
   const created = dbsAfter.filter((n) => !dbsBefore.includes(n));
   eq(created, [], 'no new database appeared that this test did not drop');
   await client.close();

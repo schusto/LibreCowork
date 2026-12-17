@@ -1075,7 +1075,26 @@ function createIngestionLoop({
       for (const uid of [...new Set(users)]) {
         try {
           const g = await ensureLinkGrowth();
-          const r = await g.runPass({ userId: uid });
+          // MM-70: the per-user pass pref (linkJudge) overrides the yaml
+          // judgeEnabled ceiling for this run. No passPrefs (the default):
+          // the ceiling stands, behaviour unchanged.
+          let judgeEnabledForUser;
+          const lgPrefs = prefsResolverFor(uid);
+          if (lgPrefs) {
+            try {
+              const r0 = await lgPrefs.getEffective(uid);
+              const eff0 = r0 && (r0.user || r0);
+              if (eff0 && typeof eff0 === 'object' && typeof eff0.linkJudge === 'boolean') {
+                judgeEnabledForUser = eff0.linkJudge;
+              }
+            } catch (e) {
+              summary.errors.push({
+                userId: uid,
+                error: `link-judge pass-pref lookup failed: ${e.message}`,
+              });
+            }
+          }
+          const r = await g.runPass({ userId: uid, judgeEnabled: judgeEnabledForUser });
           summary.linkGrowth.push({
             userId: uid,
             cooccur: r.cooccur,

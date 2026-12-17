@@ -243,16 +243,25 @@ export interface MMPromptSlotLabelKey {
 
 /** GET /api/mm-memory/config — read-only deployment config (MM-40). */
 export interface MMConfigResponse {
-  passes: { extraction: boolean; agentImprovement: boolean; personalLearning: boolean };
+  passes: {
+    extraction: boolean;
+    agentImprovement: boolean;
+    personalLearning: boolean;
+    /** MM-70: the LLM link judge ceiling (nested linkGrowth.judgeEnabled). */
+    linkJudge: boolean;
+  };
   defaultsProvenance: Record<string, 'file' | 'yaml'>;
 }
 
-/** The three ingestion pass keys, shared by the ceiling and user objects
- *  (MM-48). Same keys as MMConfigResponse.passes. */
+/** The ingestion pass keys, shared by the ceiling and user objects
+ *  (MM-48; MM-70 adds linkJudge). Same keys as MMConfigResponse.passes. */
 export interface MMPassFlags {
   extraction: boolean;
   agentImprovement: boolean;
   personalLearning: boolean;
+  /** MM-70: the LLM link judge (memory.mm.ingest.passes.linkGrowth.judgeEnabled
+   *  is the ceiling). The deterministic linkage stays background: no toggle. */
+  linkJudge: boolean;
 }
 
 /** GET /api/mm-memory/pass-prefs (MM-48): the deployment config is the

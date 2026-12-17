@@ -59,6 +59,11 @@ import { useLocalize, useAuthContext } from '~/hooks';
 /** The three slots, in display order. */
 const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning'] as const;
 
+/** MM-70: the LLM link judge toggle (pass key linkJudge) has NO prompt slot
+ *  card of its own; the 'link-judge' prompt is admin-managed server-side.
+ *  The toggle renders in a dedicated card after the three slot cards. */
+const LINK_JUDGE_PASS_KEY = 'linkJudge';
+
 /** Slot -> i18n label key (labels live in translation.json, never here).
  *  Typed as TranslationKeys so localize() keeps its strict key check. */
 const SLOT_LABEL_KEY: Record<string, TranslationKeys> = {
@@ -72,6 +77,7 @@ const PASS_LABEL_KEY: Record<string, TranslationKeys> = {
   extraction: 'com_ui_mm_review_config_pass_extraction',
   agentImprovement: 'com_ui_mm_review_config_pass_agent_improvement',
   personalLearning: 'com_ui_mm_review_config_pass_personal_learning',
+  linkJudge: 'com_ui_mm_review_config_pass_link_judge',
 };
 
 /** Pass key -> i18n help-popup key (MM-49 / UI-5c). */
@@ -79,6 +85,7 @@ const PASS_HELP_KEY: Record<string, TranslationKeys> = {
   extraction: 'com_ui_mm_review_help_pass_extraction',
   agentImprovement: 'com_ui_mm_review_help_pass_agent_improvement',
   personalLearning: 'com_ui_mm_review_help_pass_personal_learning',
+  linkJudge: 'com_ui_mm_review_help_pass_link_judge',
 };
 
 /** Slot -> ingestion pass key (MM-58). Verified against MMPassFlags in
@@ -313,7 +320,7 @@ export default function ConfigRegion() {
     setPassPrefs((cur) => (cur ? { ...cur, user: { ...cur.user, [passKey]: next } } : cur));
     // MM-59 persistence fix: the server clampToCeiling treats ABSENT keys
     // as reset-to-ceiling, so a single-key PUT silently clobbers the other
-    // passes. Send the FULL desired state for all three.
+    // passes. Send the FULL desired state for every pass key (MM-70: four).
     mmPutPassPrefs({ ...passPrefs.user, [passKey]: next })
       .then((res) => {
         // Reconcile: the server response IS the stored truth (it may differ
@@ -745,6 +752,91 @@ export default function ConfigRegion() {
           );
         })}
       </ul>
+
+      {/* MM-70: the LLM link judge toggle. Same MM-48 discipline as the
+          per-slot toggles (ceiling from the deployment config, per-user
+          choice, "set by admin" badge when the ceiling disables it) but in
+          its own card: the judge has no prompt-slot card here (the
+          'link-judge' prompt is admin-managed server-side). The
+          deterministic linkage stays background: always on, no toggle. */}
+      <div
+        data-testid={`mm-config-pass-${LINK_JUDGE_PASS_KEY}`}
+        data-enabled={String(passPrefs?.user[LINK_JUDGE_PASS_KEY] === true)}
+        data-ceiling={String(passPrefs?.ceiling[LINK_JUDGE_PASS_KEY] === true)}
+        className="border-border-medium rounded-md border p-2"
+      >
+        {!passPrefs ? (
+          <span className="text-text-secondary text-xs">
+            {localize('com_ui_mm_review_config_passes_unavailable')}
+          </span>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            <span className="text-text-primary text-xs">
+              {localize(PASS_LABEL_KEY[LINK_JUDGE_PASS_KEY])}
+            </span>
+            <TooltipAnchor
+              description={localize(PASS_HELP_KEY[LINK_JUDGE_PASS_KEY])}
+              side="top"
+              render={
+                <button
+                  type="button"
+                  className="text-text-secondary hover:text-text-primary rounded p-0.5"
+                  aria-label={localize('com_ui_mm_review_help_aria', {
+                    target: localize(PASS_LABEL_KEY[LINK_JUDGE_PASS_KEY]),
+                  })}
+                  data-testid={`mm-config-pass-help-${LINK_JUDGE_PASS_KEY}`}
+                >
+                  <CircleHelp className="size-3.5" aria-hidden="true" />
+                </button>
+              }
+            />
+            {passPrefs.ceiling[LINK_JUDGE_PASS_KEY] !== true && (
+              <span
+                data-testid={`mm-config-pass-admin-${LINK_JUDGE_PASS_KEY}`}
+                className="text-text-secondary bg-surface-hover rounded px-1.5 py-0.5 text-xs"
+              >
+                {localize('com_ui_mm_review_config_pass_admin_set')}
+              </span>
+            )}
+            {savingPass === LINK_JUDGE_PASS_KEY && (
+              <span
+                data-testid={`mm-config-pass-saving-${LINK_JUDGE_PASS_KEY}`}
+                role="status"
+                className="text-text-secondary text-xs"
+              >
+                {localize('com_ui_mm_review_config_pass_saving')}
+              </span>
+            )}
+            <span className="ml-auto flex items-center gap-1.5">
+              <Switch
+                checked={passPrefs.user[LINK_JUDGE_PASS_KEY] === true}
+                onCheckedChange={() => togglePass(LINK_JUDGE_PASS_KEY)}
+                disabled={passPrefs.ceiling[LINK_JUDGE_PASS_KEY] !== true}
+                aria-label={localize(PASS_LABEL_KEY[LINK_JUDGE_PASS_KEY])}
+                data-testid={`mm-config-pass-toggle-${LINK_JUDGE_PASS_KEY}`}
+              />
+              <span
+                className={
+                  passPrefs.user[LINK_JUDGE_PASS_KEY] === true
+                    ? 'text-status-success text-xs'
+                    : 'text-text-secondary bg-surface-hover rounded px-1.5 py-0.5 text-xs'
+                }
+              >
+                {localize(
+                  passPrefs.user[LINK_JUDGE_PASS_KEY] === true
+                    ? 'com_ui_mm_review_config_pass_enabled'
+                    : 'com_ui_mm_review_config_pass_disabled',
+                )}
+              </span>
+            </span>
+          </div>
+        )}
+        {passError && passError.passKey === LINK_JUDGE_PASS_KEY && (
+          <p role="alert" className="text-text-secondary mt-1 text-xs">
+            {passError.message}
+          </p>
+        )}
+      </div>
 
       {saveError && (
         <p data-testid="mm-config-save-error" role="alert" className="text-text-secondary text-xs">

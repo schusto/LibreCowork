@@ -94,21 +94,25 @@ test('ceilingFromConfig: only an explicit false disables a pass (default true)',
     extraction: true,
     agentImprovement: true,
     personalLearning: true,
+    linkJudge: true,
   });
   eq(prefsMod.ceilingFromConfig({}), {
     extraction: true,
     agentImprovement: true,
     personalLearning: true,
+    linkJudge: true,
   });
   eq(prefsMod.ceilingFromConfig({ extraction: false }), {
     extraction: false,
     agentImprovement: true,
     personalLearning: true,
+    linkJudge: true,
   });
   eq(prefsMod.ceilingFromConfig({ agentImprovement: true }), {
     extraction: true,
     agentImprovement: true,
     personalLearning: true,
+    linkJudge: true,
   });
 });
 
@@ -117,15 +121,17 @@ test('effective: no user doc -> ceiling values (lazy seed)', () => {
     extraction: true,
     agentImprovement: true,
     personalLearning: true,
+    linkJudge: true,
   });
   eq(prefsMod.effective({ extraction: false }, null), {
     extraction: false,
     agentImprovement: true,
     personalLearning: true,
+    linkJudge: true,
   });
   eq(
     prefsMod.effective({}, { userId: 'x' }),
-    { extraction: true, agentImprovement: true, personalLearning: true },
+    { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true },
     'a doc without passes falls back to the ceiling',
   );
 });
@@ -136,7 +142,7 @@ test('effective: config-disabled pass is ALWAYS false, whatever the user doc say
       { extraction: false },
       { passes: { extraction: true, agentImprovement: true, personalLearning: true } },
     ),
-    { extraction: false, agentImprovement: true, personalLearning: true },
+    { extraction: false, agentImprovement: true, personalLearning: true, linkJudge: true },
     'ceiling overrides the user choice',
   );
   eq(
@@ -144,7 +150,7 @@ test('effective: config-disabled pass is ALWAYS false, whatever the user doc say
       { personalLearning: false },
       { passes: { extraction: false, personalLearning: true } },
     ),
-    { extraction: false, agentImprovement: true, personalLearning: false },
+    { extraction: false, agentImprovement: true, personalLearning: false, linkJudge: true },
     'the second case caps personalLearning; the user doc extraction:false still applies',
   );
 });
@@ -152,12 +158,12 @@ test('effective: config-disabled pass is ALWAYS false, whatever the user doc say
 test('effective: config-enabled pass follows the user boolean (opt-out and opt-in)', () => {
   eq(
     prefsMod.effective({}, { passes: { extraction: false } }),
-    { extraction: false, agentImprovement: true, personalLearning: true },
+    { extraction: false, agentImprovement: true, personalLearning: true, linkJudge: true },
     'user opts out',
   );
   eq(
     prefsMod.effective({ agentImprovement: false }, { passes: { agentImprovement: false } }),
-    { extraction: true, agentImprovement: false, personalLearning: true },
+    { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: true },
     'user opt-out under an enabled ceiling stays false',
   );
 });
@@ -189,13 +195,18 @@ test('clampToCeiling: booleans only, unknown keys dropped, disabled passes force
   );
   eq(
     r.passes,
-    { extraction: true, agentImprovement: false, personalLearning: true },
+    { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: true },
     'hacker dropped, non-boolean falls to the ceiling, disabled pass forced off',
   );
   eq(r.clamped, ['agentImprovement'], 'clamped names the forced-off passes');
   const none = prefsMod.clampToCeiling({}, { extraction: false });
   eq(none.clamped, [], 'nothing clamped when the ceiling allows the request');
-  eq(none.passes, { extraction: false, agentImprovement: true, personalLearning: true });
+  eq(none.passes, {
+    extraction: false,
+    agentImprovement: true,
+    personalLearning: true,
+    linkJudge: true,
+  });
 });
 
 // ── store: lazy seed + isolation ────────────────────────────────────────────
@@ -207,10 +218,10 @@ test('lazy seed: constructing and init writes NOTHING; a read of a doc-less user
     'collection empty before any write (enabling the module wrote nothing up front)',
   );
   const out = await store.getEffective('lazy-user');
-  eq(out.ceiling, { extraction: true, agentImprovement: true, personalLearning: true });
+  eq(out.ceiling, { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true });
   eq(
     out.user,
-    { extraction: true, agentImprovement: true, personalLearning: true },
+    { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true },
     'doc-less user gets the ceiling as effective state',
   );
   eq(
@@ -223,11 +234,11 @@ test('lazy seed: constructing and init writes NOTHING; a read of a doc-less user
 test('isolation: user A preference never affects user B', async () => {
   await store.setPasses('user-a', { extraction: false });
   const a = await store.getEffective('user-a');
-  eq(a.user, { extraction: false, agentImprovement: true, personalLearning: true });
+  eq(a.user, { extraction: false, agentImprovement: true, personalLearning: true, linkJudge: true });
   const b = await store.getEffective('user-b');
   eq(
     b.user,
-    { extraction: true, agentImprovement: true, personalLearning: true },
+    { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true },
     'user B still sees the ceiling, not A preference',
   );
   const docA = await db.collection('mm_user_pass_prefs').findOne({ userId: 'user-a' });
@@ -242,7 +253,7 @@ test('last-write-wins: a second write replaces the first (no revisions)', async 
   const out = await store.getEffective('lww-user');
   eq(
     out.user,
-    { extraction: true, agentImprovement: true, personalLearning: true },
+    { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true },
     'the latest write wins entirely',
   );
   eq(
@@ -262,10 +273,10 @@ test('ceiling store: a config-disabled pass stays false even when the user doc s
   // with extraction:true to prove the READ path still clamps.
   await cappedStore.setPasses('capped-user', { extraction: true, personalLearning: false });
   const out = await cappedStore.getEffective('capped-user');
-  eq(out.ceiling, { extraction: false, agentImprovement: true, personalLearning: true });
+  eq(out.ceiling, { extraction: false, agentImprovement: true, personalLearning: true, linkJudge: true });
   eq(
     out.user,
-    { extraction: false, agentImprovement: true, personalLearning: false },
+    { extraction: false, agentImprovement: true, personalLearning: false, linkJudge: true },
     'the clamp stored extraction=false and the requested personalLearning=false',
   );
   // hostile doc: extraction true in the db anyway
@@ -281,6 +292,53 @@ test('ceiling store: a config-disabled pass stays false even when the user doc s
   // and the unconstrained store sees the same doc as extraction:true
   const out3 = await store.getEffective('capped-user');
   eq(out3.user.extraction, true, 'the ceiling is per-store config, not per-doc');
+});
+
+// ── MM-70: linkJudge (the LLM link judge) joins PASS_KEYS ───────────────────
+
+test('MM-70: PASS_KEYS includes linkJudge; the ceiling reads the NESTED linkGrowth.judgeEnabled', () => {
+  ok(
+    prefsMod.PASS_KEYS.includes('linkJudge'),
+    `PASS_KEYS: ${JSON.stringify(prefsMod.PASS_KEYS)}`,
+  );
+  eq(prefsMod.judgeCeilingFor(undefined), true, 'no config: default true');
+  eq(prefsMod.judgeCeilingFor({}), true);
+  eq(prefsMod.judgeCeilingFor({ linkGrowth: true }), true, 'legacy boolean form: no judgeEnabled, default true');
+  eq(prefsMod.judgeCeilingFor({ linkGrowth: false }), true, 'legacy boolean false: pass off, judge default untouched');
+  eq(prefsMod.judgeCeilingFor({ linkGrowth: { judgeEnabled: false } }), false, 'explicit false disables');
+  eq(prefsMod.judgeCeilingFor({ linkGrowth: { judgeEnabled: true } }), true);
+  eq(
+    prefsMod.ceilingFromConfig({ linkGrowth: { judgeEnabled: false } }).linkJudge,
+    false,
+    'ceilingFromConfig surfaces the nested judge ceiling',
+  );
+});
+
+test('MM-70: judge ceiling clamps the user choice; user doc cannot override a disabled judge', async () => {
+  const judgeCappedStore = prefsMod.createPassPrefsStore({
+    mongoClient: client,
+    dbName: DB_NAME,
+    config: { ingest: { passes: { linkGrowth: { judgeEnabled: false } } } },
+  });
+  await judgeCappedStore.init();
+  // attempt to opt IN: clamped to false, named in clamped
+  const w = await judgeCappedStore.setPasses('judge-capped-user', { linkJudge: true });
+  eq(w.doc.passes.linkJudge, false, 'a judge opt-in under a false ceiling is clamped off');
+  ok(w.clamped.includes('linkJudge'), `clamped names linkJudge: ${JSON.stringify(w.clamped)}`);
+  const out = await judgeCappedStore.getEffective('judge-capped-user');
+  eq(out.ceiling.linkJudge, false);
+  eq(out.user.linkJudge, false);
+  // hostile doc: judge true in the db anyway -> effective() still false
+  await db
+    .collection('mm_user_pass_prefs')
+    .updateOne({ userId: 'judge-capped-user' }, { $set: { 'passes.linkJudge': true } });
+  const out2 = await judgeCappedStore.getEffective('judge-capped-user');
+  eq(out2.user.linkJudge, false, 'the ceiling overrides a stored true (MM-48 discipline)');
+  // the unconstrained store: user opt-out sticks
+  await store.setPasses('judge-free-user', { linkJudge: false });
+  const out3 = await store.getEffective('judge-free-user');
+  eq(out3.user.linkJudge, false, 'under a true ceiling the user choice wins');
+  eq(out3.ceiling.linkJudge, true);
 });
 
 // ── wrapPass: the ingest-loop hook ──────────────────────────────────────────
