@@ -73,8 +73,12 @@ function eq(a, b, msg) {
   assert.deepStrictEqual(a, b, msg);
 }
 
-// A stub transport shaped like the model layer's call(): returns a canned
-// verdict for the classify prompt. Calls are recorded for the batch assertions.
+// A stub transport shaped like the model layer's call() over the EXTRACTION
+// tier: the verdict is { verdict: 'ok', proposals: [normalized objects] }.
+// MM-122 fix: the items carry lesson=<id> and subject=<domain> — the fields
+// transport.js normalizeItems keeps (id/domain are stripped by it, which is
+// why the live run's 1324 verdicts read as undefined). The old stub returned
+// { text: JSON }, a shape the real tier never produces.
 function stubTransport(verdictFor) {
   const calls = [];
   return {
@@ -85,7 +89,14 @@ function stubTransport(verdictFor) {
       const ids = [...String(req.input || '').matchAll(/^([a-f0-9]{12})\t/mg)].map((m) => m[1]);
       const domains = verdictFor(ids);
       return {
-        verdict: { verdict: 'ok', text: JSON.stringify({ domains }) },
+        verdict: {
+          verdict: 'ok',
+          proposals: domains.map((d) => ({
+            lesson: d.id,
+            subject: d.domain,
+            verification_status: 'unverified',
+          })),
+        },
         cached: false,
         key: null,
       };
@@ -201,6 +212,35 @@ test('case 7: classifyVerdict tolerates fences and prose', () => {
   );
   eq(fenced, [{ id: 'y', domain: 'personal' }], 'fenced JSON parses');
   eq(admin.classifyVerdict('garbage'), null, 'garbage returns null');
+});
+
+test('case 7b: verdictDomains reads BOTH shapes (the live-run defect)', () => {
+  // The extraction tier's real shape: normalized proposal objects carrying
+  // lesson=<id>, subject=<domain> (normalizeItems strips id/domain).
+  const tierShape = {
+    verdict: 'ok',
+    proposals: [
+      { lesson: 'aaaaaa000003', subject: 'reflection', verification_status: 'unverified' },
+      { lesson: 'aaaaaa000004', subject: 'world', verification_status: 'unverified' },
+    ],
+  };
+  eq(
+    admin.verdictDomains(tierShape),
+    [
+      { id: 'aaaaaa000003', domain: 'reflection' },
+      { id: 'aaaaaa000004', domain: 'world' },
+    ],
+    'the tier shape reads',
+  );
+  // The raw-text shape (a raw-text tier): fenced JSON in .text.
+  const textShape = {
+    verdict: 'ok',
+    text: '```json\n{"domains":[{"id":"z","domain":"personal"}]}\n```',
+  };
+  eq(admin.verdictDomains(textShape), [{ id: 'z', domain: 'personal' }], 'the text shape reads');
+  // The old broken read: v.text on the tier shape is undefined -> null.
+  eq(admin.verdictDomains({ verdict: 'ok', proposals: [] }), null, 'empty proposals -> null');
+  eq(admin.verdictDomains({ verdict: 'disabled', disabled: true }), null, 'disabled -> null');
 });
 
 test('case 8: store.replaceLedgerRow is contract-checked', async () => {

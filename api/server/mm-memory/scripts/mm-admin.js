@@ -562,8 +562,9 @@ const CLASSIFY_PROMPT = [
   '- reflection: lessons about how the ASSISTANT should work — methods, process corrections, tooling behaviour, workflow rules.',
   '- world: durable facts about the user world — projects, tools, places, organisations, logistics.',
   'Answer JSON only, no prose, no code fences, starting with { :',
-  '{"domains":[{"id":"<the row id>","domain":"personal|reflection|world"}]}',
-  'Every id you were given MUST appear exactly once. Use ONLY the three domain values.',
+  '{"proposals":[{"lesson":"<the row id, verbatim>","subject":"personal|reflection|world"}]}',
+  'Each item: lesson = the row id EXACTLY as given, subject = exactly one of the three domain values.',
+  'Every id you were given MUST appear exactly once.',
 ].join('\n');
 
 function classifyVerdict(text) {
@@ -576,6 +577,48 @@ function classifyVerdict(text) {
   } catch (_) {
     return null;
   }
+}
+
+/**
+ * MM-122 fix: read the domain verdict from a model-layer verdict object.
+ * The extraction tier's transport returns { verdict: 'ok', proposals: [...] }
+ * with NORMALIZED OBJECTS (transport.js), never a `text` field — the live
+ * run proved it (1324 llmFailed, 0 stamped: classifyVerdict(v.text) read
+ * undefined every time). Two accepted shapes:
+ *   - proposals: an array whose items are { id, domain } (the tier's real
+ *     contract; normalizeItems passes id/domain through additively), or a
+ *     single raw JSON string item;
+ *   - text: a raw string (a raw-text tier, e.g. the link tier's shape).
+ * Returns the domains array or null (never guessed).
+ */
+function verdictDomains(verdict) {
+  if (!verdict || verdict.disabled) return null;
+  if (Array.isArray(verdict.proposals)) {
+    if (verdict.proposals.length === 1 && typeof verdict.proposals[0] === 'string') {
+      return classifyVerdict(verdict.proposals[0]);
+    }
+    // The transport's normalizeItems keeps lesson/statement + subject and
+    // DROPS unknown fields, so the verdict items carry lesson=<id> and
+    // subject=<domain> (the prompt demands exactly that shape).
+    const items = verdict.proposals.filter(
+      (p) =>
+        p &&
+        typeof p === 'object' &&
+        typeof (p.lesson ?? p.statement) === 'string' &&
+        typeof p.subject === 'string',
+    );
+    if (items.length) {
+      return items.map((p) => ({ id: String(p.lesson ?? p.statement), domain: p.subject }));
+    }
+    // The model answered in the proposals envelope but not in our shape:
+    // try the first item's raw text (the model may have nested the JSON).
+    if (verdict.proposals.length && typeof verdict.proposals[0] === 'string') {
+      return classifyVerdict(verdict.proposals[0]);
+    }
+    return null;
+  }
+  if (typeof verdict.text === 'string') return classifyVerdict(verdict.text);
+  return null;
 }
 
 async function classifyDomains(opts = {}) {
@@ -683,8 +726,9 @@ async function classifyDomains(opts = {}) {
             userId: uid,
             promptText: CLASSIFY_PROMPT,
           });
-          const v = result && result.verdict;
-          if (v && !v.disabled) verdict = classifyVerdict(v.text);
+          // MM-122 fix: the extraction tier returns normalized proposal
+          // OBJECTS, never v.text. verdictDomains reads the real shape.
+          verdict = verdictDomains(result && result.verdict);
         } catch (_) {
           verdict = null;
         }
@@ -899,6 +943,7 @@ module.exports = {
   embed, // MM-114: vector backfill core (store-injectable, config-gated)
   classifyDomains, // MM-122: legacy domain backfill core (store-injectable)
   classifyVerdict, // MM-122: exported for the unit test
+  verdictDomains, // MM-122 fix: the verdict-shape reader (proposals | text)
   main,
 };
 

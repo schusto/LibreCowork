@@ -165,3 +165,32 @@ Tests: tests/test-mm122-classify-domains.js 10/10 (scope stage, batched LLM
 stage with markers, malformed-verdict refusal, idempotence, dry run, no-
 transport degradation, verdict parsing, contract-checked replacement).
 Sweep 58/1 (the pre-existing environmental failure only).
+
+### MM-122 live-run defect and fix (2026-12-17)
+
+The first live `classify-domains` run stamped 775 rows via the scope stage
+and failed ALL 1324 LLM-stage verdicts (`llmFailed: 1324, llmStamped: 0`).
+Root cause: the classify code read `verdict.text`, but the extraction tier's
+transport returns `{ verdict: 'ok', proposals: [normalized objects] }` — it
+never sets `.text`. This is the SAME stub-vs-reality drift class as MM-113:
+the unit test's stub returned `{ text: JSON }`, a shape the real tier never
+produces.
+
+Three compounding problems, all fixed:
+
+1. **Verdict shape**: a new `verdictDomains(verdict)` reader accepts both the
+   tier's real shape (proposals array) and a raw-text shape (`.text`). The
+   test stub now returns the tier's real shape, and case 7b asserts both.
+2. **Envelope gate**: the transport DISABLES any response that is not a
+   `{"proposals": [...]}` object ('unparseable model output'), so a
+   `{"domains": ...}` answer never reaches the caller. The classify prompt
+   now demands the proposals envelope.
+3. **Field stripping**: `normalizeItems` keeps only lesson/statement +
+   quote/kind/scope/subject and DROPS unknown fields, so `id`/`domain` would
+   be stripped from the items. The prompt now maps them onto the surviving
+   fields: `lesson` = the row id, `subject` = the domain. `verdictDomains`
+   reads them back.
+
+Lesson reinforced (third instance of this class): a unit test that stubs the
+producer must return the producer's REAL contract, verified against the
+producer's code, not against the consumer's expectation.
