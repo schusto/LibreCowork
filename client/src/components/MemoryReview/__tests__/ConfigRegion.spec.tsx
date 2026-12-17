@@ -10,6 +10,8 @@ import {
   mmPutPassPrefs,
   mmRebuildEstimate,
   mmRebuildRun,
+  mmIngestRun,
+  mmCostOverview,
 } from '../api';
 import ConfigRegion from '../ConfigRegion';
 
@@ -22,6 +24,10 @@ jest.mock('../api', () => ({
   mmPutPassPrefs: jest.fn(),
   mmRebuildEstimate: jest.fn(),
   mmRebuildRun: jest.fn(),
+  /** MM-95: the admin ops section fetches these on mount for admins; the
+   *  rebuild tests below run as ADMIN, so the module mock must carry them. */
+  mmIngestRun: jest.fn(),
+  mmCostOverview: jest.fn(),
 }));
 /** TooltipAnchor stand-in: renders the anchor (the child of `render`) wrapped
  *  in a span carrying the description, mirroring the real contract, so the
@@ -94,6 +100,8 @@ const mockMmPassPrefs = mmPassPrefs as jest.Mock;
 const mockMmPutPassPrefs = mmPutPassPrefs as jest.Mock;
 const mockMmRebuildEstimate = mmRebuildEstimate as jest.Mock;
 const mockMmRebuildRun = mmRebuildRun as jest.Mock;
+const mockMmIngestRun = mmIngestRun as jest.Mock;
+const mockMmCostOverview = mmCostOverview as jest.Mock;
 
 const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning'];
 
@@ -189,6 +197,30 @@ describe('ConfigRegion', () => {
     mockMmConfig.mockResolvedValue(configResponse());
     mockMmPassPrefs.mockResolvedValue(passPrefsResponse());
     mockMmPromptHistory.mockResolvedValue({ slot: 'memory-extraction', history: [] });
+    /** MM-95: AdminSection mounts for admins and fetches the cost overview;
+     *  these tests are about the rebuild flow, so the admin-endpoint mocks
+     *  just need to resolve harmlessly. */
+    mockMmCostOverview.mockResolvedValue({
+      actual: { runs: 0, byPass: {}, byUser: {}, byMonth: {} },
+      projection: { nightly: { data: 'no-data', reason: 'no snapshots' } },
+      live: null,
+      zeroLLM: false,
+      pricesConfigured: false,
+      note: 'test',
+    });
+    mockMmIngestRun.mockResolvedValue({
+      users: [],
+      proposals: 0,
+      persisted: 0,
+      failedRows: 0,
+      conversationsProcessed: 0,
+      conversationsCompleted: 0,
+      conversationsRemaining: 0,
+      budgetExhausted: false,
+      reasons: [],
+      errors: [],
+      passes: {},
+    });
   });
 
   it('renders three slots with effective text and the override badge when source is revision', async () => {

@@ -26,6 +26,7 @@ import PassToggleCard from './ConfigRegion/PassToggleCard';
 import PromptEditor from './ConfigRegion/PromptEditor';
 import DefaultBlock from './ConfigRegion/DefaultBlock';
 import RevisionHistory from './ConfigRegion/RevisionHistory';
+import AdminSection from './ConfigRegion/AdminSection';
 
 /**
  * Left-hand prompts / configuration region (card MM-40 / UI-4).
@@ -594,6 +595,11 @@ export default function ConfigRegion() {
           }}
         />
       )}
+
+      {/* ── Admin ops (MM-95): run ingestion + cost overview, same
+          admin gate as RebuildSection. The section owns its own state
+          (run machine + cost fetch); the parent only gates it. ── */}
+      {isAdmin && <AdminSection />}
     </div>
   );
 }

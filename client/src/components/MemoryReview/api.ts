@@ -352,3 +352,144 @@ export const mmResolve = (body: {
   reason?: string;
 }): Promise<{ outcome: unknown; persisted: boolean }> =>
   request.post('/api/mm-memory/resolve', body);
+
+// ── admin ops surface (card MM-95 / UI-17) ───────────────────────────────────
+// Both endpoints are admin-only server-side (the /cost/overview gate mirrors
+// MM-91 /cost; /ingest/run gates allUsers on admin). The UI hides the section
+// from non-admins; the server remains the enforcement point.
+
+/** GET /api/mm-memory/cost/overview (MM-92). Actual spend from persisted
+ *  per-run snapshots (by pass / by user / by month), projected nightly cost
+ *  (last nightly run x cadence) and projected rebuild cost (the
+ *  { mode: "estimate" } plan path). Money is computed at READ time from
+ *  memory.mm.cost.prices; with no prices configured the money blocks are
+ *  ABSENT (tokens-only, never a fabricated zero). An empty nightly history
+ *  reports projection.nightly.data === 'no-data' with a reason instead of
+ *  a projected number. */
+export interface MMCostBucket {
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface MMCostOverviewResponse {
+  actual: {
+    runs: number;
+    byPass: Record<string, MMCostBucket>;
+    byUser: Record<string, MMCostBucket>;
+    byMonth: Record<string, MMCostBucket>;
+    /** Present only when prices are configured. */
+    money?: { total: number; priced: Record<string, number> };
+  };
+  projection: {
+    nightly: {
+      /** 'last-run' | 'no-data' on the wire; typed as string so test
+       *  fixtures can build partial shapes without exhaustiveness games. */
+      data: string;
+      reason?: string;
+      basis?: string;
+      cadenceHours?: number;
+      runsPerDay?: number;
+      lastRun?: {
+        ts: string;
+        userId: string | null;
+        inputTokens: number;
+        outputTokens: number;
+      };
+      projected?: {
+        inputTokensPerDay: number;
+        outputTokensPerDay: number;
+        money?: { perDay: number; perMonth30: number };
+      };
+    };
+    /** The rebuild-estimate plan path, injected by the route. May carry an
+     *  `error` when the estimate scan failed (the route keeps the actual
+     *  spend view alive in that case). */
+    rebuild?: {
+      scope?: string;
+      users?: number;
+      totals?: Record<string, number>;
+      note?: string;
+      error?: string;
+      [key: string]: unknown;
+    };
+  };
+  /** Process-lifetime meter snapshot, for cross-checking. */
+  live: unknown;
+  zeroLLM: boolean;
+  pricesConfigured: boolean;
+  note: string;
+}
+
+export const mmCostOverview = (): Promise<MMCostOverviewResponse> =>
+  request.get('/api/mm-memory/cost/overview');
+
+/** POST /api/mm-memory/ingest/run (MM-89..92 tier-wired loop). Synchronous:
+ *  the response IS the run summary once the run finished. The summary is
+ *  the tier-wiring proof surface: per-phase activity rides summary.meter
+ *  (byPhase: extraction / moment / baseline / distill / personal ...), with
+ *  llmCalls / disabledCalls counters and the linkGrowth / aliasMerge /
+ *  republished blocks. Fields the server may omit (meter absent when no
+ *  model layer; linkGrowth/aliasMerge/republished absent when no users)
+ *  stay optional: absence renders as "not reported", never as zero. */
+export interface MMIngestRunSummary {
+  users: Array<{
+    userId: string;
+    conversations: number;
+    proposals: number;
+    persisted: number;
+    failedRows: number;
+    pointersAdvanced: number;
+    conversationsCompleted: number;
+    conversationsRemaining: number;
+  }>;
+  proposals: number;
+  persisted: number;
+  failedRows: number;
+  conversationsProcessed: number;
+  conversationsCompleted: number;
+  conversationsRemaining: number;
+  budgetExhausted: boolean;
+  reasons: Array<{ userId?: string; conv?: string; reason?: string }>;
+  errors: Array<{ userId?: string; conv?: string; pass?: string; error: string }>;
+  passes: Record<string, { enabled?: boolean; reason?: string }>;
+  /** This run's meter (reset at run start): per-phase buckets + counters. */
+  meter?: {
+    llmCalls: number;
+    disabledCalls: number;
+    skippedCalls?: number;
+    cacheHits?: number;
+    byPhase: Record<string, { calls: number; inputTokens: number; outputTokens: number }>;
+    byUser?: Record<string, { calls: number; inputTokens: number; outputTokens: number }>;
+  };
+  /** Array of per-user entries when enabled; a { enabled: false, reason }
+   *  object when the pass is off. */
+  linkGrowth?:
+    | Array<{
+        userId: string;
+        cooccur?: number;
+        link?: number;
+        slugs?: string[];
+        errors?: unknown[];
+        error?: string;
+      }>
+    | { enabled: boolean; reason?: string };
+  aliasMerge?:
+    | Array<{
+        userId: string;
+        proposed?: number;
+        merged?: number;
+        skipped?: number;
+        slugs?: string[];
+        errors?: unknown[];
+        error?: string;
+      }>
+    | { enabled: boolean; reason?: string };
+  republished?: { ok: number; failed: Array<{ slug?: string; userId?: string; error: string }> };
+  costSnapshot?: { ts: string };
+  costSnapshotError?: string;
+  [key: string]: unknown;
+}
+
+export const mmIngestRun = (): Promise<MMIngestRunSummary> =>
+  request.post('/api/mm-memory/ingest/run', {});
