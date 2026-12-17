@@ -794,7 +794,12 @@ async function classifyDomainsSub(flags) {
   // MM-123 (Erik: "couldn't we just have it live?"): the backfill ends by
   // republishing the touched pages, so the domain pills are live immediately
   // — no second command. Dry runs never write, never republish.
-  if (!summary.dryRun && summary.scopeStamped + summary.llmStamped > 0) {
+  // MM-123 follow-up: the gate used to require NEW stamps this run, so a run
+  // that found everything already stamped (idempotent re-run) skipped the
+  // republish — and a store whose pages were never republished after the
+  // backfill stayed all-unsegmented with nothing to trigger the fix. The
+  // republish is idempotent and cheap; run it on every non-dry run.
+  if (!summary.dryRun) {
     try {
       const { republishAllPages } = require('../product-b/republish.js');
       // Reuse the SAME store the classify run used: pass it through.
