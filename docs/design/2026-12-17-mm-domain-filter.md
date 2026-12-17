@@ -100,3 +100,36 @@ kanban card.**
 Container rebuild + client bundle rebuild. After that: the domain pill row
 appears, new extractions are stamped, and the legacy rows sit honestly under
 `unsegmented` until they age out.
+
+---
+
+## MM-121 amendment (2026-12-17, Erik: "Do that and remove the drop downs")
+
+The filter surface changed after MM-120 shipped. The three dropdowns (status,
+lifecycle, staleness) are REMOVED. One control system now: four pill rows —
+lifecycle, status, freshness, domain — each with a unit hint. Within a row the
+pills OR; across rows they AND (the facet pattern the dropdowns could never
+express). Counts show only on hover or when the pill is active (title keeps
+them for assistive tech). A "Clear filters" chip appears only when a filter is
+active.
+
+The pill counts moved server-side: `store.facetCounts(userId)` counts
+lifecycle/status/domain/staleness over the UNFILTERED corpus, and GET /pages
+carries them as `facets`. The client's 200-page load used to undercount every
+pill once the corpus grew past the cap (the screenshot defect: 25+170 pills
+vs a 295-page corpus); the counts no longer lie about the corpus. The client
+falls back to its own capped computation when facets are absent.
+
+Status vocabulary correction: the contract's page status enum is
+`active|tombstone`. The client-only `confirmed/draft/archived` vocabulary
+could never match a stored page; the status pills now use the contract enum.
+
+Chip testids are row-scoped (`mm-legend-chip-*` lifecycle, `mm-status-chip-*`,
+`mm-staleness-chip-*`, `mm-domain-chip-*`): lifecycle and status both carry
+'tombstone', so unscoped testids collided.
+
+Tests: test-page-staleness.js +2 (facetCounts over the full corpus with
+cross-user isolation and the legacy raw-insert shape; the /pages route carries
+facets) — 13/13. Client MemoryReview 113/113 (the U12/R3 test re-pointed at
+the lifecycle pill; I18n spec mirrors the new constants). Sweep 57/1 (the
+pre-existing environmental failure only).

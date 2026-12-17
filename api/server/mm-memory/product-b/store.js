@@ -424,6 +424,60 @@ function createStore(opts) {
     return docs.map(strip);
   }
 
+  /**
+   * facetCounts(userId) — MM-121: full-corpus facet counts for the review
+   * pills. Counted over the UNFILTERED page set (the client's 200-page load
+   * used to undercount every pill once the corpus grew past the cap). Domain
+   * counts a page toward EVERY domain in its `domains` set; 'unsegmented' is
+   * pages with no stamp. Staleness mirrors the client rule: stale includes
+   * no-derivable-date pages.
+   */
+  async function facetCounts(userId) {
+    requireUserId(userId);
+    const docs = await pages().find({ userId }).toArray();
+    const out = {
+      lifecycle: { assumption: 0, confirmed: 0, tombstone: 0, superseded: 0 },
+      // The contract's page status enum is active|tombstone (the client's
+      // confirmed/draft/archived vocabulary has no server counterpart and
+      // can never match a stored page).
+      status: { active: 0, tombstone: 0 },
+      domain: { personal: 0, reflection: 0, world: 0, unsegmented: 0 },
+      staleness: { fresh: 0, stale: 0 },
+      total: docs.length,
+    };
+    for (const d of docs) {
+      const lc = d.lifecycle;
+      if (lc in out.lifecycle) out.lifecycle[lc] += 1;
+      const st = d.status;
+      if (st in out.status) out.status[st] += 1;
+      const domains = Array.isArray(d.domains) ? d.domains : [];
+      if (domains.length === 0) out.domain.unsegmented += 1;
+      else for (const dom of domains) if (dom in out.domain) out.domain[dom] += 1;
+      // Staleness: newest derivable date within 90 days = fresh.
+      const candidates = [];
+      const push = (v) => {
+        if (typeof v === 'string' && v) candidates.push(v);
+      };
+      push(d.last_used);
+      push(d.valid_from);
+      push(d.invalid_at);
+      for (const f of Array.isArray(d.facts) ? d.facts : []) {
+        if (f && typeof f === 'object') {
+          push(f.valid_from);
+          push(f.invalid_at);
+        }
+      }
+      let newest = null;
+      for (const c of candidates) {
+        const dt = new Date(c);
+        if (!Number.isNaN(dt.getTime()) && (!newest || dt > newest)) newest = dt;
+      }
+      const fresh = newest && Date.now() - newest.getTime() <= 90 * 86400000;
+      out.staleness[fresh ? 'fresh' : 'stale'] += 1;
+    }
+    return out;
+  }
+
   // ── generated markdown export (read-only artifact, product-b §4) ─────────
 
   /**
@@ -503,6 +557,7 @@ function createStore(opts) {
     markPageUsed,
     getPage,
     listPages,
+    facetCounts, // MM-121: full-corpus facet counts for the review pills
     exportMarkdown,
     listCostEvents, // MM-92: persisted run-snapshot read-back
     collection,

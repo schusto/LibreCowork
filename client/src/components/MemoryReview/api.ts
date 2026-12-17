@@ -101,6 +101,17 @@ function qs(params: Record<string, string | number | boolean | undefined>): stri
 
 export const mmState = (): Promise<MMState> => request.get('/api/mm-memory/state');
 
+/** MM-121: full-corpus facet counts for the review pills. Computed server-side
+ *  over the UNFILTERED page set, so the counts never lie about the corpus the
+ *  way the client's 200-page load did. */
+export interface MMFacets {
+  lifecycle: Record<string, number>;
+  status: Record<string, number>;
+  domain: Record<string, number>;
+  staleness: Record<string, number>;
+  total: number;
+}
+
 export const mmPages = (params: {
   status?: string;
   lifecycle?: string;
@@ -108,7 +119,8 @@ export const mmPages = (params: {
   domain?: string;
   limit?: number;
   offset?: number;
-}): Promise<{ pages: MMPage[]; total: number }> => request.get(`/api/mm-memory/pages${qs(params)}`);
+}): Promise<{ pages: MMPage[]; total: number; facets?: MMFacets }> =>
+  request.get(`/api/mm-memory/pages${qs(params)}`);
 
 export const mmPage = (slug: string): Promise<{ page: MMPage; rows: MMRow[] }> =>
   request.get(`/api/mm-memory/page${qs({ slug })}`);

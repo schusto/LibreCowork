@@ -267,8 +267,9 @@ describe('MMReviewPanel grouping (MM-64 / UI-14)', () => {
     fireEvent.change(screen.getByTestId('mm-group-mode'), { target: { value: 'subject' } });
     await screen.findByTestId('mm-group-Alpha planning');
     // Filter to lifecycle=tombstone: nothing matches, every group vanishes.
-    const lifecycleSelect = screen.getByLabelText('com_ui_mm_review_lifecycle_filter');
-    await userEvent.selectOptions(lifecycleSelect, 'tombstone');
+    // MM-121: the dropdowns are gone; the lifecycle pill toggles the filter
+    // (the panel re-fetches /pages with { lifecycle: 'tombstone' }).
+    await userEvent.click(screen.getByTestId('mm-legend-chip-tombstone'));
     await waitFor(() => {
       expect(screen.queryByTestId('mm-group-Alpha planning')).not.toBeInTheDocument();
       expect(screen.queryByTestId('mm-group-Lonely notes')).not.toBeInTheDocument();

@@ -367,6 +367,12 @@ router.get('/pages', ...authed, async (req, res) => {
         }),
       ),
       total: all.length,
+      // MM-121: full-corpus facet counts for the review pills. Computed over
+      // the UNFILTERED set; a counting failure degrades to no facets (the
+      // client falls back to its own capped counts), never a failed request.
+      facets: await store
+        .facetCounts(req.user.id)
+        .catch(() => undefined),
     });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });

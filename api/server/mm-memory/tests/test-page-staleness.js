@@ -494,6 +494,73 @@ test('GET /pages: every page carries updated/last_used keys; legacy = null, stam
   ok(stamped.last_used !== null, 'searched+republished page carries its real stamp');
 });
 
+// ── MM-121: facetCounts (the review pills' full-corpus counts) ──────────────
+//
+// The client's 200-page load used to undercount every pill once the corpus
+// grew past the cap (the screenshot defect: 25+170 pills vs a 295-page
+// corpus). facetCounts counts over the UNFILTERED set server-side.
+
+test('facetCounts: lifecycle/status/domain/staleness over the full corpus', async () => {
+  // Seed a fresh user with a known page mix (the file's page() fixture shape:
+  // sources/fact_count/front_matter are contract-required).
+  const now = new Date().toISOString();
+  const old = new Date(Date.now() - 200 * 86400000).toISOString();
+  await s.upsertPage(
+    'facet-user',
+    page({
+      slug: 'fa', name: 'A', scope: 'person', lifecycle: 'assumption',
+      domains: ['world', 'personal'], facts: [{ text: 'a', valid_from: now }],
+    }),
+  );
+  await s.upsertPage(
+    'facet-user',
+    page({
+      slug: 'fb', name: 'B', scope: 'person', status: 'tombstone', lifecycle: 'confirmed',
+      domains: ['reflection'], facts: [{ text: 'b', valid_from: old }],
+    }),
+  );
+  // The legacy shape (no lifecycle, no domains) cannot go through upsertPage
+  // (contract-validated): insert the raw document, the way pre-discipline
+  // rows actually exist in the ledger.
+  await db.collection('mm_pages').insertOne({
+    userId: 'facet-user',
+    slug: 'fc', name: 'C', scope: 'person', status: 'active',
+    facts: [{ text: 'c' }], // no lifecycle, no domains, no dates
+    see_also: [], sources: 1, fact_count: 1,
+    front_matter: { title: 'C', scope: 'person', links: [] },
+  });
+  // A page for ANOTHER user must never be counted.
+  await s.upsertPage(
+    'facet-other',
+    page({
+      slug: 'fo', name: 'O', scope: 'person', lifecycle: 'assumption',
+      domains: ['world'], facts: [{ text: 'o', valid_from: now }],
+    }),
+  );
+
+  const f = await s.facetCounts('facet-user');
+  eq(f.total, 3, 'total counts only this user');
+  eq(f.lifecycle.assumption, 1, 'lifecycle: assumption');
+  eq(f.lifecycle.confirmed, 1, 'lifecycle: confirmed');
+  eq(f.status.active, 2, 'status: active');
+  eq(f.status.tombstone, 1, 'status: tombstone (the contract enum: active|tombstone)');
+  eq(f.domain.world, 1, 'domain: world counts once (fa)');
+  eq(f.domain.personal, 1, 'domain: personal (fa)');
+  eq(f.domain.reflection, 1, 'domain: reflection (fb)');
+  eq(f.domain.unsegmented, 1, 'domain: unsegmented is exactly the unstamped page (fc)');
+  eq(f.staleness.fresh, 1, 'staleness: fresh (fa, now)');
+  eq(f.staleness.stale, 2, 'staleness: stale includes old (fb) and unknown (fc)');
+});
+
+test('facetCounts: the /pages route carries facets alongside the page slice', async () => {
+  // This file's call() invokes the registered handler directly (the file
+  // records handlers by path, not middleware tuples).
+  const out = await call(handlers['/pages'], 'facet-user', { limit: '1' });
+  ok(out.facets, 'facets present');
+  eq(out.facets.total, 3, 'facets count the FULL corpus, not the slice');
+  eq(out.pages.length, 1, 'the slice honours limit');
+});
+
 // ── teardown ────────────────────────────────────────────────────────────────
 
 test('teardown: drop mm_b41_eval and print db list AFTER', async () => {

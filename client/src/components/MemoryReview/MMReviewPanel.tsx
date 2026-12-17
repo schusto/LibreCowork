@@ -21,6 +21,7 @@ import {
   MMSearchHit,
   MMState,
   MMRelatedEdge,
+  MMFacets,
 } from './api';
 import {
   groupPages,
@@ -36,11 +37,21 @@ import { useLocalize, useAuthContext } from '~/hooks';
 import { readGroupMax, writeGroupMax } from './groupPrefs';
 import { cn } from '~/utils';
 
-const LIFECYCLES = ['', 'assumption', 'confirmed', 'tombstone', 'superseded'];
-const STATUSES = ['', 'active', 'confirmed', 'draft', 'archived'];
 /** Client-side staleness filter states: any / fresh / stale. */
 const STALENESS = ['any', 'fresh', 'stale'] as const;
 type StalenessFilter = (typeof STALENESS)[number];
+
+/** MM-121: the pill vocabulary per facet. One pill row per facet; within a
+ *  row the pills OR, across rows they AND (the facet pattern the dropdowns
+ *  could never express). The cleared state of every row is "no value
+ *  selected" ('' for the server-filtered facets, 'any' for staleness). */
+const LIFECYCLE_VALUES = ['assumption', 'confirmed', 'tombstone', 'superseded'] as const;
+// The contract's page status enum is active|tombstone (store.js facetCounts
+// and the page-projection schema agree). The old client-only vocabulary
+// (confirmed/draft/archived) could never match a stored page.
+const STATUS_VALUES = ['active', 'tombstone'] as const;
+const DOMAIN_VALUES = ['personal', 'reflection', 'world', 'unsegmented'] as const;
+const STALENESS_VALUES = ['fresh', 'stale'] as const;
 
 /** Staleness window in days (mirrors the WP-C server-side marker window). */
 const STALE_AFTER_DAYS = 90;
@@ -139,27 +150,43 @@ function LifecycleChip({
   count,
   active,
   onToggle,
+  labelKey,
+  testidPrefix,
 }: {
   value: string;
   count: number;
   active: boolean;
   onToggle: (value: string) => void;
+  /** MM-121: the status/staleness rows reuse this chip with their own key
+   *  family; the default stays the lifecycle family (MM-120 domain values
+   *  live under the lifecycle prefix). */
+  labelKey?: TranslationKeys;
+  /** MM-121: the testid prefix. The rows share value vocabularies (lifecycle
+   *  and status both carry 'tombstone'), so the testid must be row-scoped or
+   *  queries collide. Default: the historical lifecycle prefix. */
+  testidPrefix?: string;
 }) {
   const localize = useLocalize();
+  const label = localize(labelKey ?? (`com_ui_mm_review_lifecycle_${value}` as TranslationKeys));
   return (
     <button
       type="button"
       aria-pressed={active}
-      data-testid={`mm-legend-chip-${value}`}
+      data-testid={`${testidPrefix ?? 'mm-legend-chip'}-${value}`}
+      title={`${label} (${count})`}
       className={cn(
-        'rounded-full border px-2 py-0.5 text-xs',
+        'group rounded-full border px-2 py-0.5 text-xs',
         active
           ? 'border-border-medium bg-surface-hover text-text-primary'
           : 'border-border-medium text-text-secondary hover:bg-surface-hover',
       )}
       onClick={() => onToggle(value)}
     >
-      {localize(`com_ui_mm_review_lifecycle_${value}` as TranslationKeys)} ({count})
+      {label}
+      {/* MM-121: the count shows only when the pill is active or hovered.
+          The always-on counts were the crowding complaint; the number stays
+          one hover away (and in the title for assistive tech). */}
+      <span className={cn('ms-1', active ? '' : 'hidden group-hover:inline')}>({count})</span>
     </button>
   );
 }
@@ -295,6 +322,10 @@ export default function MMReviewPanel({
    *  domain (the `domains` set stamped at republish). */
   const [domainFilter, setDomainFilter] = useState('');
   const [stalenessFilter, setStalenessFilter] = useState<StalenessFilter>('any');
+  /** MM-121: server-computed facet counts over the FULL corpus. The client's
+   *  200-page load used to undercount every pill once the corpus grew past
+   *  the cap (the screenshot defect: 25+170 pills vs a 295-page corpus). */
+  const [facets, setFacets] = useState<MMFacets | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<MMSearchHit[] | null>(null);
   /** Fallback drawer slug; only used when the routed page gives no onSelectRow. */
@@ -348,6 +379,7 @@ export default function MMReviewPanel({
         const loaded = res.pages ?? [];
         setPages(loaded);
         setTotal(res.total ?? 0);
+        setFacets(res.facets ?? null);
         setLoadError(null);
         if (!groupMaxInitRef.current && loaded.length) {
           groupMaxInitRef.current = true;
@@ -469,21 +501,67 @@ export default function MMReviewPanel({
   }, [groupByMode, displayed, graphEdges, graphFailed, groupMax]);
 
   const legendCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const lc of ['assumption', 'confirmed', 'tombstone', 'superseded']) counts[lc] = 0;
+    const counts: Record<string, number> = {
+      assumption: 0,
+      confirmed: 0,
+      tombstone: 0,
+      superseded: 0,
+    };
+    if (facets) {
+      for (const k of Object.keys(counts)) counts[k] = facets.lifecycle[k] ?? 0;
+      return counts;
+    }
     for (const p of allPages) {
       const lc = (p.lifecycle as string) || '';
       if (lc in counts) counts[lc] += 1;
     }
     return counts;
-  }, [allPages]);
+  }, [allPages, facets]);
+
+  /** MM-121: status pill counts (server facets when present). */
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { active: 0, tombstone: 0 };
+    if (facets) {
+      for (const k of Object.keys(counts)) counts[k] = facets.status[k] ?? 0;
+      return counts;
+    }
+    for (const p of allPages) {
+      const st = (p.status as string) || '';
+      if (st in counts) counts[st] += 1;
+    }
+    return counts;
+  }, [allPages, facets]);
+
+  /** MM-121: freshness pill counts. 'stale' includes stale-unknown, the same
+   *  rule the displayed-set filter uses. */
+  const stalenessCounts = useMemo(() => {
+    const counts: Record<string, number> = { fresh: 0, stale: 0 };
+    if (facets) {
+      counts.fresh = facets.staleness.fresh ?? 0;
+      counts.stale = facets.staleness.stale ?? 0;
+      return counts;
+    }
+    for (const p of allPages) {
+      const st = stalenessOf(p);
+      counts[st === 'fresh' ? 'fresh' : 'stale'] += 1;
+    }
+    return counts;
+  }, [allPages, facets]);
 
   /** MM-120: per-domain page counts for the domain pills. A page counts
    *  toward EVERY domain in its `domains` set (a page can hold facts from
    *  several domains). 'unsegmented' counts pages with no domains stamp. */
   const domainCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const d of ['personal', 'reflection', 'world', 'unsegmented']) counts[d] = 0;
+    const counts: Record<string, number> = {
+      personal: 0,
+      reflection: 0,
+      world: 0,
+      unsegmented: 0,
+    };
+    if (facets) {
+      for (const k of Object.keys(counts)) counts[k] = facets.domain[k] ?? 0;
+      return counts;
+    }
     for (const p of allPages) {
       const domains = (p as { domains?: string[] }).domains;
       if (!domains || domains.length === 0) {
@@ -493,7 +571,7 @@ export default function MMReviewPanel({
       }
     }
     return counts;
-  }, [allPages]);
+  }, [allPages, facets]);
 
   const handleRowClick = (page: MMPage) => {
     if (onSelectRow) {
@@ -571,121 +649,118 @@ export default function MMReviewPanel({
               {localize('com_ui_mm_review_clear')}
             </Button>
           )}
-          <div className="relative inline-flex items-center">
-            <select
-              className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              aria-label={localize('com_ui_mm_review_status_filter')}
+          {/* MM-121: the dropdowns are gone (Erik 2026-12-17: pills only,
+              they compose as AND across rows). The clear chip is the
+              affordance the dropdowns got for free. */}
+          {(lifecycleFilter || statusFilter || domainFilter || stalenessFilter !== 'any') && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="mm-clear-filters"
+              onClick={() => {
+                setLifecycleFilter('');
+                setStatusFilter('');
+                setDomainFilter('');
+                setStalenessFilter('any');
+              }}
             >
-              {STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {s
-                    ? localize(`com_ui_mm_review_status_${s}` as TranslationKeys)
-                    : localize('com_ui_mm_review_status_any')}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="text-text-secondary pointer-events-none absolute end-2 size-3.5"
-              aria-hidden="true"
-            />
-          </div>
-          <div className="relative inline-flex items-center">
-            <select
-              className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
-              value={lifecycleFilter}
-              onChange={(e) => setLifecycleFilter(e.target.value)}
-              aria-label={localize('com_ui_mm_review_lifecycle_filter')}
-            >
-              {LIFECYCLES.map((l) => (
-                <option key={l} value={l}>
-                  {l
-                    ? localize(`com_ui_mm_review_lifecycle_${l}` as TranslationKeys)
-                    : localize('com_ui_mm_review_lifecycle_any')}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="text-text-secondary pointer-events-none absolute end-2 size-3.5"
-              aria-hidden="true"
-            />
-          </div>
-          <div className="relative inline-flex items-center">
-            <select
-              className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
-              value={stalenessFilter}
-              onChange={(e) => setStalenessFilter(e.target.value as StalenessFilter)}
-              aria-label={localize('com_ui_mm_review_staleness_filter')}
-            >
-              {STALENESS.map((s) => (
-                <option key={s} value={s}>
-                  {localize(`com_ui_mm_review_staleness_${s}`)}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="text-text-secondary pointer-events-none absolute end-2 size-3.5"
-              aria-hidden="true"
-            />
-          </div>
-          <HelpButton
-            helpKey="com_ui_mm_review_help_filters"
-            targetKey="com_ui_mm_review_status_filter"
-          />
+              {localize('com_ui_mm_review_clear_filters')}
+            </Button>
+          )}
           <span className="text-text-secondary ms-auto text-xs">
             {searchHits
               ? localize('com_ui_mm_review_hits', { count: displayed.length })
               : localize('com_ui_mm_review_pages_count', { count: total })}
           </span>
         </div>
-        {/* Legend chips: toggle the lifecycle filter, with per-lifecycle counts. */}
-        <div
-          className="mt-2 flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label={localize('com_ui_mm_review_legend_group')}
-        >
-          {/* MM-116: the pills count PAGES; the queue counts STATEMENTS.
-              A visible unit hint keeps the two numbers from being read as
-              a contradiction (Erik 2026-12-16: 27 vs 100). */}
-          <span
-            className="text-text-secondary text-xs"
-            data-testid="mm-legend-unit"
+        {/* MM-121: one pill row per facet (status, lifecycle, freshness,
+            domain). Within a row the pills OR; across rows they AND. Counts
+            come from the server's full-corpus facets when present. The unit
+            hints keep the rows from being read as one vocabulary (MM-116). */}
+        <div className="mt-2 flex flex-col gap-1.5">
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={localize('com_ui_mm_review_filter_group_lifecycle')}
           >
-            {localize('com_ui_mm_review_legend_pages_unit')}
-          </span>
-          {(['assumption', 'confirmed', 'tombstone', 'superseded'] as const).map((lc) => (
-            <LifecycleChip
-              key={lc}
-              value={lc}
-              count={legendCounts[lc]}
-              active={lifecycleFilter === lc}
-              onToggle={(value) => setLifecycleFilter((cur) => (cur === value ? '' : value))}
+            <span className="text-text-secondary text-xs" data-testid="mm-lifecycle-unit">
+              {localize('com_ui_mm_review_lifecycle_unit')}
+            </span>
+            {LIFECYCLE_VALUES.map((lc) => (
+              <LifecycleChip
+                key={lc}
+                value={lc}
+                count={legendCounts[lc]}
+                active={lifecycleFilter === lc}
+                onToggle={(value) => setLifecycleFilter((cur) => (cur === value ? '' : value))}
+              />
+            ))}
+            <HelpButton
+              helpKey="com_ui_mm_review_help_legend"
+              targetKey="com_ui_mm_review_filter_group_lifecycle"
             />
-          ))}
-          {/* MM-120: the domain pills. The producing prompt's domain:
-              personal (personal-learning) | reflection (agent-improvement) |
-              world (memory-extraction) | unsegmented (legacy, never guessed).
-              A page counts toward every domain in its `domains` set. */}
-          <span
-            className="text-text-secondary text-xs"
-            data-testid="mm-domain-unit"
+          </div>
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={localize('com_ui_mm_review_filter_group_status')}
           >
-            {localize('com_ui_mm_review_domain_unit')}
-          </span>
-          {(['personal', 'reflection', 'world', 'unsegmented'] as const).map((d) => (
-            <LifecycleChip
-              key={d}
-              value={d}
-              count={domainCounts[d]}
-              active={domainFilter === d}
-              onToggle={(value) => setDomainFilter((cur) => (cur === value ? '' : value))}
-            />
-          ))}
-          <HelpButton
-            helpKey="com_ui_mm_review_help_legend"
-            targetKey="com_ui_mm_review_legend_group"
-          />
+            <span className="text-text-secondary text-xs" data-testid="mm-status-unit">
+              {localize('com_ui_mm_review_status_unit')}
+            </span>
+            {STATUS_VALUES.map((st) => (
+              <LifecycleChip
+                key={st}
+                value={st}
+                count={statusCounts[st]}
+                active={statusFilter === st}
+                labelKey={`com_ui_mm_review_status_${st}` as TranslationKeys}
+                testidPrefix="mm-status-chip"
+                onToggle={(value) => setStatusFilter((cur) => (cur === value ? '' : value))}
+              />
+            ))}
+          </div>
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={localize('com_ui_mm_review_filter_group_staleness')}
+          >
+            <span className="text-text-secondary text-xs" data-testid="mm-staleness-unit">
+              {localize('com_ui_mm_review_staleness_unit')}
+            </span>
+            {STALENESS_VALUES.map((st) => (
+              <LifecycleChip
+                key={st}
+                value={st}
+                count={stalenessCounts[st]}
+                active={stalenessFilter === st}
+                labelKey={`com_ui_mm_review_staleness_${st}` as TranslationKeys}
+                testidPrefix="mm-staleness-chip"
+                onToggle={(value) =>
+                  setStalenessFilter((cur) => (cur === value ? 'any' : value))
+                }
+              />
+            ))}
+          </div>
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={localize('com_ui_mm_review_filter_group_domain')}
+          >
+            <span className="text-text-secondary text-xs" data-testid="mm-domain-unit">
+              {localize('com_ui_mm_review_domain_unit')}
+            </span>
+            {DOMAIN_VALUES.map((d) => (
+              <LifecycleChip
+                key={d}
+                value={d}
+                count={domainCounts[d]}
+                active={domainFilter === d}
+                testidPrefix="mm-domain-chip"
+                onToggle={(value) => setDomainFilter((cur) => (cur === value ? '' : value))}
+              />
+            ))}
+          </div>
         </div>
         {/* MM-64 (UI-14): grouping controls (wg-browser app.js pattern:
             groupBy select + maxMembers input clamped 4..60, default 12). */}

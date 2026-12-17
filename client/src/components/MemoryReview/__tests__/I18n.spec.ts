@@ -8,12 +8,13 @@
  * string that is not the key itself.
  *
  * Mirrors the panel's source constants (MMReviewPanel.tsx):
- *   LIFECYCLES  = ['', 'assumption', 'confirmed', 'tombstone', 'superseded']
- *   STATUSES    = ['', 'active', 'confirmed', 'draft', 'archived']
- *   STALENESS   = ['any', 'fresh', 'stale'] (filter) + 'unknown' (stalenessOf output)
- *   GROUP_MODES = ['none', 'graph', 'subject']
- * The '' filter values route to the existing *_any keys, so they are covered
- * via the '_any' assertion rather than an empty suffix.
+ *   LIFECYCLE_VALUES = ['assumption', 'confirmed', 'tombstone', 'superseded']
+ *   STATUS_VALUES    = ['active', 'confirmed', 'draft', 'archived']
+ *   STALENESS_VALUES = ['fresh', 'stale'] (pills) + 'unknown' (stalenessOf output)
+ *   DOMAIN_VALUES    = ['personal', 'reflection', 'world', 'unsegmented']
+ *   GROUP_MODES      = ['none', 'graph', 'subject']
+ * MM-121: the filter dropdowns are gone; the '*_any' and '*_filter' keys were
+ * removed with them.
  */
 import en from '~/locales/en/translation.json';
 
@@ -21,17 +22,18 @@ const translations = en as Record<string, unknown>;
 
 /** The panel's dynamic key families: base prefix + every suffix it builds. */
 const DYNAMIC_FAMILIES: Array<{ prefix: string; suffixes: string[] }> = [
-  // LifecycleChip + lifecycle filter options ('' -> _any, which exists).
+  // LifecycleChip values (lifecycle row + MM-120 domain values share the
+  // lifecycle key family).
   {
     prefix: 'com_ui_mm_review_lifecycle_',
-    suffixes: ['any', 'assumption', 'confirmed', 'tombstone', 'superseded'],
+    suffixes: ['assumption', 'confirmed', 'tombstone', 'superseded', 'personal', 'reflection', 'world', 'unsegmented'],
   },
-  // Staleness filter ('any'|'fresh'|'stale') + stalenessOf output ('unknown').
-  { prefix: 'com_ui_mm_review_staleness_', suffixes: ['any', 'fresh', 'stale', 'unknown'] },
-  // Status filter options ('' -> _any, which exists).
+  // Staleness pills ('fresh'|'stale') + stalenessOf output ('unknown').
+  { prefix: 'com_ui_mm_review_staleness_', suffixes: ['fresh', 'stale', 'unknown'] },
+  // Status pills (the contract enum: active|tombstone).
   {
     prefix: 'com_ui_mm_review_status_',
-    suffixes: ['any', 'active', 'confirmed', 'draft', 'archived'],
+    suffixes: ['active', 'tombstone'],
   },
   // Group-by select options.
   { prefix: 'com_ui_mm_review_group_mode_', suffixes: ['none', 'graph', 'subject'] },
