@@ -265,6 +265,54 @@ describe('DetailRegion', () => {
     expect(screen.getByTestId('mm-refile-submit-a1')).not.toBeDisabled();
   });
 
+  /** MM-119 batch-1 review fix (Erik 2026-12-18): the typed search does
+   *  PREFIX token matching, not whole-word equality. 'syst' must surface a
+   *  page whose subject contains 'system'; a 2-char prefix must NOT match
+   *  (the min-token-length rule keeps short fragments out). */
+  it('refile search matches partial prefixes (syst -> system), 2-char prefix does not', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    mockMmPages.mockResolvedValue({
+      pages: [
+        { slug: 'syslog', subject: 'System Events correlation' },
+        { slug: 'unrelated', subject: 'Beta page' },
+      ],
+      total: 2,
+    });
+    render(<DetailRegion page={page} onClose={jest.fn()} onResolved={jest.fn()} />);
+    await screen.findByTestId('mm-assumption-card-a1');
+
+    await userEvent.click(screen.getByTestId('mm-refile-a1'));
+    const subjectInput = screen.getByPlaceholderText(
+      'com_ui_mm_review_detail_refile_subject_placeholder',
+    ) as HTMLInputElement;
+
+    // 'syst' is a prefix of 'system': the page surfaces below the bold
+    // create-new item (whole-word equality would return only create-new).
+    await userEvent.type(subjectInput, 'syst');
+    expect(screen.getByTestId('mm-refile-suggestions-a1')).toBeInTheDocument();
+    expect(screen.getByTestId('mm-refile-suggestion-a1-0')).toHaveTextContent(
+      'com_ui_mm_review_detail_refile_create_new',
+    );
+    expect(screen.getByTestId('mm-refile-suggestion-a1-1')).toHaveTextContent(
+      'System Events correlation',
+    );
+
+    // Negative case: a 2-char prefix ('sy') is below the min token length
+    // and matches nothing; only the bold create-new item remains. 'sys'
+    // (3 chars, a prefix of 'system') still matches on the way down.
+    await userEvent.type(subjectInput, String.fromCharCode(8)); // backspace -> 'sys'
+    expect(screen.getByTestId('mm-refile-suggestion-a1-1')).toHaveTextContent(
+      'System Events correlation',
+    );
+    fireEvent.change(subjectInput, { target: { value: 'sy' } }); // -> 'sy'
+    expect(
+      screen.queryByTestId('mm-refile-suggestion-a1-1'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('mm-refile-suggestion-a1-0')).toHaveTextContent(
+      'com_ui_mm_review_detail_refile_create_new',
+    );
+  });
+
   it('shows ranked suggestions on open and submits the picked subject', async () => {
     mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
     mockMmPages.mockResolvedValue({

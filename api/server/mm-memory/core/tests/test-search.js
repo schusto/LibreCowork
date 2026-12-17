@@ -345,6 +345,53 @@ atest('keyword default scorer: language-neutral tokenization + config stopwords'
   }
 });
 
+atest('MM-119 batch-1 fix: prefix token matching (syst -> system) in both scorers', async () => {
+  delete process.env.MEMORY_SEARCH_CONFIG;
+
+  // tokenMatches: exact, forward prefix, reverse prefix; min length 3.
+  assert(search.tokenMatches('system', 'system', 3), 'exact match');
+  assert(search.tokenMatches('system', 'syst', 3), "'syst' prefix-matches 'system'");
+  assert(search.tokenMatches('sys', 'system', 3), "reverse: 'sys' prefix-matches 'system'");
+  assert(!search.tokenMatches('system', 'sy', 3), '2-char prefix is below minTokenLength');
+  assert(!search.tokenMatches('system', 'ab', 3), 'unrelated fragment does not match');
+  assert(!search.tokenMatches('system', '', 3), 'empty query token never matches');
+
+  // Keyword scorer: typing 'syst' surfaces a page whose haystack holds
+  // 'system' (whole-word equality would miss it).
+  const docs = {
+    'sys-events': docRow('sys-events', {
+      keywords: ['system', 'events'],
+      summary: 'Correlate error logs with system events.',
+    }),
+    'unrelated-page': docRow('unrelated-page', {
+      keywords: ['bridge'],
+      summary: 'Nothing here of interest.',
+    }),
+  };
+  const out = await search.hybridSearch({ query: 'syst', limit: 5 }, { documents: docs });
+  const slugs = out.hits.map((h) => h.slug);
+  assert(slugs.includes('sys-events'), "'syst' surfaces the 'system' page, got: " + JSON.stringify(slugs));
+  assert(!slugs.includes('unrelated-page'), 'unrelated page stays out');
+
+  // Negative: a 2-char query tokenizes to nothing and matches nothing.
+  const out2 = await search.hybridSearch({ query: 'sy', limit: 5 }, { documents: docs });
+  assertEq(out2.hits.length, 0, '2-char query matches nothing');
+
+  // suggestRefileTargets: same prefix rule on the refile scorer.
+  const fakeStore = {
+    listPages: async () => [
+      { slug: 'sys-events', name: 'System Events', subject: 'correlation', facts: [] },
+      { slug: 'bridge-log', name: 'Bridge Log', subject: 'nothing', facts: [] },
+    ],
+  };
+  const sug = await search.suggestRefileTargets(fakeStore, 'syst', { userId: 'u1' });
+  assert(
+    sug.some((c) => c.slug === 'sys-events'),
+    "suggestRefileTargets: 'syst' suggests the 'System Events' page: " + JSON.stringify(sug),
+  );
+  assert(!sug.some((c) => c.slug === 'bridge-log'), 'unrelated page not suggested');
+});
+
 atest('keyword leg: injected function wins over the default scorer', async () => {
   const docs = { 'page-a': docRow('page-a') };
   const kwCalls = [];

@@ -15,6 +15,7 @@ import {
   MMRelatedEdge,
   MMRow,
 } from './api';
+import { tokenize } from './grouping';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
@@ -303,7 +304,15 @@ export default function DetailRegion({
    *  places. Typing ranks existing subjects by token overlap with the typed
    *  text; the FIRST item in the result window is ALWAYS a bold "Create new
    *  page <typed text>" (selecting it files to a new page with that title).
-   *  The automatic suggestions (refileSuggestionsFor, on open) are unchanged. */
+   *  The automatic suggestions (refileSuggestionsFor, on open) are unchanged.
+   *
+   *  MM-119 batch-1 review fix (Erik 2026-12-18): the match is now PREFIX
+   *  matching, not whole-word equality: typing 'syst' surfaces pages whose
+   *  tokens start with 'syst' (e.g. a subject containing 'system'). The
+   *  tokenizer is the SHARED one (grouping.ts tokenize, mirroring
+   *  core/search.js tokenize; the MM-81 lesson: one implementation, every
+   *  host uses it), and the minimum prefix length stays 3 (the existing
+   *  scorer's minTokenLength rule) so short fragments add no noise. */
   const refileSearchFor = useCallback(
     (typed: string): Array<{ subject: string; current: boolean; createNew: boolean }> => {
       const trimmed = typed.trim();
@@ -313,19 +322,15 @@ export default function DetailRegion({
         result.push({ subject: trimmed, current: false, createNew: true });
       }
       if (!trimmed) return result;
-      const tokensOf = (text: string): Set<string> =>
-        new Set(
-          text
-            .toLowerCase()
-            .split(/[^a-z0-9åäöüß]+/)
-            .filter((t) => t.length >= 3),
-        );
-      const typedTokens = tokensOf(trimmed);
+      const typedTokens = tokenize(trimmed);
+      if (!typedTokens.length) return result;
       const currentSubject = (page?.subject as string) ?? '';
       const scored = distinctSubjects
         .map((subject) => {
           let overlap = 0;
-          for (const t of tokensOf(subject)) if (typedTokens.has(t)) overlap += 1;
+          for (const t of tokenize(subject)) {
+            if (typedTokens.some((q) => t.startsWith(q) || q.startsWith(t))) overlap += 1;
+          }
           return { subject, overlap, current: subject === currentSubject };
         })
         .filter((c) => c.overlap > 0)
@@ -348,21 +353,19 @@ export default function DetailRegion({
       subject: string;
       current: boolean;
     }> => {
-      const tokensOf = (text: string): Set<string> =>
-        new Set(
-          text
-            .toLowerCase()
-            .split(/[^a-z0-9åäöüß]+/)
-            .filter((t) => t.length >= 3),
-        );
-      const seedTokens = tokensOf(
+      // MM-119 batch-1 review fix: the private tokensOf is gone; the SHARED
+      // tokenizer (grouping.ts, mirrors core/search.js) is used here too.
+      // Exact token equality stays for the automatic suggestions; only the
+      // typed search (refileSearchFor) does prefix matching.
+      const seedTokens = tokenize(
         ((a.text as string) || (a.statement as string) || '') + ' ' + (a.subject ?? ''),
       );
+      const seedSet = new Set(seedTokens);
       const currentSubject = (page?.subject as string) ?? '';
       return distinctSubjects
         .map((subject) => {
           let overlap = 0;
-          for (const t of tokensOf(subject)) if (seedTokens.has(t)) overlap += 1;
+          for (const t of tokenize(subject)) if (seedSet.has(t)) overlap += 1;
           return { subject, overlap, current: subject === currentSubject };
         })
         .filter((c) => c.overlap > 0 || c.current)

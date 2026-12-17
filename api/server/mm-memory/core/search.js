@@ -138,6 +138,23 @@ function tokenize(text, cfg) {
     .filter((t) => t.length >= minLen && !stop.has(t));
 }
 
+// ── Prefix match (MM-119 batch-1 review fix, Erik 2026-12-18) ───────────────
+// One shared matcher for every scorer in this module: a token counts when it
+// is EXACTLY equal to the query token, or when either side is a prefix of the
+// other. The minimum length is the config's minTokenLength (>= 3 by default):
+// shorter fragments carry no signal and would add noise (the card's rule).
+// Rationale: whole-word equality made typed searches like 'syst' miss pages
+// containing 'system'. The client refile search uses the same rule over the
+// mirrored tokenizer (client grouping.ts) so the two scorers cannot drift
+// (the MM-81 lesson: one implementation, every host uses it).
+function tokenMatches(haystackToken, queryToken, minLen) {
+  if (typeof haystackToken !== 'string' || typeof queryToken !== 'string') return false;
+  const min = Number.isInteger(minLen) && minLen > 0 ? minLen : 3;
+  if (queryToken.length < min) return false;
+  if (haystackToken === queryToken) return true;
+  return haystackToken.startsWith(queryToken) || queryToken.startsWith(haystackToken);
+}
+
 // ── RRF fusion ───────────────────────────────────────────────────────────────
 /**
  * Fuse two ranked legs (each already sorted best-first) by rank position,
@@ -236,7 +253,11 @@ function defaultKeywordSearch(query, limit, documents, cfg) {
       .filter(Boolean)
       .join(' ')
       .toLowerCase();
-    const overlap = tokens.reduce((n, t) => n + (haystack.includes(t) ? 1 : 0), 0);
+    const haystackTokens = tokenize(haystack, c);
+    const overlap = tokens.reduce(
+      (n, t) => n + (haystackTokens.some((h) => tokenMatches(h, t, c.minTokenLength)) ? 1 : 0),
+      0,
+    );
     if (overlap > 0) out.push({ id, score: overlap });
   }
   return out.sort((a, b) => b.score - a.score).slice(0, limit);
@@ -439,11 +460,14 @@ async function suggestRefileTargets(store, textOrSlug, opts = {}) {
   if (typeof o.userId !== 'string' || !o.userId) {
     throw new Error('suggestRefileTargets: opts.userId is required');
   }
-  const term = String(textOrSlug || '')
-    .toLowerCase()
-    .trim();
+  // MM-119 batch-1 review fix (Erik 2026-12-18): the ad-hoc term splitting is
+  // replaced by the module's shared tokenize() (stopwords + minTokenLength),
+  // and matching is PREFIX matching via tokenMatches, the same rule the
+  // keyword scorer uses. 'syst' now surfaces pages containing 'system'.
+  const cfg = loadConfig();
+  const term = String(textOrSlug || '').toLowerCase().trim();
   if (term.length < 2) return [];
-  const tokens = term.split(/\s+/).filter((t) => t.length >= 2);
+  const tokens = tokenize(term, cfg);
   if (!tokens.length) return [];
   const limit = Number.isInteger(o.limit) && o.limit >= 1 ? Math.min(o.limit, 50) : 10;
 
@@ -453,14 +477,16 @@ async function suggestRefileTargets(store, textOrSlug, opts = {}) {
     if (!p || !p.slug) continue;
     if (o.excludeSlug && p.slug === o.excludeSlug) continue;
     const bullets = (p.facts || []).map((f) => (f && f.text) || '').join(' ');
-    const hay = [p.name, p.subject, bullets].filter(Boolean).join(' ').toLowerCase();
+    const hay = tokenize([p.name, p.subject, bullets].filter(Boolean).join(' '), cfg);
     let hits = 0;
-    for (const t of tokens) if (hay.includes(t)) hits++;
+    for (const t of tokens) if (hay.some((h) => tokenMatches(h, t, cfg.minTokenLength))) hits++;
     if (!hits) continue;
     // name/subject match weighs double: a page ABOUT the term beats a page
     // that merely mentions it.
-    const head = [p.name, p.subject].filter(Boolean).join(' ').toLowerCase();
-    const headHits = tokens.filter((t) => head.includes(t)).length;
+    const head = tokenize([p.name, p.subject].filter(Boolean).join(' '), cfg);
+    const headHits = tokens.filter((t) =>
+      head.some((h) => tokenMatches(h, t, cfg.minTokenLength)),
+    ).length;
     scored.push({ slug: p.slug, name: p.name || p.slug, score: hits + 2 * headHits });
   }
   scored.sort((a, b) => b.score - a.score || (a.slug < b.slug ? -1 : 1));
@@ -472,6 +498,7 @@ module.exports = {
   rankWeight,
   hybridSearch,
   tokenize,
+  tokenMatches,
   defaultKeywordSearch,
   loadConfig,
   suggestRefileTargets,
