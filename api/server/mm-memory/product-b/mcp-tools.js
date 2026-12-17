@@ -883,6 +883,11 @@ function createMcpTools(opts) {
     search_work_graph: searchWorkGraph,
     list_assumptions: listAssumptions,
     resolve_assumption: resolveAssumption,
+    // MM-123 follow-up: the full projection republish (page creation +
+    // facts + see_also + domains + embeddings), exposed so hosts that write
+    // rows OUTSIDE this module (store_learning in mcp-server.js) can make
+    // the projection follow immediately instead of duplicating the logic.
+    republishPage,
   };
 }
 

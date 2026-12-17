@@ -222,3 +222,25 @@ stamped row would have been rejected. Both moved into `lessonRow.properties`.
 Tests: test-mm116-confirm-path.js case 11 (republishPageSeeAlso derives the
 stamp; a domain-less page keeps no stamp). 14/14. Sweep 58/1 (the
 pre-existing environmental failure only).
+
+### MM-123 follow-up: store_learning republishes live (2026-12-17)
+
+Erik: "Are there other steps in republish we should make 'live'?" The audit
+of every row-writing path found exactly one: `store_learning` (the MCP tool
+in mcp-server.js) appended the assumption row and returned; the target page
+stayed stale until the next republish. Same drift class as the domains stamp.
+
+Fix: `republishPage` (the FULL projection republish — page creation when
+absent, facts, see_also, domains, embeddings) is now exposed on the
+createMcpTools surface, and store_learning calls it after the append,
+best-effort. The first attempt duplicated the surgical republish logic and
+failed the test (it cannot create pages, and duplicating logic is exactly
+the drift that caused the domains bug); the exposed-implementation fix is
+the one that passed. New test: the stored lesson is on the page projection
+immediately. 20/20 on test-mcp-server.js, sweep 58/1 (pre-existing
+environmental failure only).
+
+The complete row-writing path audit: nightly ingest (republishes),
+resolve_assumption (republishes both pages on move), classify-domains
+(republishes, MM-123), alias merge (republishes), store_learning (NOW
+republishes). No path appends without republishing.

@@ -563,6 +563,24 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
       throw err;
     }
     await store.appendRow(userId, row);
+    // MM-123 follow-up (Erik: "are there other steps in republish we should
+    // make live?"): the projection follows immediately. store_learning was
+    // the last row-writing path that appended WITHOUT republishing, so the
+    // target page stayed stale until the next republish — the same drift
+    // class as the domains stamp (two write paths, one updates the view).
+    // Best-effort: a republish failure never fails the store (the row is
+    // persisted; the next republish catches the projection up).
+    try {
+      // MM-123 follow-up: use the FULL projection republish (the same
+      // implementation resolve_assumption uses: page creation when absent,
+      // facts, see_also, domains, embeddings). The surgical republish
+      // cannot create pages, and duplicating its logic here is exactly the
+      // drift that caused the domains-stamp bug. Best-effort: a republish
+      // failure never fails the store.
+      await tools.republishPage(userId, slug);
+    } catch (_) {
+      /* best-effort: the row is stored; the projection catches up later */
+    }
     return {
       stored: row.id,
       lifecycle: 'assumption',

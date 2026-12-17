@@ -436,6 +436,30 @@ test('store_learning: enters as unverified assumption; second identical call als
   ok(!('attested' in row2), 'second row has no attested field');
 });
 
+test('store_learning: the page projection follows immediately (MM-123 follow-up)', async () => {
+  // store_learning was the last row-writing path that appended WITHOUT
+  // republishing: the target page stayed stale until the next republish.
+  // The projection now follows the row (best-effort: a republish failure
+  // never fails the store).
+  const res = await mcpServer.handleToolsCall(
+    'store_learning',
+    {
+      lesson: 'When republishing after a store, verify the page projection.',
+      entity_name: 'Projection Follows',
+    },
+    ctx,
+  );
+  ok(!res.isError, `store_learning errored: ${JSON.stringify(res.content)}`);
+  const parsed = JSON.parse(res.content[0].text);
+  const page = await store.getPage(U1, { slug: 'projection-follows' });
+  ok(page, 'the target page exists after the store');
+  const factTexts = (page.facts || []).map((f) => f.text);
+  ok(
+    factTexts.includes('When republishing after a store, verify the page projection.'),
+    'the stored lesson is on the page projection immediately',
+  );
+});
+
 test('store_learning invalid: missing lesson -> tool error, nothing stored', async () => {
   const before = (await store.listRows(U1, {})).length;
   const res = await mcpServer.handleToolsCall('store_learning', {}, ctx);
