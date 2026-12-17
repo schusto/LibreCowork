@@ -347,16 +347,25 @@ test('case 5: a CONFIRMED row is NOT an assumption (semantic gate holds)', async
   ok(!found, 'a confirmed row is not returned as an assumption');
 });
 
-test('case 6: FORGET removes a true-but-unwanted fact from the live view (no veto)', async () => {
-  // MM-119: forget is a delete operation. The row is stamped 'forgotten',
-  // excluded from search and projections, and carries NO veto: a similar
-  // future finding may be suggested again.
+test('case 6: FORGET PHYSICALLY DELETES the row + siblings, text-free audit, no veto', async () => {
+  // MM-119 CHANGE (Erik's ruling 2026-12-17): forget is physical deletion.
+  // The row AND its recurrence siblings are deleted; the audit row carries no
+  // content; no veto.
   await s.appendRow(
     USER_A,
     assumptionRow({
       id: 'aaaaaa0000d1',
       lesson: 'Example Person forgets this fact.',
       conv: 'conv-mm116-forget',
+    }),
+  );
+  // A recurrence sibling carrying the SAME statement (different conversation).
+  await s.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000d2',
+      lesson: 'Example Person forgets this fact.',
+      conv: 'conv-mm116-forget-2',
     }),
   );
   const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
@@ -368,19 +377,22 @@ test('case 6: FORGET removes a true-but-unwanted fact from the live view (no vet
     reason: 'irrelevant',
   });
   eq(res.outcome.forgotten, 'aaaaaa0000d1', 'the outcome names the forgotten row');
-  const row = await s.getRow(USER_A, { id: 'aaaaaa0000d1' });
-  eq(row.lifecycle, 'forgotten', 'the row is stamped forgotten');
-  // A fact_forget audit row exists.
+  eq(res.outcome.forgotten_ids.length, 2, 'BOTH recurrence siblings are deleted');
+  // The rows are PHYSICALLY GONE.
+  const row1 = await s.getRow(USER_A, { id: 'aaaaaa0000d1' });
+  const row2 = await s.getRow(USER_A, { id: 'aaaaaa0000d2' });
+  eq(row1, null, 'the target row is deleted from the ledger');
+  eq(row2, null, 'the sibling row is deleted from the ledger');
+  // The audit row exists and is TEXT-FREE.
   const audit = (await s.listRows(USER_A, {})).find((r) => r.kind === 'fact_forget');
   ok(audit, 'a fact_forget audit row was appended');
-  // The forgotten row is NOT an assumption anymore.
-  const list = await tools.list_assumptions({ userId: USER_A, limit: 200 });
-  const stillAssumption = list.assumptions.find((a) => a.id === 'aaaaaa0000d1');
-  ok(!stillAssumption, 'a forgotten row is not returned as an assumption');
-  // NO veto: the resurrection gate does not block a re-statement of it.
+  ok(audit.lesson === undefined, 'audit row carries no lesson text');
+  ok(audit.reason === undefined, 'the reason NEVER travels into the audit row');
+  ok(audit.quote === undefined, 'audit row carries no quote');
+  // NO veto: nothing blocks a future re-statement (the rows are gone).
   const lc = require(path.join(MM_DIR, 'core', 'lifecycle.js'));
-  const gate = lc.tombstoneNeverResurrects([row], 'Example Person forgets this fact.');
-  eq(gate.blocked, false, 'a forgotten row never vetoes a future re-statement');
+  const gate = lc.tombstoneNeverResurrects([], 'Example Person forgets this fact.');
+  eq(gate.blocked, false, 'a deleted fact never vetoes a future re-statement');
 });
 
 test('case 7: RESURRECT lifts a tombstone veto (owner action)', async () => {

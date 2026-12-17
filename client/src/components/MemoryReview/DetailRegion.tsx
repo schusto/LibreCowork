@@ -298,6 +298,45 @@ export default function DetailRegion({
    *  subject is kept in the list but marked current, never dropped: it is a
    *  legitimate relabel target and the annotation is the honest signal.
    *  Free text in the input remains the backup path for new subjects. */
+  /** MM-119 IMPROVE (Erik 2026-12-17): the refile text field performs a SEARCH
+   *  over the live page subjects instead of only offering the pre-identified
+   *  places. Typing ranks existing subjects by token overlap with the typed
+   *  text; the FIRST item in the result window is ALWAYS a bold "Create new
+   *  page <typed text>" (selecting it files to a new page with that title).
+   *  The automatic suggestions (refileSuggestionsFor, on open) are unchanged. */
+  const refileSearchFor = useCallback(
+    (typed: string): Array<{ subject: string; current: boolean; createNew: boolean }> => {
+      const trimmed = typed.trim();
+      const result: Array<{ subject: string; current: boolean; createNew: boolean }> = [];
+      // The bold create-new item is ALWAYS first, whenever something is typed.
+      if (trimmed) {
+        result.push({ subject: trimmed, current: false, createNew: true });
+      }
+      if (!trimmed) return result;
+      const tokensOf = (text: string): Set<string> =>
+        new Set(
+          text
+            .toLowerCase()
+            .split(/[^a-z0-9åäöüß]+/)
+            .filter((t) => t.length >= 3),
+        );
+      const typedTokens = tokensOf(trimmed);
+      const currentSubject = (page?.subject as string) ?? '';
+      const scored = distinctSubjects
+        .map((subject) => {
+          let overlap = 0;
+          for (const t of tokensOf(subject)) if (typedTokens.has(t)) overlap += 1;
+          return { subject, overlap, current: subject === currentSubject };
+        })
+        .filter((c) => c.overlap > 0)
+        .sort((x, y) => y.overlap - x.overlap || x.subject.localeCompare(y.subject))
+        .slice(0, 8)
+        .map(({ subject, current }) => ({ subject, current, createNew: false }));
+      return result.concat(scored);
+    },
+    [distinctSubjects, page],
+  );
+
   const refileSuggestionsFor = useCallback(
     // MM-54: widened to any seed source (assumption or ledger row); only
     // .text/.statement/.subject are read, so MMRow seeds work unchanged.
@@ -900,7 +939,13 @@ export default function DetailRegion({
                           onChange={(e) => patchUi(key, { refileSubject: e.target.value })}
                           onFocus={() => patchUi(key, { refileListOpen: true })}
                           onKeyDown={(e) => {
-                            const list = refileSuggestionsFor(a);
+                            // MM-119 IMPROVE: when text is typed, the rendered
+                            // list is the SEARCH result; arrow/enter must walk
+                            // THAT list, not the automatic suggestions.
+                            const typed = (cardUi.refileSubject ?? '').trim();
+                            const list = typed
+                              ? refileSearchFor(cardUi.refileSubject ?? '')
+                              : refileSuggestionsFor(a);
                             if (e.key === 'Escape') {
                               if (cardUi.refileListOpen) {
                                 e.stopPropagation();
@@ -939,37 +984,84 @@ export default function DetailRegion({
                             data-testid={'mm-refile-suggestions-' + key}
                             className="border-border-medium bg-surface-primary absolute z-10 mt-0.5 max-h-48 w-full overflow-y-auto rounded-md border shadow-md"
                           >
-                            {refileSuggestionsFor(a).map((sug, idx) => (
-                              <li
-                                key={sug.subject}
-                                id={'mm-refile-suggestion-' + key + '-' + idx}
-                                role="option"
-                                aria-selected={idx === (cardUi.refileHighlight ?? -1)}
-                                data-testid={'mm-refile-suggestion-' + key + '-' + idx}
-                                className={cn(
-                                  'flex cursor-pointer items-center justify-between gap-2 px-1.5 py-1 text-xs',
-                                  idx === (cardUi.refileHighlight ?? -1)
-                                    ? 'bg-surface-hover text-text-primary'
-                                    : 'text-text-primary hover:bg-surface-hover',
-                                )}
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  patchUi(key, {
-                                    refileSubject: sug.subject,
-                                    refileListOpen: false,
-                                    refileHighlight: -1,
-                                  });
-                                }}
-                              >
-                                <span className="text-text-primary truncate">{sug.subject}</span>
-                                {sug.current && (
-                                  <span className="text-text-secondary text-3xs shrink-0 uppercase">
-                                    {localize('com_ui_mm_review_detail_refile_suggestion_current')}
-                                  </span>
-                                )}
-                              </li>
-                            ))}
-                            {refileSuggestionsFor(a).length === 0 && (
+                            {(cardUi.refileSubject ?? '').trim()
+                              ? refileSearchFor(cardUi.refileSubject ?? '').map((sug, idx) => (
+                                  <li
+                                    key={sug.subject + (sug.createNew ? '-new' : '')}
+                                    id={'mm-refile-suggestion-' + key + '-' + idx}
+                                    role="option"
+                                    aria-selected={idx === (cardUi.refileHighlight ?? -1)}
+                                    data-testid={'mm-refile-suggestion-' + key + '-' + idx}
+                                    className={cn(
+                                      'flex cursor-pointer items-center justify-between gap-2 px-1.5 py-1 text-xs',
+                                      idx === (cardUi.refileHighlight ?? -1)
+                                        ? 'bg-surface-hover text-text-primary'
+                                        : 'text-text-primary hover:bg-surface-hover',
+                                    )}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      patchUi(key, {
+                                        refileSubject: sug.subject,
+                                        refileListOpen: false,
+                                        refileHighlight: -1,
+                                      });
+                                    }}
+                                  >
+                                    {/* MM-119 IMPROVE: the first item is the bold
+                                        "Create new page" entry. */}
+                                    <span
+                                      className={cn(
+                                        'truncate',
+                                        sug.createNew
+                                          ? 'text-text-primary font-bold'
+                                          : 'text-text-primary',
+                                      )}
+                                    >
+                                      {sug.createNew
+                                        ? localize('com_ui_mm_review_detail_refile_create_new', {
+                                            subject: sug.subject,
+                                          })
+                                        : sug.subject}
+                                    </span>
+                                    {sug.current && (
+                                      <span className="text-text-secondary text-3xs shrink-0 uppercase">
+                                        {localize('com_ui_mm_review_detail_refile_suggestion_current')}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))
+                              : refileSuggestionsFor(a).map((sug, idx) => (
+                                  <li
+                                    key={sug.subject}
+                                    id={'mm-refile-suggestion-' + key + '-' + idx}
+                                    role="option"
+                                    aria-selected={idx === (cardUi.refileHighlight ?? -1)}
+                                    data-testid={'mm-refile-suggestion-' + key + '-' + idx}
+                                    className={cn(
+                                      'flex cursor-pointer items-center justify-between gap-2 px-1.5 py-1 text-xs',
+                                      idx === (cardUi.refileHighlight ?? -1)
+                                        ? 'bg-surface-hover text-text-primary'
+                                        : 'text-text-primary hover:bg-surface-hover',
+                                    )}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      patchUi(key, {
+                                        refileSubject: sug.subject,
+                                        refileListOpen: false,
+                                        refileHighlight: -1,
+                                      });
+                                    }}
+                                  >
+                                    <span className="text-text-primary truncate">{sug.subject}</span>
+                                    {sug.current && (
+                                      <span className="text-text-secondary text-3xs shrink-0 uppercase">
+                                        {localize('com_ui_mm_review_detail_refile_suggestion_current')}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                            {(cardUi.refileSubject ?? '').trim() === '' &&
+                              refileSuggestionsFor(a).length === 0 && (
                               <li className="text-text-secondary px-1.5 py-1 text-xs">
                                 {localize('com_ui_mm_review_detail_refile_suggestion_empty')}
                               </li>
@@ -1027,7 +1119,15 @@ export default function DetailRegion({
                     text: rowText,
                     subject: (r.entity as { subject?: string } | undefined)?.subject,
                   };
-                  const moveList = tombstone ? [] : refileSuggestionsFor(moveSeed);
+                  // MM-119 IMPROVE: when the row move field has typed text, the
+                  // rendered list is the SEARCH result (bold create-new first);
+                  // otherwise the automatic suggestions.
+                  const rowTyped = (rowUi.refileSubject ?? '').trim();
+                  const moveList = tombstone
+                    ? []
+                    : rowTyped
+                      ? refileSearchFor(rowUi.refileSubject ?? '')
+                      : refileSuggestionsFor(moveSeed);
                   return (
                     <li
                       key={r.id}
@@ -1293,7 +1393,7 @@ export default function DetailRegion({
                                   >
                                     {moveList.map((sug, idx) => (
                                       <li
-                                        key={sug.subject}
+                                        key={sug.subject + ((sug as { createNew?: boolean }).createNew ? '-new' : '')}
                                         id={'mm-row-move-suggestion-' + r.id + '-' + idx}
                                         role="option"
                                         aria-selected={idx === (rowUi.refileHighlight ?? -1)}
@@ -1313,8 +1413,20 @@ export default function DetailRegion({
                                           });
                                         }}
                                       >
-                                        <span className="text-text-primary truncate">
-                                          {sug.subject}
+                                        {/* MM-119 IMPROVE: bold create-new first. */}
+                                        <span
+                                          className={cn(
+                                            'truncate',
+                                            (sug as { createNew?: boolean }).createNew
+                                              ? 'text-text-primary font-bold'
+                                              : 'text-text-primary',
+                                          )}
+                                        >
+                                          {(sug as { createNew?: boolean }).createNew
+                                            ? localize('com_ui_mm_review_detail_refile_create_new', {
+                                                subject: sug.subject,
+                                              })
+                                            : sug.subject}
                                         </span>
                                         {sug.current && (
                                           <span className="text-text-secondary text-3xs shrink-0 uppercase">

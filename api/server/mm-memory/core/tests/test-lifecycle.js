@@ -639,19 +639,22 @@ test('zero-LLM: lifecycle.js dependency closure contains no model/network module
 });
 
 // ── MM-119: forget (delete a true-but-unwanted fact, no veto) ───────────────
-test('forget: stamps lifecycle forgotten + invalid_at, emits fact_forget audit row', () => {
+test('forget: PHYSICALLY DELETES the row, emits a TEXT-FREE fact_forget audit row', () => {
+  // MM-119 CHANGE (Erik's ruling 2026-12-17): forget is deletion, not a stamp.
   const rows = [assumptionRow()];
   const out = lc.applyAction(
     { id: 'aabbccddeeff', action: 'forget', reason: 'irrelevant', date: '2026-12-17' },
     { rows },
   );
   const row = out.rows.find((r) => r.id === 'aabbccddeeff');
-  assertEq(row.lifecycle, 'forgotten', 'row stamped forgotten');
-  assert(RFC3339.test(row.invalid_at), 'invalid_at is RFC 3339');
-  assert(String(row.reason || '').startsWith('forgotten:'), 'reason carries the forget marker');
+  assert(row === undefined, 'the row is DELETED from the returned set');
   const audit = out.rows.find((r) => r.kind === 'fact_forget');
   assert(audit, 'a fact_forget audit row is emitted');
-  assertEq(audit.fact_id, 'aabbccddeeff', 'audit row names the forgotten fact');
+  assertEq(audit.fact_id, 'aabbccddeeff', 'audit row names the deleted fact');
+  // TEXT-FREE: no lesson, no reason, no quote on the audit row.
+  assert(audit.lesson === undefined, 'audit row carries no lesson text');
+  assert(audit.reason === undefined, 'the reason NEVER travels into the audit row');
+  assert(audit.quote === undefined, 'audit row carries no quote');
   assertValidRows(out.rows, 'forget');
 });
 
@@ -667,11 +670,11 @@ test('forget: carries NO veto — tombstoneNeverResurrects does not block a re-s
   assertEq(gate2.blocked, true, 'a tombstone still blocks (reject keeps its veto)');
 });
 
-test('forget: the row carries the live-view filter key', () => {
+test('forget: the row is gone from the ledger (no filter key needed)', () => {
   const rows = [assumptionRow()];
   const out = lc.applyAction({ id: 'aabbccddeeff', action: 'forget' }, { rows });
   const row = out.rows.find((r) => r.id === 'aabbccddeeff');
-  assertEq(row.lifecycle, 'forgotten', 'the live-view filter key is set');
+  assert(row === undefined, 'the row is physically gone');
 });
 
 // ── MM-119: resurrect (lift a tombstone veto, owner action) ─────────────────

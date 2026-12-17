@@ -330,6 +330,23 @@ function createStore(opts) {
     return docs.map(strip);
   }
 
+  /**
+   * deleteRow(userId, id) — MM-119 CHANGE (Erik's ruling 2026-12-17): forget
+   * is PHYSICAL DELETION. This is the store's erase surface: the row document
+   * leaves the ledger entirely (the lesson text, quote and context are gone).
+   * Scoped to (userId, id): a foreign id deletes nothing. Returns the count
+   * deleted (0 or 1). The audit trail keeps only the text-free fact_forget
+   * row the lifecycle core emits; the store itself retains no content.
+   */
+  async function deleteRow(userId, id) {
+    requireUserId(userId);
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new Error('store: deleteRow requires a non-empty id');
+    }
+    const res = await ledger().deleteOne({ userId, id });
+    return res.deletedCount || 0;
+  }
+
   // ── page operations ───────────────────────────────────────────────────────
 
   /**
@@ -470,6 +487,7 @@ function createStore(opts) {
     close,
     init,
     appendRow,
+    deleteRow, // MM-119 CHANGE: the erase surface (forget is physical deletion)
     getRow,
     listRows,
     upsertPage,

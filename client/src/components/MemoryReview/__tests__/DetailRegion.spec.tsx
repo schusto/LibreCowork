@@ -226,6 +226,45 @@ describe('DetailRegion', () => {
    *  MM-52 (UI-7): the MM-50 datalist was replaced by a custom suggestion
    *  dropdown that is visible the moment the panel opens (no typing). The
    *  input value is still what submits; free text stays the backup path. */
+  /** MM-119 IMPROVE (Erik 2026-12-17): the refile text field performs a
+   *  SEARCH over live page subjects; the first item is ALWAYS a bold
+   *  "Create new page <typed>". The automatic suggestions stay on open. */
+  it('typing in the refile field searches, with a bold Create new page first', async () => {
+    mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
+    mockMmPages.mockResolvedValue({
+      pages: [
+        { slug: 'beta', subject: 'Beta page' },
+        { slug: 'gamma', subject: 'Gamma notes' },
+      ],
+      total: 2,
+    });
+    render(<DetailRegion page={page} onClose={jest.fn()} onResolved={jest.fn()} />);
+    await screen.findByTestId('mm-assumption-card-a1');
+
+    await userEvent.click(screen.getByTestId('mm-refile-a1'));
+    const subjectInput = screen.getByPlaceholderText(
+      'com_ui_mm_review_detail_refile_subject_placeholder',
+    ) as HTMLInputElement;
+
+    // Type a term that overlaps an existing subject: the list switches to
+    // SEARCH results, and the FIRST item is the bold create-new entry.
+    await userEvent.type(subjectInput, 'gamma');
+    expect(screen.getByTestId('mm-refile-suggestions-a1')).toBeInTheDocument();
+    const first = screen.getByTestId('mm-refile-suggestion-a1-0');
+    expect(first).toHaveTextContent('com_ui_mm_review_detail_refile_create_new');
+    // The create-new item is bold.
+    const boldSpan = first.querySelector('span');
+    expect(boldSpan?.className).toContain('font-bold');
+    // A matching existing subject appears below it.
+    const second = screen.getByTestId('mm-refile-suggestion-a1-1');
+    expect(second).toHaveTextContent('Gamma notes');
+
+    // Selecting the create-new item files to a new page with that title.
+    await userEvent.click(first);
+    expect(subjectInput.value).toBe('gamma');
+    expect(screen.getByTestId('mm-refile-submit-a1')).not.toBeDisabled();
+  });
+
   it('shows ranked suggestions on open and submits the picked subject', async () => {
     mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
     mockMmPages.mockResolvedValue({

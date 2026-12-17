@@ -167,7 +167,7 @@ implementation):
 | `link` | `a`, `b`, `an`, `bn`, `why`, `date` | page pair approved by the pair check |
 | `link_reject` | `a`, `b`, `date` | pair checked and refused (negative cache) |
 | `fact_reject` | `fact_id`, `slug`, `date`, `reason` | one fact rejected |
-| `fact_forget` | `fact_id`, `slug`, `date`, `reason?` | one fact forgotten (no veto; MM-119) |
+| `fact_forget` | `fact_id`, `slug`, `date` | one fact PHYSICALLY DELETED (text-free audit; no veto; MM-119 CHANGE) |
 | `fact_resurrect` | `fact_id`, `slug`, `date`, `attested?` | one tombstone lifted (MM-119) |
 | `link_invalidate` | `a`, `b`, `date`, `fact_id` | a fact on one endpoint invalidated the link |
 | `status-decision` | `slug`, `from`, `to`, `date`, `source` | additive audit event for lifecycle decisions |
@@ -294,12 +294,14 @@ Semantics (normative):
 - `refile`: fact is true but on the wrong subject; moved WITHOUT the rejection veto.
 - `supersede`: new statement replaces the old page's currency; old page keeps every fact,
   gains `lifecycle: "superseded"` + a typed edge; both pages survive.
-- `forget` (MM-119): a fact that is factually correct but unwanted or irrelevant. The row
-  is stamped `lifecycle: "forgotten"` + `invalid_at` and a `fact_forget` audit row is
-  appended. **NO veto**: a similar finding in a future conversation MAY be suggested again
-  (this is the defining difference from `reject`). Forgotten rows are excluded from search,
-  review and every projection. The ledger stays append-only for audit; the live view is the
-  row's lifecycle.
+- `forget` (MM-119 CHANGE, Erik's ruling 2026-12-17 "I think I want delete"): a fact that is
+  factually correct but unwanted, irrelevant, or a sensitive slip (personnummer, address).
+  The row is PHYSICALLY DELETED from the ledger (content gone; erasure is not satisfiable by
+  hiding a row, and backups/dumps must not carry sensitive slips). A TEXT-FREE `fact_forget`
+  audit row is appended (derived fact id + date; the reason never travels). Forget FANS OUT
+  across recurrence siblings: all live rows carrying the same statement are deleted. **NO
+  veto**: a similar finding in a future conversation MAY be suggested again (the defining
+  difference from `reject`). BOUNDARY: the host conversation database is out of scope.
 - `resurrect` (MM-119): tombstone review. Users make mistakes; a rejected-on-false-grounds
   fact must be recoverable. The row's own veto is lifted: the tombstone stamp is removed,
   `invalid_at` cleared, lifecycle restored (`confirmed` when the row was attested, else

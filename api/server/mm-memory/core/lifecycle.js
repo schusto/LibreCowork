@@ -341,11 +341,17 @@ function doForget(action, state, cfg) {
   const rows = (state.rows || []).map(clone);
   const row = findTargetRow(rows, action.id);
   const date = dateOr(action, new Date().toISOString().slice(0, 10));
-  row.lifecycle = 'forgotten';
-  row.invalid_at = nowRfc3339();
-  row.reason = `${cfg.forgetMarker} ${action.reason || 'owner forget'}`.trim();
-  // Audit row (contract §5.1 pattern): the decision is recorded, the fact is
-  // not retained as a live row. fact_forget carries NO veto semantics.
+  // MM-119 CHANGE (Erik's ruling 2026-12-17: "I think I want delete"): forget
+  // is PHYSICAL DELETION, not a stamp. The row leaves the ledger entirely:
+  // the lesson text, the verbatim quote and the context are GONE. The stamp
+  // version retained the content forever (backups, dumps, any view leak) —
+  // wrong shape for the actual use case (a personnummer or address typed into
+  // a chat without thinking). Erasure is not satisfiable by hiding a row.
+  //
+  // AUDIT without content: a fact_forget row records the DERIVED fact id (a
+  // content hash, not the text) and the date. The reason string NEVER travels
+  // into the audit row: the reason could itself carry the sensitive text.
+  // NO veto: a similar future finding may be suggested again.
   const appended = [
     {
       id: digest(['fact_forget', row.id, date], cfg),
@@ -353,11 +359,15 @@ function doForget(action, state, cfg) {
       fact_id: row.id,
       slug: (row.entity && row.entity.slug) || '',
       date,
-      ...(action.reason ? { reason: action.reason } : {}),
     },
   ];
+  // The target row is DELETED from the returned set. The product layer
+  // (resolve_assumption) physically deletes the stored documents; the core
+  // returns the post-deletion row set so the caller's persistence diff sees
+  // the removal.
+  const remaining = rows.filter((r) => r.id !== row.id);
   return {
-    rows: rows.concat(appended),
+    rows: remaining.concat(appended),
     edges: appended,
     decision: { forgotten: row.id },
   };

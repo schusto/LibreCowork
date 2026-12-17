@@ -466,12 +466,12 @@ function createMcpTools(opts) {
     // Ledger state for the action: the target plus every live row sharing its
     // statement (recurrence rows ride the same decision) and the tombstones
     // (the core's resurrection gate needs them in state).
-    // MM-119: forget and resurrect are PER-ROW actions (doctrine: per-row
-    // actions touch exactly the targeted row). The state is the target row
-    // alone plus the tombstones (resurrect needs isTombstone to see the row;
-    // forget stamps the target). Recurrence siblings do NOT ride forget or
-    // resurrect: the owner is deciding about THIS row, not the statement.
-    const perRow = decision === 'forget' || decision === 'resurrect';
+    // MM-119 CHANGE (Erik's ruling 2026-12-17): forget is PHYSICAL DELETION
+    // and it FANS OUT across recurrence siblings — forgetting one occurrence
+    // of a statement deletes ALL live rows carrying that text, or the fact
+    // survives through its siblings and the erasure is cosmetic. Resurrect
+    // stays PER-ROW (the owner lifts one row's veto, not the statement's).
+    const perRow = decision === 'resurrect';
     const statementKey = String(target.lesson || '').toLowerCase();
     const siblings = perRow
       ? [target]
@@ -581,6 +581,32 @@ function createMcpTools(opts) {
       }
     }
     const rowsAfterFirst = result.rows;
+    // MM-119 CHANGE: forget is physical deletion. The core removed the target
+    // from the row set and emitted the text-free fact_forget audit row. Here
+    // the STORE documents are physically deleted (the target plus every
+    // recurrence sibling carrying the same statement), then the audit row is
+    // appended. The reason string NEVER travels into the audit row: it could
+    // itself carry the sensitive text (the core's doForget already drops it).
+    if (decision === 'forget' && outcome.forgotten === target.id) {
+      const forgottenPersisted = { appended: [], invalidated: [], unchanged: 0, deleted: [] };
+      for (const sib of siblings) {
+        if (typeof store.deleteRow === 'function') {
+          await store.deleteRow(a.userId, sib.id);
+        }
+        forgottenPersisted.deleted.push(sib.id);
+      }
+      outcome.forgotten_ids = siblings.map((r) => r.id);
+      // Append the text-free audit row the core produced.
+      const auditRow = result.rows.find((r) => r.kind === 'fact_forget');
+      if (auditRow) {
+        await store.appendRow(a.userId, stripUserId(auditRow));
+        forgottenPersisted.appended.push(auditRow.id);
+      }
+      // Republish the page(s) so the projection loses the fact immediately.
+      const slugs = [...new Set(siblings.map((r) => (r.entity && r.entity.slug) || null).filter(Boolean))];
+      for (const slug of slugs) await republishPage(a.userId, slug);
+      return { outcome, persisted: forgottenPersisted };
+    }
     const promotedSiblings = [];
     if (decision === 'confirm' && outcome.promoted === true) {
       for (const sib of siblings) {
