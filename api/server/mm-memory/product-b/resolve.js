@@ -25,6 +25,10 @@
 //   - promoteSiblings: the confirm recurrence fan-out, verbatim;
 //   - persistLedgerDiff: the append-only diff loop (link_invalidate +
 //     replaceRow, both injected), verbatim;
+//   - reopenAcceptedPairs: MM-135, the link_invalidate writer port
+//     (work-graph.js:1457-1469): a refuted fact reopens every currently
+//     ACCEPTED link pair touching its slug (additive; the diff loop above is
+//     untouched);
 //   - republishAfterDecision / surfaceCorrectRowId / patchSupersedePages:
 //     the per-decision tail stages, verbatim;
 //   - resolveAssumption: the orchestrator wiring the stages in the original
@@ -40,6 +44,9 @@
 const path = require('path');
 const lifecycle = require(path.resolve(__dirname, '..', 'core', 'lifecycle.js'));
 const republishMod = require(path.resolve(__dirname, 'republish.js'));
+// MM-135: the link_invalidate writer (port of work-graph.js:1457-1469).
+// Pure core function; the store boundary (appendRow) stays here.
+const { linkInvalidateRows } = require(path.resolve(__dirname, '..', 'core', 'see-also.js'));
 
 /**
  * createResolveRunner({ store, embedder, libDb, verifyResolveQuote })
@@ -395,6 +402,34 @@ function createResolveRunner(opts) {
     }
   }
 
+  // ── reopenAcceptedPairs ──────────────────────────────────────────────────
+  // MM-135: the link_invalidate writer (port of work-graph.js:1457-1469,
+  // appendFactRejectionEvents). Trigger, read off the reference: the writer
+  // is called when a fact is REFUTED (tombstoned). In MM that is exactly the
+  // two decisions whose core action tombstones the row: reject and correct
+  // (doReject/doCorrect in core/lifecycle.js; refile/move/forget/resurrect/
+  // supersede do not refute the statement and never call the writer, the
+  // reference doctrine: "a move is not a refutation; a dismissal is not even
+  // a removal from the store"). Every currently-ACCEPTED link pair touching
+  // the refuted row's slug gets a kind:'link_invalidate' row appended: the
+  // pair is UNDECIDED again (the relink pass may re-propose it) and the
+  // projection drops the edge. Pure append through store.appendRow; the row
+  // ids are content-derived (link_invalidate | pairKey | factId), so replays
+  // dedupe. Behavior-additive: no existing decision output changes.
+  async function reopenAcceptedPairs(a, decision, target, rowsBefore) {
+    if (decision !== 'reject' && decision !== 'correct') return null;
+    const slug = (target.entity && target.entity.slug) || '';
+    if (!slug) return null;
+    const date = new Date().toISOString().slice(0, 10);
+    const invalRows = linkInvalidateRows(rowsBefore, target.id, slug, date);
+    const appended = [];
+    for (const row of invalRows) {
+      await store.appendRow(a.userId, stripUserId(row));
+      appended.push(row.id);
+    }
+    return { appended };
+  }
+
   // ── persistLedgerDiff ────────────────────────────────────────────────────
   // The append-only ledger diff: link_invalidate audit rows + in-place
   // replacement. Verbatim from resolveAssumption (MM-130 supersede edge
@@ -521,6 +556,9 @@ function createResolveRunner(opts) {
 
     // Resolve the target row: by id first, then by slug (all lesson rows for
     // that slug, newest first). Scoped to userId: a foreign id is "not found".
+    // MM-135: `all` is captured as the PRE-DECISION ledger snapshot; the
+    // link_invalidate writer folds it to find the pairs that were ACCEPTED
+    // before this decision reopens them.
     const all = await store.listRows(a.userId, {});
     const target = await resolveTargetRow(all, idOrSlug);
     const { siblings, tombstones, stateRows, seenIn } = ledgerState(all, target, decision);
@@ -545,6 +583,11 @@ function createResolveRunner(opts) {
 
     promoteSiblings(decision, target, action, outcome, siblings, rowsAfterFirst, seenIn, verification);
     const persisted = await persistLedgerDiff(a, decision, stateRows, rowsAfterFirst, result);
+    // MM-135: the refutation writer. Runs AFTER the diff loop so the
+    // decision's own rows are already persisted; reads the PRE-DECISION
+    // snapshot (`all`) so only pairs accepted BEFORE this decision reopen.
+    const reopened = await reopenAcceptedPairs(a, decision, target, all);
+    if (reopened) persisted.reopened_pairs = reopened.appended;
     await republishAfterDecision(a, decision, target, movedClone);
     surfaceCorrectRowId(a, decision, target, result, outcome);
     await patchSupersedePages(a, decision, result, outcome);

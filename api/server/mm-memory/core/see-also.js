@@ -49,6 +49,100 @@ const linkRejectId = (a, b) =>
     .update(`link_reject|${pairKey(a, b)}`)
     .digest('hex')
     .slice(0, 12);
+// MM-135: the link_invalidate row id (reference work-graph.js:1423, same
+// tuple: link_invalidate | pairKey | factId). Content-derived, so replays
+// dedupe through appendRow's (userId, id) uniqueness.
+const linkInvalId = (a, b, factId) =>
+  crypto
+    .createHash('md5')
+    .update(`link_invalidate|${pairKey(a, b)}|${factId}`)
+    .digest('hex')
+    .slice(0, 12);
+
+// MM-135: the three row kinds the reference linkKnowledge folds (COW-79
+// comment, work-graph.js:1407-1421): a row is a link row / link-reject row /
+// link-invalidate row by its `kind`.
+const isLinkRow = (r) => !!(r && r.kind === 'link');
+const isLinkRejectRow = (r) => !!(r && r.kind === 'link_reject');
+const isLinkInvalRow = (r) => !!(r && r.kind === 'link_invalidate');
+
+/**
+ * MM-135: linkKnowledge port (reference work-graph.js:1430-1448).
+ * All decided unordered pairs: Map "a|b" -> "accept" | "reject". Newest row
+ * wins (by date, ties to accept), so a forced re-check may flip a verdict
+ * legitimately while the old one stays in history. Three row kinds compete
+ * by date; tie-break accept > reject > invalidate (an invalidation only ever
+ * DROPS a verdict, it never adds one). An invalidated pair is ABSENT from
+ * the map = undecided: the link pass may re-propose it, and a fresh verdict
+ * outranks the invalidation.
+ * NOTE: product-b/link-growth.js carries the same fold for its in-run verdict
+ * memory. This copy exists so the reference writer below is self-contained
+ * (pure core, no product-b import, core discipline); the two folds are the
+ * same algorithm and must stay in sync.
+ */
+function linkKnowledge(rows) {
+  const k = new Map();
+  const stamp = (r) => `${String(r.date || '')}|${isLinkRow(r) ? 2 : isLinkRejectRow(r) ? 1 : 0}`;
+  for (const r of rows || []) {
+    const key = r && typeof r.a === 'string' && typeof r.b === 'string' ? pairKey(r.a, r.b) : '';
+    if (!key || !(isLinkRow(r) || isLinkRejectRow(r) || isLinkInvalRow(r))) continue;
+    const prev = k.get(key);
+    if (!prev || stamp(r) >= prev.stamp) {
+      const verdict = isLinkRow(r) ? 'accept' : isLinkRejectRow(r) ? 'reject' : 'invalidate';
+      k.set(key, { verdict, stamp: stamp(r) });
+    }
+  }
+  for (const [key, v] of [...k]) {
+    if (v.verdict === 'invalidate') k.delete(key);
+    else k.set(key, v.verdict);
+  }
+  return k;
+}
+
+/**
+ * MM-135: the link_invalidate writer, ported faithfully from
+ * mcp/memory/lib/work-graph.js:1457-1469 (appendFactRejectionEvents).
+ *
+ * Reference semantics (COW-79, owner rulings 2026-12-10): when a fact is
+ * refuted, EVERY currently-ACCEPTED pair touching the refuted slug gets a
+ * kind:"link_invalidate" row appended: the pair is UNDECIDED again (the
+ * nightly link pass may re-propose it); a fresh kind:"link" verdict
+ * legitimately outranks the invalidation. Never-re-proposed pairs drop
+ * silently; the rows keep the record. Relocations and dismissals never call
+ * this (a move is not a refutation; a dismissal is not even a removal from
+ * the store).
+ *
+ * The reference function also emits the kind:"fact_reject" audit row; in MM
+ * the core already emits that (core/lifecycle.js doReject/doCorrect ->
+ * result.edges), so THIS function is the link_invalidate half only, and
+ * returns the ROWS (pure). The caller persists them through store.appendRow
+ * (the MM persistence boundary; the reference's appendRowsToLedger has no
+ * MM counterpart inside core).
+ *
+ * Pure: (rows, factId, slug, date) in, rows out. Content-derived ids:
+ * replays dedupe. Only currently-ACCEPTED pairs reopen (the reference's
+ * `known.get(key) !== "accept"` guard, work-graph.js:1465).
+ */
+function linkInvalidateRows(ledgerRows, factId, slug, date) {
+  const rows = [];
+  if (!factId || !slug || !date) return rows;
+  const known = linkKnowledge(ledgerRows);
+  for (const r of ledgerRows || []) {
+    if (!isLinkRow(r)) continue;
+    if (r.a !== slug && r.b !== slug) continue;
+    const key = pairKey(r.a, r.b);
+    if (!key || known.get(key) !== 'accept') continue; // only currently-ACCEPTED pairs reopen
+    rows.push({
+      kind: 'link_invalidate',
+      id: linkInvalId(r.a, r.b, factId),
+      a: key.split('|')[0],
+      b: key.split('|')[1],
+      date,
+      fact_id: factId,
+    });
+  }
+  return rows;
+}
 
 /**
  * buildSeeAlso(ledgerRows) -> { [slug]: see_also[] }
@@ -219,4 +313,8 @@ module.exports = {
   linkId,
   linkRejectId,
   MAX_SEE_ALSO,
+  // MM-135: the link_invalidate writer (work-graph.js:1457-1469 port).
+  linkInvalidateRows,
+  linkInvalId,
+  linkKnowledge,
 };
