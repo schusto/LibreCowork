@@ -130,6 +130,12 @@ function seedFixture(store) {
       page({
         slug: 'zeta-team',
         name: 'Zeta Team',
+        // MM-124: the lifecycle stamp is now DERIVED from the live rows.
+        // The zeta-team row is 'confirmed' (the lessonRow fixture default),
+        // so the derived stamp is 'confirmed'; seeding it keeps case 3's
+        // byte-identical contract honest (the derivation is the documented
+        // new behaviour, not a regression).
+        lifecycle: 'confirmed',
         facts: [{ text: 'Synthetic lesson about staffing plans.' }],
         front_matter: { title: 'Zeta Team', scope: 'collaboration', links: [] },
       }),

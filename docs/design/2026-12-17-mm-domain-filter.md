@@ -244,3 +244,30 @@ The complete row-writing path audit: nightly ingest (republishes),
 resolve_assumption (republishes both pages on move), classify-domains
 (republishes, MM-123), alias merge (republishes), store_learning (NOW
 republishes). No path appends without republishing.
+
+### MM-124: the page lifecycle stamp is derived, never stale (2026-12-17)
+
+Erik's screenshot: the table said `confirmed` while the detail view said
+`assumption` for the same page. The page lifecycle stamp was ADDITIVE —
+republish only ever ADDED 'assumption' when rows needed review, never
+removed it, never derived 'confirmed'. A page stamped 'confirmed' by an
+older path kept it while assumption rows sat on it: the table-vs-content
+contradiction.
+
+Fix on BOTH projection paths (mcp-tools.js republishPage and
+product-b/republish.js republishPageSeeAlso — the two must not drift, this
+is the fourth field that existed in one and not the other):
+
+- any unconfirmed live row (lifecycle 'assumption' or absent, non-edge,
+  non-superseded) -> page stamp 'assumption';
+- every live row confirmed -> page stamp 'confirmed';
+- no live rows -> no stamp.
+
+A stale stamp is REMOVED, not carried.
+
+Tests: test-mm116-confirm-path.js case 12 (stale confirmed corrected to
+assumption; UI-channel confirm derives confirmed; no live rows -> no stamp).
+15/15. test-mm114-embeddings.js case 3 fixture corrected (the seeded page
+now carries the derived stamp; the byte-identical contract is about the
+EMBEDDING path, and the derivation is documented behaviour). Sweep 58/1
+(the pre-existing environmental failure only).

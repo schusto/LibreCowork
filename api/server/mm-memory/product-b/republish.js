@@ -84,6 +84,21 @@ async function republishPageSeeAlso(store, userId, slug, allRows, embedder) {
   const projected = Object.assign({}, page, { see_also: links });
   if (domains.length) projected.domains = domains;
   else delete projected.domains;
+  // MM-124: the lifecycle stamp is DERIVED from the live rows, same rule as
+  // mcp-tools.js republishPage (the two projections must not drift): any
+  // unconfirmed live row -> 'assumption'; every live row confirmed ->
+  // 'confirmed'; no live rows -> no stamp. A stale stamp is REMOVED, not
+  // carried (the table-vs-content contradiction the old additive stamp
+  // produced).
+  const liveScoped = scoped.filter(
+    (r) => r.kind === undefined && r.lesson && r.lifecycle !== 'superseded',
+  );
+  const hasUnconfirmed = liveScoped.some(
+    (r) => r.lifecycle === 'assumption' || r.lifecycle === undefined,
+  );
+  if (hasUnconfirmed) projected.lifecycle = 'assumption';
+  else if (liveScoped.length) projected.lifecycle = 'confirmed';
+  else delete projected.lifecycle;
   await store.upsertPage(userId, projected);
   // MM-114 (BE-14 discipline, copied from mcp-tools.js): projection-side
   // embedding write. Best-effort and AFTER the projection is stored: a

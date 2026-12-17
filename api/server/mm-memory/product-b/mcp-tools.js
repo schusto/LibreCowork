@@ -822,6 +822,14 @@ function createMcpTools(opts) {
       // rows (no lifecycle field) must stamp the page too, or the pill and
       // the detail view drift (the row is invisible to the stamp filter but
       // the page was stamped by an older path).
+      // MM-124: the stamp is DERIVED, not additive. The old code only ever
+      // ADDED 'assumption' and never removed it, so a page whose rows were
+      // all later confirmed kept a stale 'assumption' stamp (and a page
+      // stamped 'confirmed' by an older path kept it while assumption rows
+      // sat on it — the table-vs-content contradiction Erik caught 2026-12-17:
+      // the table said confirmed, the detail view said assumption). One rule:
+      // any unconfirmed live row -> 'assumption'; every live row confirmed ->
+      // 'confirmed'; no live rows -> no stamp.
       ...(live.some(
         (r) =>
           r.kind === undefined &&
@@ -829,7 +837,9 @@ function createMcpTools(opts) {
           (r.lifecycle === 'assumption' || r.lifecycle === undefined),
       )
         ? { lifecycle: 'assumption' }
-        : {}),
+        : live.length
+          ? { lifecycle: 'confirmed' }
+          : {}),
       ...(live.some((r) => r.attested === true) ? { attested: true } : {}),
       // MM-120: the SET of domains the page's live facts carry (a page can
       // hold facts from several domains). Absent when no live row is stamped

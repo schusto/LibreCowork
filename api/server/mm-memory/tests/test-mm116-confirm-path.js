@@ -581,6 +581,58 @@ test('case 11: MM-123 republishPageSeeAlso re-derives the domains stamp', async 
   ok(page2.domains === undefined, 'a domain-less page keeps no stamp');
 });
 
+test('case 12: MM-124 the page lifecycle stamp is derived, never stale', async () => {
+  // Erik 2026-12-17: the table said 'confirmed' while the detail view said
+  // 'assumption' — the page stamp was ADDITIVE (republish only ever added
+  // 'assumption', never removed it, never derived 'confirmed'). The stamp is
+  // now derived from the live rows on BOTH projection paths.
+  const { republishPageSeeAlso } = require(path.join(PRODUCT_B_DIR, 'republish.js'));
+  const mkPage = (slug, name) => ({
+    slug, name, scope: 'person', status: 'active',
+    facts: [{ text: 'fact for ' + name }],
+    see_also: [], sources: 1, fact_count: 1,
+    front_matter: { title: name, scope: 'person', links: [] },
+  });
+
+  // (a) A page stamped 'confirmed' by an older path, with an unconfirmed
+  // row on it: the republish must CORRECT the stamp to 'assumption'.
+  await s.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000c5',
+      lesson: 'Derived stamp: unconfirmed row.',
+      conv: 'conv-mm124',
+      entity: { name: 'derived-a', type: 'person', slug: 'derived-a', scope: 'person' },
+      quote: 'Derived stamp: unconfirmed row.',
+      context: 'Derived stamp: unconfirmed row.',
+    }),
+  );
+  await s.upsertPage(USER_A, Object.assign(mkPage('derived-a', 'derived-a'), { lifecycle: 'confirmed' }));
+  let allRows = await s.listRows(USER_A, {});
+  await republishPageSeeAlso(s, USER_A, 'derived-a', allRows);
+  let page = await s.getPage(USER_A, { slug: 'derived-a' });
+  eq(page.lifecycle, 'assumption', 'a stale confirmed stamp is corrected when an unconfirmed row exists');
+
+  // (b) Confirm the row through the UI channel (the route passes
+  // channel:'ui': the owner attestation promotes a single-source row; the
+  // agent channel keeps the two-source gate, MM-117 doctrine). The republish
+  // must then derive 'confirmed'.
+  const confirmRes = await callResolve({ id: 'aaaaaa0000c5', decision: 'confirm' }, { id: USER_A });
+  eq(confirmRes.statusCode, 200, 'the UI confirm returns 200');
+  ok(confirmRes.body.outcome.promoted === true, 'the UI confirm promotes');
+  allRows = await s.listRows(USER_A, {});
+  await republishPageSeeAlso(s, USER_A, 'derived-a', allRows);
+  page = await s.getPage(USER_A, { slug: 'derived-a' });
+  eq(page.lifecycle, 'confirmed', 'all rows confirmed -> the stamp derives confirmed');
+
+  // (c) A page with NO live rows keeps no stamp.
+  await s.upsertPage(USER_A, Object.assign(mkPage('derived-c', 'derived-c'), { lifecycle: 'confirmed' }));
+  allRows = await s.listRows(USER_A, {});
+  await republishPageSeeAlso(s, USER_A, 'derived-c', allRows);
+  page = await s.getPage(USER_A, { slug: 'derived-c' });
+  ok(page.lifecycle === undefined, 'no live rows -> no stamp');
+});
+
 test('teardown: drop mm_mm116_eval and assert the db list is unchanged', async () => {
   await db.dropDatabase();
   await s.close();
