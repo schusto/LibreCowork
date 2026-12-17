@@ -344,6 +344,9 @@ router.post('/resolve', ...authed, async (req, res) => {
       title: req.body.title, // MM-42 (BE-4): refile target subject
       quote: req.body.quote,
       reason: req.body.reason,
+      // MM-130: supersede target page slug (the "winner"; the row's own page
+      // is the loser). Optional: without it the target derives from new_text.
+      target_slug: req.body.target_slug,
     });
     res.json(out);
   } catch (e) {

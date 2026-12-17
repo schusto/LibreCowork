@@ -448,10 +448,38 @@ function createMcpTools(opts) {
     const decision = a.decision;
     // MM-119: forget (delete a true-but-unwanted fact, no veto) and resurrect
     // (lift a tombstone's veto) join the decision vocabulary.
-    if (!['confirm', 'reject', 'correct', 'refile', 'move', 'forget', 'resurrect'].includes(decision)) {
+    // MM-130: supersede joins too (contract v1 §5.5: the typed page-replacement
+    // edge; both pages survive). Surface-wiring only: core/lifecycle.js
+    // already implements doSupersede.
+    if (
+      ![
+        'confirm',
+        'reject',
+        'correct',
+        'refile',
+        'move',
+        'forget',
+        'resurrect',
+        'supersede',
+      ].includes(decision)
+    ) {
       throw new Error(
-        `resolve_assumption: decision must be one of confirm|reject|correct|refile|move|forget|resurrect (got ${JSON.stringify(decision)})`,
+        `resolve_assumption: decision must be one of confirm|reject|correct|refile|move|forget|resurrect|supersede (got ${JSON.stringify(decision)})`,
       );
+    }
+    // MM-130: supersede targets exactly one row (the loser) and requires
+    // new_text (the replacement wording, contract §5.5). target_slug names the
+    // winner page; without it the winner slug derives from new_text.
+    if (decision === 'supersede') {
+      if (typeof a.new_text !== 'string' || a.new_text.trim().length === 0) {
+        // Status stamped here: the wrapper below maps only a fixed regex set
+        // onto 400, so an un-stamped throw would surface as 500.
+        const err = new Error(
+          `resolve_assumption: decision=supersede requires new_text (the replacement wording, contract v1 §5.5)`,
+        );
+        err.status = 400;
+        throw err;
+      }
     }
     // MM-54 (UI-8b): move is refile + slug relocation. It targets exactly the
     // row named by id (no recurrence fan-out; doctrine: per-row actions touch
@@ -494,7 +522,9 @@ function createMcpTools(opts) {
     // of a statement deletes ALL live rows carrying that text, or the fact
     // survives through its siblings and the erasure is cosmetic. Resurrect
     // stays PER-ROW (the owner lifts one row's veto, not the statement's).
-    const perRow = decision === 'resurrect';
+    // MM-130: supersede is per-row (the targeted row is the loser; the
+    // recurrence siblings are not the superseding statement).
+    const perRow = decision === 'resurrect' || decision === 'supersede';
     const statementKey = String(target.lesson || '').toLowerCase();
     const siblings = perRow
       ? [target]
@@ -581,10 +611,30 @@ function createMcpTools(opts) {
     // carry-over: the moved clone is confirmed when the row was attested),
     // but the state is the target row alone — a move is a per-row action and
     // recurrence siblings stay untouched (doctrine).
+    // MM-130: supersede needs the page projections in state (the core patches
+    // the loser/winner pages and emits the typed supersede ledger edge).
+    let supersedePages;
+    if (decision === 'supersede') {
+      const loserSlug = (target.entity && target.entity.slug) || null;
+      const winnerSlug =
+        typeof a.target_slug === 'string' && a.target_slug.trim().length > 0
+          ? a.target_slug.trim()
+          : lifecycle.slugify(a.new_text.trim());
+      const winnerPage = await store.getPage(a.userId, { slug: winnerSlug });
+      supersedePages = winnerPage ? [winnerPage] : [];
+      if (loserSlug && loserSlug !== winnerSlug) {
+        const loserPage = await store.getPage(a.userId, { slug: loserSlug });
+        if (loserPage) supersedePages.push(loserPage);
+      }
+      // Core contract shape (§5.5): id = loser page slug, title = winner name.
+      action.id = loserSlug || target.id;
+      action.title = winnerSlug;
+    }
     let result = lifecycle.applyAction(action, {
       rows: decision === 'move' ? [target, ...tombstones] : stateRows,
       seenIn,
       verification,
+      ...(supersedePages ? { pages: supersedePages } : {}),
     });
     const outcome = result.decision || {};
     // MM-54 (UI-8b): the moved clone's page identity is the TARGET page, not
@@ -659,7 +709,20 @@ function createMcpTools(opts) {
     const byId = new Map(stateRows.map((r) => [r.id, r]));
     const persisted = { appended: [], invalidated: [], unchanged: 0 };
     const today = new Date().toISOString().slice(0, 10);
-    for (const row of rowsAfterFirst) {
+    // MM-130: supersede NEVER edits the target row. The ledger record is the
+    // typed supersede edge alone (the core's pagePatch output, persisted
+    // below); running the correction-style retire/replace loop would record
+    // the decision as a correction (link_invalidate + row replacement), which
+    // is exactly what this card forbids. The edge row is appended directly.
+    const diffRows = decision === 'supersede' ? [] : rowsAfterFirst;
+    if (decision === 'supersede') {
+      const edge = result.edges && result.edges[0];
+      if (edge) {
+        await store.appendRow(a.userId, stripUserId(edge));
+        persisted.appended.push(edge.id);
+      }
+    }
+    for (const row of diffRows) {
       const before = byId.get(row.id);
       if (!before) {
         await store.appendRow(a.userId, stripUserId(row));
@@ -695,7 +758,11 @@ function createMcpTools(opts) {
     // immediately, token-free): the page mirrors the ledger after the decision.
     // MM-54 (UI-8b): a move whose slug changed republishes BOTH pages — the
     // source page (the live fact left it) and the target page (it arrived).
-    if (target.entity && target.entity.slug) {
+    // MM-130: supersede skips the generic republish: the core pagePatch
+    // (applied below) is the authoritative projection state; a republish of
+    // the loser would rebuild it from the ledger and erase the superseded
+    // lifecycle the patch just set.
+    if (decision !== 'supersede' && target.entity && target.entity.slug) {
       await republishPage(a.userId, target.entity.slug);
       if (movedClone && movedClone.entity && movedClone.entity.slug !== target.entity.slug) {
         await republishPage(a.userId, movedClone.entity.slug);
@@ -707,6 +774,17 @@ function createMcpTools(opts) {
       // actually persisted under, which may be salted).
       const fresh = result.rows.find((r) => r.id !== target.id && r.lesson === a.new_text);
       if (fresh) outcome.new_row_id = fresh.id;
+    }
+    // MM-130: supersede persists the typed supersede ledger edge (appended by
+    // the generic diff loop above) and patches BOTH page projections (the
+    // loser gains lifecycle superseded + superseded_by; the winner gains
+    // supersedes). The core stays pure; the page writes are product-side,
+    // like every other page mutation here.
+    if (decision === 'supersede' && result.pagePatch && result.pagePatch.pages) {
+      for (const patch of result.pagePatch.pages) {
+        await store.upsertPage(a.userId, patch);
+      }
+      outcome.page_patched = result.pagePatch.pages.map((p) => p.slug);
     }
     return { outcome, persisted };
   }
@@ -1052,7 +1130,7 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
     },
     decision: {
       type: 'string',
-      enum: ['confirm', 'reject', 'correct', 'refile', 'move', 'forget', 'resurrect'],
+      enum: ['confirm', 'reject', 'correct', 'refile', 'move', 'forget', 'resurrect', 'supersede'],
       description: 'What the user decided.',
     },
     title: {
@@ -1064,7 +1142,14 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
     new_text: {
       type: 'string',
       minLength: 1,
-      description: "decision=correct: the user's own wording of the fact. Required for correct.",
+      description:
+        "decision=correct|supersede: the user's own wording of the fact. Required for correct and supersede.",
+    },
+    target_slug: {
+      type: 'string',
+      minLength: 1,
+      description:
+        "decision=supersede: the winner page slug (the row's own page is the loser). Optional: without it the winner slug derives from new_text.",
     },
     quote: {
       type: 'string',
@@ -1092,6 +1177,12 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
       // MM-55: move requires title (the target page name), same shape as refile.
       if: { properties: { decision: { const: 'move' } }, required: ['decision'] },
       then: { required: ['title'] },
+    },
+    {
+      // MM-130: supersede requires new_text (the replacement wording), same
+      // shape as correct/new_text and the contract's lifecycle-action schema.
+      if: { properties: { decision: { const: 'supersede' } }, required: ['decision'] },
+      then: { required: ['new_text'] },
     },
   ],
 };

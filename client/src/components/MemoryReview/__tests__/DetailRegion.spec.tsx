@@ -487,9 +487,10 @@ describe('DetailRegion', () => {
   });
 
   /** Supersede opens the editor pre-filled with the row lesson and submits
-   *  decision=correct with the new text plus the verbatim quote when the
-   *  row carries one (the server attests it). */
-  it('supersede opens the editor pre-filled and submits correct with the quote', async () => {
+   *  decision=supersede (MM-130: recorded as supersede, never correct) with
+   *  the new text plus the verbatim quote when the row carries one (the
+   *  server attests it). */
+  it('supersede opens the editor pre-filled and submits supersede with the quote', async () => {
     mockMmResolve.mockResolvedValue({ outcome: {}, persisted: true });
     render(<DetailRegion page={page} onClose={jest.fn()} />);
     await screen.findByTestId('mm-row-row-1');
@@ -509,11 +510,15 @@ describe('DetailRegion', () => {
       expect(mockMmResolve).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'row-1',
-          decision: 'correct',
+          decision: 'supersede',
           new_text: 'New attested wording',
           quote: 'verbatim source quote',
         }),
       ),
+    );
+    // MM-130: supersede must never be recorded as a correction.
+    expect(mockMmResolve).not.toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'row-1', decision: 'correct' }),
     );
   });
 

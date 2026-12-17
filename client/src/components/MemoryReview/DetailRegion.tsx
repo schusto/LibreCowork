@@ -440,8 +440,17 @@ export default function DetailRegion({
       .finally(() => setBusyKey(null));
   };
 
-  /** MM-54: 'move' joins the resolve vocabulary for per-row decisions. */
-  type ResolveDecision = 'confirm' | 'reject' | 'correct' | 'refile' | 'move' | 'forget' | 'resurrect';
+  /** MM-54: 'move' joins the resolve vocabulary for per-row decisions.
+   *  MM-130: 'supersede' joins too (recorded as supersede, never correct). */
+  type ResolveDecision =
+    | 'confirm'
+    | 'reject'
+    | 'correct'
+    | 'refile'
+    | 'move'
+    | 'forget'
+    | 'resurrect'
+    | 'supersede';
 
   const act = (
     a: MMAssumption,
@@ -1265,7 +1274,9 @@ export default function DetailRegion({
                             </div>
                           )}
 
-                          {/* supersede: inline editor; the server attests the
+                          {/* supersede: inline editor. MM-130: submits
+                              decision=supersede (recorded as supersede in the
+                              ledger, never correct). The server attests the
                               replacement when the row carries a verbatim
                               quote, otherwise it lands unverified. The UI
                               says exactly that (honest note). */}
@@ -1300,7 +1311,7 @@ export default function DetailRegion({
                                 disabled={busy || !(rowUi.newText ?? '').trim()}
                                 data-testid={`mm-row-supersede-apply-${r.id}`}
                                 onClick={() =>
-                                  actRow(r, 'correct', {
+                                  actRow(r, 'supersede', {
                                     new_text: (rowUi.newText ?? '').trim(),
                                     ...(r.quote ? { quote: r.quote } : {}),
                                   })

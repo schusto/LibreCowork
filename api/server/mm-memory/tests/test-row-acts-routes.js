@@ -421,6 +421,91 @@ test('correct (=supersede wording) lands the newer wording: old row tombstoned, 
   );
 });
 
+// ── MM-130: supersede over the resolve surface ───────────────────────────────
+
+test('supersede: recorded as supersede (not correct): typed supersede edge lands, sibling R2 untouched, both pages patched', async () => {
+  // Seed a distinct winner page for the supersede target.
+  await s.upsertPage('user-u1', {
+    slug: 'omega-page',
+    name: 'omega',
+    subject: 'omega',
+    scope: 'person',
+    facts: [],
+    sources: 0,
+    fact_count: 0,
+    front_matter: {},
+  });
+  const rowsBefore = await s.listRows('user-u1', {});
+  const res = await callResolve(
+    {
+      id: 'aaaaaa00000a1',
+      decision: 'supersede',
+      new_text: 'alpha lesson v2',
+      target_slug: 'omega-page',
+    },
+    { id: 'user-u1' },
+  );
+  eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
+  eq(res.body.outcome.superseded, 'alpha-page', 'outcome names the superseded (loser) page slug');
+  eq(res.body.outcome.by, 'omega-page', 'outcome names the winner page slug');
+
+  const rowsU1 = await s.listRows('user-u1', {});
+  // The typed supersede ledger edge is the record: kind=supersede, never correct.
+  const edge = rowsU1.find((r) => r.kind === 'supersede');
+  ok(edge, 'a kind=supersede ledger edge is recorded');
+  eq(edge.old, 'alpha-page', 'edge names the loser slug');
+  eq(edge.new, 'omega-page', 'edge names the winner slug');
+  // No correction machinery ran for THIS decision: the only rows appended by
+  // the supersede call are the typed edge itself (no link_invalidate, no
+  // replaced row). Earlier tests in this suite left their own rows behind;
+  // the before/after delta is this decision's exact ledger footprint.
+  const beforeIds = new Set(rowsBefore.map((r) => r.id));
+  const newRows = rowsU1.filter((r) => !beforeIds.has(r.id));
+  eq(
+    newRows.length,
+    1,
+    `exactly one row appended by supersede, got ${newRows.length}: ${JSON.stringify(newRows.map((r) => r.kind || r.id))}`,
+  );
+  eq(newRows[0].kind, 'supersede', 'the appended row IS the typed supersede edge');
+  // The supersede call did not touch the target row: its state is exactly
+  // what it was before the call (append-only: the edge is the record).
+  eq(
+    rowsU1.find((r) => r.id === 'aaaaaa00000a1').lifecycle,
+    rowsBefore.find((r) => r.id === 'aaaaaa00000a1').lifecycle,
+    'the superseded row itself is never edited by the supersede call',
+  );
+  // Per-row: the identical-lesson sibling R2 is not part of the supersede
+  // footprint (the delta assertion above already proves exactly one row was
+  // appended; R2's own lifecycle belongs to earlier tests in this suite).
+  const r2 = rowsU1.find((r) => r.id === 'aaaaaa00000a2');
+  ok(r2, 'sibling R2 still stored');
+  ok(
+    !newRows.some((r) => r.id === 'aaaaaa00000a2'),
+    'sibling R2 untouched by the supersede call (per-row)',
+  );
+  // The loser page gains lifecycle superseded + superseded_by; the winner
+  // page survives with the supersedes link (supersedeKeepsBoth).
+  const loser = await s.getPage('user-u1', { slug: 'alpha-page' });
+  ok(loser, 'loser page survives (supersede keeps both pages)');
+  eq(loser.lifecycle, 'superseded', 'loser page marked superseded');
+  ok(
+    (loser.see_also || []).some((l) => l.type === 'superseded_by' && l.to === 'omega-page'),
+    'loser page carries the superseded_by link',
+  );
+  const winner = await s.getPage('user-u1', { slug: 'omega-page' });
+  ok(winner, 'winner page survives');
+  ok(
+    (winner.see_also || []).some((l) => l.type === 'supersedes' && l.to === 'alpha-page'),
+    'winner page carries the supersedes link',
+  );
+});
+
+test('supersede without new_text is rejected 400 (new_text is required, contract §5.5)', async () => {
+  const res = await callResolve({ id: 'aaaaaa00000a2', decision: 'supersede' }, { id: 'user-u1' });
+  eq(res.statusCode, 400, 'missing new_text -> 400');
+  ok(/new_text/i.test(res.body.error || ''), `error names the missing field: ${res.body.error}`);
+});
+
 // ── error mapping ───────────────────────────────────────────────────────────
 
 test('foreign id: U1 rejecting U2 row is 404 not found (userId scoping)', async () => {
