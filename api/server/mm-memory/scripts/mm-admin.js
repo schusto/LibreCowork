@@ -791,14 +791,54 @@ async function classifyDomainsSub(flags) {
     dryRun: flags.dryRun === true,
     testLimit: flags.testLimit,
   });
+  // MM-123 (Erik: "couldn't we just have it live?"): the backfill ends by
+  // republishing the touched pages, so the domain pills are live immediately
+  // — no second command. Dry runs never write, never republish.
+  if (!summary.dryRun && summary.scopeStamped + summary.llmStamped > 0) {
+    try {
+      const { republishAllPages } = require('../product-b/republish.js');
+      // Reuse the SAME store the classify run used: pass it through.
+      // classifyDomains closes its store in finally, so rebuild a short-lived
+      // one for the republish (same resolved connection).
+      const cfg = resolveConfig();
+      const store = await buildStore(cfg.mm);
+      try {
+        const userIds = flags.user ? [flags.user] : await listAllUserIds(cfg);
+        let ok = 0;
+        for (const uid of userIds) {
+          const r = await republishAllPages(store, uid);
+          ok += r.ok;
+        }
+        summary.republished = ok;
+      } finally {
+        await store.close().catch(() => {});
+      }
+    } catch (e) {
+      summary.republishFailed = e.message;
+    }
+  }
   console.log(JSON.stringify(summary, null, 2));
   console.error(
-    `[mm-admin] classify-domains${summary.dryRun ? ' (DRY RUN)' : ''}${summary.testLimit ? ` (TEST ${summary.testLimit}/user)` : ''}: scanned ${summary.scanned}, scope ${summary.scopeStamped}, llm ${summary.llmStamped}, llm-failed ${summary.llmFailed}, no-transport ${summary.llmSkippedNoTransport}, already stamped ${summary.alreadyStamped}, failed ${summary.failed.length}`,
+    `[mm-admin] classify-domains${summary.dryRun ? ' (DRY RUN)' : ''}${summary.testLimit ? ` (TEST ${summary.testLimit}/user)` : ''}: scanned ${summary.scanned}, scope ${summary.scopeStamped}, llm ${summary.llmStamped}, llm-failed ${summary.llmFailed}, no-transport ${summary.llmSkippedNoTransport}, already stamped ${summary.alreadyStamped}, failed ${summary.failed.length}${summary.republished !== undefined ? `, republished ${summary.republished} pages` : ''}${summary.republishFailed ? `, REPUBLISH FAILED: ${summary.republishFailed}` : ''}`,
   );
 }
 
 function userIdsGiven(opts) {
   return !!(opts && opts.user);
+}
+
+/** MM-123: the user enumeration shared by republish/embed/classify-domains:
+ *  every user owning a conversation (the ingestion adapter's listUserIds). */
+async function listAllUserIds(cfg) {
+  const { createIngestAdapter } = require('../product-b/ingest.js');
+  const adapter = createIngestAdapter({
+    connectionString: resolveConn(cfg.mm) || undefined,
+    dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
+    stateDbName: (cfg.mm && cfg.mm.dbName) || 'mm_memory',
+  });
+  const userIds = await adapter.listUserIds();
+  await adapter.close().catch(() => {});
+  return userIds;
 }
 
 async function embedSub(flags) {

@@ -310,7 +310,7 @@ test('case 4: a LEGACY row (no lifecycle field) is detected as an assumption', a
   await s.appendRow(
     USER_A,
     assumptionRow({
-      id: 'aaaaaa0000c1',
+      id: 'aaaaaa0000d1',
       lesson: 'Legacy row: Erik bor inte ensam.',
       conv: 'conv-mm116-legacy',
       // deliberately NO lifecycle field — this is the legacy shape
@@ -323,7 +323,7 @@ test('case 4: a LEGACY row (no lifecycle field) is detected as an assumption', a
     limit: 200,
     slug: 'example-person',
   });
-  const found = res.assumptions.find((a) => a.id === 'aaaaaa0000c1');
+  const found = res.assumptions.find((a) => a.id === 'aaaaaa0000d1');
   ok(found, 'the legacy un-stamped row appears in the assumption list');
   eq(found.lifecycle, 'assumption', 'classified as an assumption');
 });
@@ -334,7 +334,7 @@ test('case 5: a CONFIRMED row is NOT an assumption (semantic gate holds)', async
   await s.appendRow(
     USER_A,
     assumptionRow({
-      id: 'aaaaaa0000c2',
+      id: 'aaaaaa0000d2',
       lesson: 'Confirmed row: not awaiting review.',
       conv: 'conv-mm116-conf',
       lifecycle: 'confirmed',
@@ -343,7 +343,7 @@ test('case 5: a CONFIRMED row is NOT an assumption (semantic gate holds)', async
   const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
   const tools = createResolveTools({ store: s });
   const res = await tools.list_assumptions({ userId: USER_A, limit: 200 });
-  const found = res.assumptions.find((a) => a.id === 'aaaaaa0000c2');
+  const found = res.assumptions.find((a) => a.id === 'aaaaaa0000d2');
   ok(!found, 'a confirmed row is not returned as an assumption');
 });
 
@@ -354,7 +354,7 @@ test('case 6: FORGET PHYSICALLY DELETES the row + siblings, text-free audit, no 
   await s.appendRow(
     USER_A,
     assumptionRow({
-      id: 'aaaaaa0000d1',
+      id: 'aaaaaa000061',
       lesson: 'Example Person forgets this fact.',
       conv: 'conv-mm116-forget',
     }),
@@ -363,7 +363,7 @@ test('case 6: FORGET PHYSICALLY DELETES the row + siblings, text-free audit, no 
   await s.appendRow(
     USER_A,
     assumptionRow({
-      id: 'aaaaaa0000d2',
+      id: 'aaaaaa000062',
       lesson: 'Example Person forgets this fact.',
       conv: 'conv-mm116-forget-2',
     }),
@@ -372,15 +372,15 @@ test('case 6: FORGET PHYSICALLY DELETES the row + siblings, text-free audit, no 
   const tools = createResolveTools({ store: s, libDb: () => db });
   const res = await tools.resolve_assumption({
     userId: USER_A,
-    id: 'aaaaaa0000d1',
+    id: 'aaaaaa000061',
     decision: 'forget',
     reason: 'irrelevant',
   });
-  eq(res.outcome.forgotten, 'aaaaaa0000d1', 'the outcome names the forgotten row');
+  eq(res.outcome.forgotten, 'aaaaaa000061', 'the outcome names the forgotten row');
   eq(res.outcome.forgotten_ids.length, 2, 'BOTH recurrence siblings are deleted');
   // The rows are PHYSICALLY GONE.
-  const row1 = await s.getRow(USER_A, { id: 'aaaaaa0000d1' });
-  const row2 = await s.getRow(USER_A, { id: 'aaaaaa0000d2' });
+  const row1 = await s.getRow(USER_A, { id: 'aaaaaa000061' });
+  const row2 = await s.getRow(USER_A, { id: 'aaaaaa000062' });
   eq(row1, null, 'the target row is deleted from the ledger');
   eq(row2, null, 'the sibling row is deleted from the ledger');
   // The audit row exists and is TEXT-FREE.
@@ -508,6 +508,77 @@ test('case 10: MM-120 list_assumptions domain filter (personal | reflection | wo
   const all = await tools.list_assumptions({ userId: USER_A, limit: 200 });
   const worldEntry = all.assumptions.find((a) => a.id === 'aaaaaa0000f1');
   eq(worldEntry.domain, 'world', 'the domain rides the assumption payload');
+});
+
+test('case 11: MM-123 republishPageSeeAlso re-derives the domains stamp', async () => {
+  // The CLI republish path drifted from mcp-tools republishPage: it rewrote
+  // see_also only, so the domain pills stayed empty after classify-domains.
+  // republishPageSeeAlso now derives `domains` from the page's live rows.
+  const { republishPageSeeAlso } = require(path.join(PRODUCT_B_DIR, 'republish.js'));
+  await s.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000a1',
+      lesson: 'Domain test page fact.',
+      conv: 'conv-mm123',
+      entity: {
+        name: 'domain-test-page',
+        type: 'person',
+        slug: 'domain-test-page',
+        scope: 'person',
+        subject: 'Domain Test Page',
+      },
+      domain: 'personal',
+      // The contract's lesson branch requires the bi-temporal pair when
+      // present; mirror the passing fixtures' full shape.
+      quote: 'Domain test page fact.',
+      context: 'Domain test page fact.',
+    }),
+  );
+  // The page exists with a stale (absent) domains stamp.
+  await s.upsertPage(USER_A, {
+    slug: 'domain-test-page',
+    name: 'domain-test-page',
+    scope: 'person',
+    status: 'active',
+    facts: [{ text: 'Domain test page fact.' }],
+    see_also: [],
+    sources: 1,
+    fact_count: 1,
+    front_matter: { title: 'domain-test-page', scope: 'person', links: [] },
+  });
+  const allRows = await s.listRows(USER_A, {});
+  const out = await republishPageSeeAlso(s, USER_A, 'domain-test-page', allRows);
+  ok(out, 'republish returned');
+  const page = await s.getPage(USER_A, { slug: 'domain-test-page' });
+  eq(page.domains, ['personal'], 'the domains stamp is derived from the live rows');
+  // A page whose rows carry NO domain keeps no stamp (unsegmented, honest).
+  await s.upsertPage(USER_A, {
+    slug: 'no-domain-page',
+    name: 'no-domain-page',
+    scope: 'person',
+    status: 'active',
+    facts: [{ text: 'A legacy fact.' }],
+    see_also: [],
+    sources: 1,
+    fact_count: 1,
+    front_matter: { title: 'no-domain-page', scope: 'person', links: [] },
+  });
+  await s.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000a2',
+      lesson: 'A legacy fact.',
+      conv: 'conv-mm123-2',
+      entity: { name: 'no-domain-page', type: 'person', slug: 'no-domain-page', scope: 'person' },
+      quote: 'A legacy fact.',
+      context: 'A legacy fact.',
+    }),
+  );
+  const allRows2 = await s.listRows(USER_A, {});
+  await republishPageSeeAlso(s, USER_A, 'no-domain-page', allRows2);
+  const page2 = await s.getPage(USER_A, { slug: 'no-domain-page' });
+  ok(page2.domains === undefined, 'a domain-less page keeps no stamp');
 });
 
 test('teardown: drop mm_mm116_eval and assert the db list is unchanged', async () => {

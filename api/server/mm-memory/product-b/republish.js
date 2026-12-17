@@ -67,7 +67,23 @@ async function republishPageSeeAlso(store, userId, slug, allRows, embedder) {
   const page = await store.getPage(userId, { slug });
   if (!page) return null;
   const links = projectSeeAlso(page, slug, allRows);
+  // MM-123: the domains stamp is DERIVED from the page's live rows, same
+  // rule as mcp-tools.js republishPage. The CLI republish path drifted from
+  // that implementation (it rewrote see_also only), so the domain pills
+  // stayed empty after classify-domains. Derived, never accumulated.
+  const scoped = (allRows || []).filter(
+    (r) =>
+      r &&
+      r.kind === undefined &&
+      r.entity &&
+      r.entity.slug === slug &&
+      r.lifecycle !== 'tombstone' &&
+      r.lifecycle !== 'forgotten',
+  );
+  const domains = [...new Set(scoped.map((r) => r.domain).filter(Boolean))].sort();
   const projected = Object.assign({}, page, { see_also: links });
+  if (domains.length) projected.domains = domains;
+  else delete projected.domains;
   await store.upsertPage(userId, projected);
   // MM-114 (BE-14 discipline, copied from mcp-tools.js): projection-side
   // embedding write. Best-effort and AFTER the projection is stored: a

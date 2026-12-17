@@ -38,15 +38,6 @@
         "forgotten"
       ]
     },
-    "domain": {
-      "type": "string",
-      "enum": ["personal", "reflection", "world"]
-    },
-    "domain_provenance": {
-      "type": "string",
-      "enum": ["scope-inferred", "llm-classified"],
-      "description": "MM-122: how a legacy row got its domain. Absent on rows stamped at extraction time (the default). scope-inferred: entity.scope mapping (person->personal, context->world). llm-classified: the classify-domains backfill verdict. The marker makes the inference visible and reversible."
-    },
     "scope": {
       "type": "string",
       "enum": [
@@ -197,6 +188,22 @@
         "userId": {
           "type": "string",
           "minLength": 1
+        },
+        "domain": {
+          "type": "string",
+          "enum": [
+            "personal",
+            "reflection",
+            "world"
+          ]
+        },
+        "domain_provenance": {
+          "type": "string",
+          "enum": [
+            "scope-inferred",
+            "llm-classified"
+          ],
+          "description": "MM-122: how a legacy row got its domain. Absent on rows stamped at extraction time (the default). scope-inferred: entity.scope mapping (person->personal, context->world). llm-classified: the classify-domains backfill verdict. The marker makes the inference visible and reversible."
         }
       },
       "not": {
@@ -223,8 +230,8 @@
             "link",
             "link_reject",
             "fact_reject",
-        "fact_forget",
-        "fact_resurrect",
+            "fact_forget",
+            "fact_resurrect",
             "link_invalidate",
             "status-decision",
             "alias",

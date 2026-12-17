@@ -194,3 +194,31 @@ Three compounding problems, all fixed:
 Lesson reinforced (third instance of this class): a unit test that stubs the
 producer must return the producer's REAL contract, verified against the
 producer's code, not against the consumer's expectation.
+
+### MM-123: the domains stamp now rides EVERY republish path (2026-12-17)
+
+Erik: "This does not show up in the UI... couldn't we just have it live?"
+
+Two defects, both fixed:
+
+1. **The CLI republish path never stamped `domains`.** The stamp lived only
+   in `mcp-tools.js republishPage`, but the CLI `republish` subcommand uses
+   `product-b/republish.js republishAllPages`, which rewrote `see_also` only.
+   Two projection implementations had drifted. `republishPageSeeAlso` now
+   derives `domains` from the page's live rows (same rule: the set of
+   domains the live, non-tombstone, non-forgotten rows carry; absent when
+   none). Derived, never accumulated.
+
+2. **classify-domains now republishes automatically.** After a real run that
+   stamped rows, the command republishes every touched user's pages and
+   reports `republished` in the summary. No second command; the UI is live
+   immediately. Dry runs never write, never republish.
+
+Schema defect found while testing: MM-120 landed `domain` and
+`domain_provenance` as top-level `$defs` entries instead of inside the
+`lessonRow` def, so the contract gate never actually allowed them — every
+stamped row would have been rejected. Both moved into `lessonRow.properties`.
+
+Tests: test-mm116-confirm-path.js case 11 (republishPageSeeAlso derives the
+stamp; a domain-less page keeps no stamp). 14/14. Sweep 58/1 (the
+pre-existing environmental failure only).
