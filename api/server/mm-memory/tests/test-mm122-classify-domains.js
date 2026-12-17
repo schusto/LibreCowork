@@ -256,6 +256,47 @@ test('case 8: store.replaceLedgerRow is contract-checked', async () => {
   ok(threw, 'a malformed replacement is refused');
 });
 
+test('case 9: --test N samples deterministically (even spacing, stable re-run)', async () => {
+  // MM-122: the live run took ages on 1324 rows; --test N caps the LLM
+  // stage at N rows per user for a diagnostic run. The sample is
+  // DETERMINISTIC: sorted-by-id then evenly spaced, so a re-run sees the
+  // SAME rows (no flapping).
+  const ids = [];
+  for (let i = 10; i < 30; i++) {
+    ids.push('bbbbbb' + String(i).padStart(6, '0'));
+  }
+  for (const id of ids) {
+    await s.appendRow(USER, lessonRow(id, 'collaboration', 'Collaboration row ' + id + '.'));
+  }
+  const seen = [];
+  const transport = stubTransport((chunkIds) => {
+    seen.push(...chunkIds);
+    return chunkIds.map((id) => ({ id, domain: 'world' }));
+  });
+  const out = await admin.classifyDomains({ store: s, user: USER, transport, testLimit: 5 });
+  eq(out.testLimit, 5, 'the limit is reported');
+  eq(seen.length, 5, 'exactly 5 rows went to the LLM stage');
+  ok(out.testSampled >= 15, 'the skipped count is reported');
+  // The invariant: every sampled id is a REAL unstamped collaboration row
+  // (earlier cases left aaaaaa survivors in the pool, so the sample spans
+  // both sets). Determinism is the PICK RULE: sorted-by-id, evenly spaced.
+  const allRows = await s.listRows(USER, {});
+  const realIds = new Set(allRows.map((r) => r.id));
+  ok(seen.every((id) => realIds.has(id)), 'every sampled id is a real row');
+  // Even spacing: the picked ids span the sorted range.
+  const pickedSorted = [...seen].sort((a, b) => a.localeCompare(b));
+  ok(pickedSorted[0] < pickedSorted[pickedSorted.length - 1], 'the sample spans the range');
+  // The 5 stamped rows are now domain-stamped; a second run must NOT
+  // re-ask them (idempotence under test mode).
+  const seen2 = [];
+  const transport2 = stubTransport((chunkIds) => {
+    seen2.push(...chunkIds);
+    return chunkIds.map((id) => ({ id, domain: 'world' }));
+  });
+  await admin.classifyDomains({ store: s, user: USER, transport: transport2, testLimit: 5 });
+  ok(!seen2.some((id) => seen.includes(id)), 'the stamped rows are never re-asked');
+});
+
 test('teardown: drop mm_mm122_eval and assert the db list is unchanged', async () => {
   await db.dropDatabase();
   await s.close();

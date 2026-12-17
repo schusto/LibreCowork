@@ -669,6 +669,10 @@ async function classifyDomains(opts = {}) {
       llmFailed: 0,
       alreadyStamped: 0,
       dryRun: opts.dryRun === true,
+      // MM-122: --test mode reporting (absent keys when not in test mode).
+      ...(Number.isInteger(opts.testLimit) && opts.testLimit > 0
+        ? { testLimit: opts.testLimit, testSampled: 0 }
+        : {}),
       failed: [],
     };
 
@@ -686,9 +690,22 @@ async function classifyDomains(opts = {}) {
       const scopeCandidates = unstamped.filter(
         (r) => SCOPE_MAP[(r.entity || {}).scope],
       );
-      const llmCandidates = unstamped.filter(
+      let llmCandidates = unstamped.filter(
         (r) => !SCOPE_MAP[(r.entity || {}).scope],
       );
+      // MM-122: --test=N samples at most N rows per user. Deterministic:
+      // sorted by id first, then evenly spaced picks, so a diagnostic run
+      // and a re-run see the SAME rows (no flapping sample).
+      if (Number.isInteger(opts.testLimit) && opts.testLimit > 0 && llmCandidates.length > opts.testLimit) {
+        const sorted = [...llmCandidates].sort((x, y) => String(x.id).localeCompare(String(y.id)));
+        const step = sorted.length / opts.testLimit;
+        const picked = [];
+        for (let k = 0; k < opts.testLimit; k++) {
+          picked.push(sorted[Math.floor(k * step)]);
+        }
+        llmCandidates = picked;
+        out.testSampled = (out.testSampled || 0) + sorted.length - opts.testLimit;
+      }
 
       if (!out.dryRun) {
         for (const r of scopeCandidates) {
@@ -769,10 +786,14 @@ async function classifyDomains(opts = {}) {
 }
 
 async function classifyDomainsSub(flags) {
-  const summary = await classifyDomains({ user: flags.user, dryRun: flags.dryRun === true });
+  const summary = await classifyDomains({
+    user: flags.user,
+    dryRun: flags.dryRun === true,
+    testLimit: flags.testLimit,
+  });
   console.log(JSON.stringify(summary, null, 2));
   console.error(
-    `[mm-admin] classify-domains${summary.dryRun ? ' (DRY RUN)' : ''}: scanned ${summary.scanned}, scope ${summary.scopeStamped}, llm ${summary.llmStamped}, llm-failed ${summary.llmFailed}, no-transport ${summary.llmSkippedNoTransport}, already stamped ${summary.alreadyStamped}, failed ${summary.failed.length}`,
+    `[mm-admin] classify-domains${summary.dryRun ? ' (DRY RUN)' : ''}${summary.testLimit ? ` (TEST ${summary.testLimit}/user)` : ''}: scanned ${summary.scanned}, scope ${summary.scopeStamped}, llm ${summary.llmStamped}, llm-failed ${summary.llmFailed}, no-transport ${summary.llmSkippedNoTransport}, already stamped ${summary.alreadyStamped}, failed ${summary.failed.length}`,
   );
 }
 
@@ -837,7 +858,7 @@ Subcommands:
                                  Writes vectors to the MM store.
   cost-overview                  Read-only cost overview (actual snapshots +
                                  nightly/rebuild projections) as JSON on stdout.
-  classify-domains [--user U] [--dry-run]
+  classify-domains [--user U] [--dry-run] [--test N]
                                  MM-122: assign the LEGACY rows their domains.
                                  Stage 1 maps entity.scope (person->personal,
                                  context->world, marker scope-inferred).
@@ -846,6 +867,10 @@ Subcommands:
                                  llm-classified); a failed verdict leaves the
                                  row unstamped. Idempotent; --dry-run counts
                                  what WOULD be stamped and writes nothing.
+                                 --test N: classify at most N rows per user
+                                 (deterministic even-spacing sample, default
+                                 10) — a diagnostic run without the full
+                                 batch time.
 
 Config resolution order:
   1. $MM_ADMIN_CONFIG (explicit yaml path)
@@ -878,6 +903,12 @@ function parseFlags(argv) {
     } else if (name === '--dry-run') {
       // MM-122: classify-domains dry run (count what WOULD be stamped).
       flags.dryRun = inlineValue !== undefined ? inlineValue === 'true' : true;
+    } else if (name === '--test') {
+      // MM-122: sample mode — classify at most N rows per user (default 10).
+      // A diagnostic run without burning the full 1324-row batch time.
+      const raw = inlineValue !== undefined ? inlineValue : argv[++i];
+      const n = Number(raw);
+      flags.testLimit = Number.isInteger(n) && n > 0 ? n : 10;
     }
   }
   return flags;
