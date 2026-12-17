@@ -224,47 +224,79 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
   );
 });
 
-test('case 1: quoted confirm with a VERBATIM match PROMOTES through the route', async () => {
-  const res = await callResolve(
-    { id: 'aaaaaa0000b1', decision: 'confirm', quote: TRUE_QUOTE },
-    { id: USER_A },
-  );
+test('case 1: UI-channel confirm with NO quote PROMOTES (owner attestation, MM-117)', async () => {
+  // The route passes channel:'ui': the authenticated user's own hand. A
+  // single-source confirm there is a personal attestation and must promote
+  // without a quote (Erik 2026-12-16: "The confirm is to attest it
+  // personally, which should not run into such a hinder").
+  const res = await callResolve({ id: 'aaaaaa0000b1', decision: 'confirm' }, { id: USER_A });
   eq(res.statusCode, 200, 'route returns 200');
   ok(
     res.body.outcome.promoted === true,
-    'verbatim quote attests and promotes (reason: ' + JSON.stringify(res.body.outcome) + ')',
+    'UI confirm promotes without a quote (reason: ' + JSON.stringify(res.body.outcome) + ')',
   );
   const row = await s.getRow(USER_A, { id: 'aaaaaa0000b1' });
   eq(row.lifecycle, 'confirmed', 'row is confirmed');
   eq(row.attested, true, 'row carries the attested flag');
+  eq(row.attested_from, 'owner-attested (review UI)', 'the attestation names its source');
 });
 
-test('case 2: quoted confirm with a WRONG quote stays an assumption, promoted:false, no throw', async () => {
-  const res = await callResolve(
-    { id: 'aaaaaa0000b2', decision: 'confirm', quote: WRONG_QUOTE },
-    { id: USER_A },
-  );
-  eq(res.statusCode, 200, 'route returns 200 (never throws on a mismatch)');
-  eq(res.body.outcome.promoted, false, 'mismatch does not promote');
+test('case 2: AGENT-channel quoted confirm with a WRONG quote stays an assumption, no throw', async () => {
+  // The agent channel keeps the two-source gate: a quote that does not match
+  // the transcript attests nothing and a single-source row stays an
+  // assumption. Driven through the tools directly (no channel = agent).
+  const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
+  const tools = createResolveTools({ store: s, libDb: () => db });
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000b2',
+    decision: 'confirm',
+    quote: WRONG_QUOTE,
+  });
+  eq(res.outcome.promoted, false, 'mismatch does not promote on the agent channel');
   const row = await s.getRow(USER_A, { id: 'aaaaaa0000b2' });
   eq(row.lifecycle, 'assumption', 'row stays an assumption');
   ok(row.attested !== true, 'no attested flag on a mismatch');
 });
 
-test('case 3: single-source confirm WITHOUT a quote returns promoted:false with the core reason', async () => {
+test('case 3: AGENT-channel single-source confirm WITHOUT a quote stays gated (promoted:false + reason)', async () => {
+  // The gate is untouched where the statement is not the user's own hand:
+  // an agent-supplied confirm on a single-source row does not promote.
   await s.appendRow(
     USER_A,
     assumptionRow({ id: 'aaaaaa0000b3', lesson: 'Example Person likes green tea.', conv: 'conv-mm116-0003' }),
   );
-  const res = await callResolve({ id: 'aaaaaa0000b3', decision: 'confirm' }, { id: USER_A });
-  eq(res.statusCode, 200, 'route returns 200');
-  eq(res.body.outcome.promoted, false, 'single source does not promote');
+  const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
+  const tools = createResolveTools({ store: s });
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000b3',
+    decision: 'confirm',
+  });
+  eq(res.outcome.promoted, false, 'agent single-source does not promote');
   ok(
-    typeof res.body.outcome.reason === 'string' && res.body.outcome.reason.length > 0,
-    'the core reason travels to the client (the UI surfaces it)',
+    typeof res.outcome.reason === 'string' && res.outcome.reason.length > 0,
+    'the core reason travels to the caller',
   );
   const row = await s.getRow(USER_A, { id: 'aaaaaa0000b3' });
   eq(row.lifecycle, 'assumption', 'row stays an assumption');
+});
+
+test('case 3b: list_assumptions slug filter returns only that page\'s statements', async () => {
+  // MM-117: the detail view fetches by slug; the filter applies BEFORE
+  // grouping so the total is the page's real count.
+  const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
+  const tools = createResolveTools({ store: s });
+  const all = await tools.list_assumptions({ userId: USER_A, limit: 200 });
+  const one = await tools.list_assumptions({
+    userId: USER_A,
+    limit: 200,
+    slug: 'example-person',
+  });
+  ok(all.total > one.total || one.total > 0, 'the slug filter narrows the list');
+  for (const a of one.assumptions) {
+    eq(a.slug, 'example-person', 'every returned assumption is on the page');
+  }
 });
 
 test('teardown: drop mm_mm116_eval and assert the db list is unchanged', async () => {

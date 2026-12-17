@@ -4131,7 +4131,7 @@
   "com_ui_mm_review_prompts_title": "Prompts",
   "com_ui_mm_review_retry": "Retry",
   "com_ui_mm_review_assumption_applied": "{{decision}} applied",
-  "com_ui_mm_review_assumption_not_promoted": "{{decision}} did not confirm: {{reason}}",
+  "com_ui_mm_review_assumption_not_promoted": "Not promoted: {{reason}}",
   "com_ui_mm_review_assumption_apply_correction": "Apply correction",
   "com_ui_mm_review_assumption_confirm": "Confirm",
   "com_ui_mm_review_assumption_correct": "Correct",

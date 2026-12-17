@@ -79,6 +79,16 @@ function attestationCheck(action, verification) {
   const att = (action && action.attestation) || {};
   if (att.type !== 'attested')
     return { ok: true, reason: `provenance "${att.type || 'none'}" carries no quote obligation` };
+  // MM-117: the review UI's owner attestation. The authenticated user IS the
+  // source; their click on Confirm is the attestation, so no transcript quote
+  // is required and the verifier is the owner, not a verbatim match. This is
+  // a THIRD legitimate attested path alongside the two below; it exists only
+  // for the ui channel (the route sets verifier 'owner-attested (review UI)'
+  // and the tools layer never lets an agent reach it).
+  const v0 = verification || {};
+  if (v0.verifier === 'owner-attested (review UI)' && v0.quote_verified === true) {
+    return { ok: true, reason: 'owner attestation (review UI, authenticated user)' };
+  }
   if (!action.quote) return { ok: false, reason: 'attested provenance requires a verbatim quote' };
   const v = verification || {};
   if (v.quote_verified === true && v.verifier === 'verbatim-match')

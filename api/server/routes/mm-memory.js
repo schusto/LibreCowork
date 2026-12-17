@@ -294,7 +294,12 @@ router.post('/search', ...authed, async (req, res) => {
 router.post('/assumptions', ...authed, async (req, res) => {
   try {
     const t = ensureReady(req);
-    const out = await t.list_assumptions({ userId: req.user.id, limit: req.body.limit });
+    const out = await t.list_assumptions({
+      userId: req.user.id,
+      limit: req.body.limit,
+      slug: req.body.slug, // MM-117: server-side per-page filter (the client
+      // fetched limit:200 and filtered by slug; pages past the cap showed none)
+    });
     res.json(out);
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -309,6 +314,10 @@ router.post('/resolve', ...authed, async (req, res) => {
       id: req.body.id,
       slug: req.body.slug,
       decision: req.body.decision,
+      // MM-117: the route is the authenticated user's own hand: Confirm here
+      // is a personal attestation (owner-attested, promotes without the
+      // two-source rule). The MCP channel passes no channel and stays gated.
+      channel: 'ui',
       new_text: req.body.new_text,
       title: req.body.title, // MM-42 (BE-4): refile target subject
       quote: req.body.quote,

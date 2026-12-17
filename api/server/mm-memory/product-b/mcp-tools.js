@@ -318,9 +318,13 @@ function createMcpTools(opts) {
       Number.isInteger(a.limit) && a.limit >= 1 ? Math.min(a.limit, 200) : LIST_DEFAULT_LIMIT;
 
     const rows = await store.listRows(a.userId, { lifecycle: 'assumption' });
+    // MM-117: optional per-page filter, applied BEFORE grouping so the total
+    // is the page's real statement count (the detail view passes its slug).
+    const slugFilter = typeof a.slug === 'string' && a.slug ? a.slug : null;
     const groups = new Map(); // lowercased statement -> entry
     for (const row of rows) {
       if (row.kind !== undefined || !row.lesson) continue;
+      if (slugFilter && (row.entity || {}).slug !== slugFilter) continue;
       const key = String(row.lesson).toLowerCase();
       let entry = groups.get(key);
       if (!entry) {
@@ -466,9 +470,24 @@ function createMcpTools(opts) {
     // the non-attested path. The resolve response never throws on a
     // verification failure. Doctrine: an agent-supplied quote never confirms
     // anything.
-    const attestation = { type: 'user' };
-    const verification = { quote_verified: false, verifier: 'none' };
-    if ((decision === 'correct' || decision === 'confirm') && a.quote) {
+    // MM-117: the review UI (authenticated route, channel='ui') is the user's
+    // own hand. Confirm there is a PERSONAL ATTESTATION ("I, the owner, say
+    // this is true") and must not be gated by the two-source rule. The MCP
+    // channel keeps the gate: an agent-supplied statement is never truth on
+    // its own (two-source rule or a transcript-verified quote).
+    const channel = a.channel === 'ui' ? 'ui' : 'agent';
+    const uiAttestation = channel === 'ui' && decision === 'confirm';
+    const attestation = {
+      type: uiAttestation ? 'attested' : 'user',
+      // MM-117: name the attestation source so the row records WHO attested
+      // (doConfirm copies attestation.name into row.attested_from).
+      ...(uiAttestation ? { name: 'owner-attested (review UI)' } : {}),
+    };
+    const verification = {
+      quote_verified: uiAttestation,
+      verifier: uiAttestation ? 'owner-attested (review UI)' : 'none',
+    };
+    if (!uiAttestation && (decision === 'correct' || decision === 'confirm') && a.quote) {
       const verified = await verifyResolveQuote({
         libDb,
         userId: a.userId,

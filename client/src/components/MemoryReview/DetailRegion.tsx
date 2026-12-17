@@ -150,7 +150,11 @@ export default function DetailRegion({
     if (!slug) return;
     setPhase('loading');
     setError(null);
-    Promise.all([mmPage(slug), mmAssumptions({ limit: 200 })])
+    // MM-117: fetch THIS page's assumptions server-side. The old call fetched
+    // limit:200 globally and filtered by slug client-side, so pages whose
+    // statement groups fell past 200 showed "No assumptions await review"
+    // while the filter said the page had assumptions.
+    Promise.all([mmPage(slug), mmAssumptions({ limit: 200, slug })])
       .then(([pageRes, assumptionRes]) => {
         const rows = pageRes.rows ?? [];
         const assumptions = (assumptionRes.assumptions ?? []).filter(

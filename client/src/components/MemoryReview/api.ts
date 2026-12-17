@@ -185,6 +185,9 @@ export const mmSearch = (body: {
 
 export const mmAssumptions = (body: {
   limit?: number;
+  /** MM-117: server-side per-page filter; the detail view passes its slug so
+   *  pages whose statement groups fall past the list cap still show cards. */
+  slug?: string;
 }): Promise<{ assumptions: MMAssumption[]; total: number }> =>
   request.post('/api/mm-memory/assumptions', body);
 
