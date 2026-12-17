@@ -533,6 +533,205 @@ async function embed(opts = {}) {
   }
 }
 
+// ── MM-122: classify-domains — assign the LEGACY rows their domains ────────
+//
+// Erik's ruling 2026-12-17: option 2 (scope mapping for the unambiguous rows)
+// PLUS a quick short-LLM pass that classifies the rest. The classification
+// source is the EXTRACTS we have (the lesson text itself), never the source
+// conversations: much cheaper than a full rebuild.
+//
+// Two stages, both recorded with domain_provenance so the inference stays
+// visible and reversible:
+//   1. scope-inferred: entity.scope person -> personal, context -> world.
+//      Deterministic, no model call.
+//   2. llm-classified: the remaining rows (collaboration scope) go through
+//      ONE batched model call per chunk (default 20 lessons per call) with a
+//      strict JSON verdict. The model is the extraction tier (same endpoint,
+//     same model as ingestion). A failed or malformed verdict leaves the row
+//      UNSTAMPED: never guessed, never silently wrong.
+//
+// Idempotent: rows that already carry a domain are skipped. --dry-run counts
+// what WOULD be stamped and writes nothing.
+
+const CLASSIFY_CHUNK = 20;
+
+const CLASSIFY_PROMPT = [
+  'You classify memory lessons into exactly one domain each.',
+  'Domains:',
+  '- personal: facts about the USER — preferences, family, health, belongings, habits.',
+  '- reflection: lessons about how the ASSISTANT should work — methods, process corrections, tooling behaviour, workflow rules.',
+  '- world: durable facts about the user world — projects, tools, places, organisations, logistics.',
+  'Answer JSON only, no prose, no code fences, starting with { :',
+  '{"domains":[{"id":"<the row id>","domain":"personal|reflection|world"}]}',
+  'Every id you were given MUST appear exactly once. Use ONLY the three domain values.',
+].join('\n');
+
+function classifyVerdict(text) {
+  const start = String(text || '').indexOf('{');
+  const end = String(text || '').lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(String(text).slice(start, end + 1));
+    return Array.isArray(parsed.domains) ? parsed.domains : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function classifyDomains(opts = {}) {
+  let store = opts.store || null;
+  let owned = false;
+  let cfg = null;
+  try {
+    if (!store) {
+      cfg = resolveConfig(opts.configPath ? { configPath: opts.configPath } : {});
+      store = await buildStore(cfg.mm);
+      owned = true;
+    }
+    let userIds;
+    if (opts.user) {
+      userIds = [opts.user];
+    } else {
+      if (!cfg) cfg = resolveConfig(opts.configPath ? { configPath: opts.configPath } : {});
+      const { createIngestAdapter } = require('../product-b/ingest.js');
+      const adapter = createIngestAdapter({
+        connectionString: resolveConn(cfg.mm) || undefined,
+        dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
+        stateDbName: (cfg.mm && cfg.mm.dbName) || 'mm_memory',
+      });
+      userIds = await adapter.listUserIds();
+      await adapter.close().catch(() => {});
+    }
+
+    // The model layer: the same transport the ingestion uses (extraction
+    // tier). No transport configured -> the LLM stage degrades to skipped
+    // with a visible reason; the scope stage still runs.
+    // The transport: an INJECTED one wins (tests inject a stub shaped like
+    // the model layer's call()); otherwise build it from the resolved config
+    // (the extraction tier, same endpoint as ingestion). No transport -> the
+    // LLM stage degrades to a visible skip; the scope stage still runs.
+    let transport = opts.transport || null;
+    if (!transport && !opts.transportOnly && cfg) {
+      const route = loadRoute();
+      const layer = route.buildModelLayer(cfg.mm, cfg.appConfig);
+      if (layer && !layer.zeroLLM) transport = layer;
+    }
+
+    const out = {
+      users: userIds.length,
+      scanned: 0,
+      scopeStamped: 0,
+      llmStamped: 0,
+      llmSkippedNoTransport: 0,
+      llmFailed: 0,
+      alreadyStamped: 0,
+      dryRun: opts.dryRun === true,
+      failed: [],
+    };
+
+    const SCOPE_MAP = { person: 'personal', context: 'world' };
+    for (const uid of userIds) {
+      const rows = await store.listRows(uid, {});
+      const lessons = rows.filter(
+        (r) => r && r.kind === undefined && r.lesson && r.entity && r.entity.slug,
+      );
+      out.scanned += lessons.length;
+      const unstamped = lessons.filter((r) => !r.domain);
+      out.alreadyStamped += lessons.length - unstamped.length;
+
+      // Stage 1: scope mapping (deterministic).
+      const scopeCandidates = unstamped.filter(
+        (r) => SCOPE_MAP[(r.entity || {}).scope],
+      );
+      const llmCandidates = unstamped.filter(
+        (r) => !SCOPE_MAP[(r.entity || {}).scope],
+      );
+
+      if (!out.dryRun) {
+        for (const r of scopeCandidates) {
+          try {
+            const next = Object.assign({}, r, {
+              domain: SCOPE_MAP[r.entity.scope],
+              domain_provenance: 'scope-inferred',
+            });
+            await store.replaceLedgerRow(uid, next);
+            out.scopeStamped++;
+          } catch (e) {
+            out.failed.push({ userId: uid, id: r.id, error: e.message });
+          }
+        }
+      } else {
+        out.scopeStamped += scopeCandidates.length;
+      }
+
+      // Stage 2: LLM classification of the rest, batched.
+      if (llmCandidates.length === 0) continue;
+      if (!transport) {
+        out.llmSkippedNoTransport += llmCandidates.length;
+        continue;
+      }
+      for (let i = 0; i < llmCandidates.length; i += CLASSIFY_CHUNK) {
+        const chunk = llmCandidates.slice(i, i + CLASSIFY_CHUNK);
+        const listing = chunk
+          .map((r) => `${r.id}\t${String(r.lesson).replace(/\s+/g, ' ').slice(0, 300)}`)
+          .join('\n');
+        const input = `${CLASSIFY_PROMPT}\n\nLESSONS:\n${listing}`;
+        let verdict = null;
+        try {
+          const result = await transport.call('extraction', {
+            input,
+            userId: uid,
+            promptText: CLASSIFY_PROMPT,
+          });
+          const v = result && result.verdict;
+          if (v && !v.disabled) verdict = classifyVerdict(v.text);
+        } catch (_) {
+          verdict = null;
+        }
+        if (!verdict) {
+          out.llmFailed += chunk.length;
+          continue;
+        }
+        const byId = new Map(verdict.map((d) => [String(d && d.id), String(d && d.domain)]));
+        for (const r of chunk) {
+          const domain = byId.get(r.id);
+          if (!['personal', 'reflection', 'world'].includes(domain)) {
+            out.llmFailed++;
+            continue;
+          }
+          if (out.dryRun) {
+            out.llmStamped++;
+            continue;
+          }
+          try {
+            const next = Object.assign({}, r, {
+              domain,
+              domain_provenance: 'llm-classified',
+            });
+            await store.replaceLedgerRow(uid, next);
+            out.llmStamped++;
+          } catch (e) {
+            out.failed.push({ userId: uid, id: r.id, error: e.message });
+          }
+        }
+      }
+    }
+    return out;
+  } finally {
+    if (owned && store && typeof store.close === 'function') {
+      await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
+    }
+  }
+}
+
+async function classifyDomainsSub(flags) {
+  const summary = await classifyDomains({ user: flags.user, dryRun: flags.dryRun === true });
+  console.log(JSON.stringify(summary, null, 2));
+  console.error(
+    `[mm-admin] classify-domains${summary.dryRun ? ' (DRY RUN)' : ''}: scanned ${summary.scanned}, scope ${summary.scopeStamped}, llm ${summary.llmStamped}, llm-failed ${summary.llmFailed}, no-transport ${summary.llmSkippedNoTransport}, already stamped ${summary.alreadyStamped}, failed ${summary.failed.length}`,
+  );
+}
+
 function userIdsGiven(opts) {
   return !!(opts && opts.user);
 }
@@ -594,6 +793,15 @@ Subcommands:
                                  Writes vectors to the MM store.
   cost-overview                  Read-only cost overview (actual snapshots +
                                  nightly/rebuild projections) as JSON on stdout.
+  classify-domains [--user U] [--dry-run]
+                                 MM-122: assign the LEGACY rows their domains.
+                                 Stage 1 maps entity.scope (person->personal,
+                                 context->world, marker scope-inferred).
+                                 Stage 2 classifies the rest with one batched
+                                 model call per 20 lessons (marker
+                                 llm-classified); a failed verdict leaves the
+                                 row unstamped. Idempotent; --dry-run counts
+                                 what WOULD be stamped and writes nothing.
 
 Config resolution order:
   1. $MM_ADMIN_CONFIG (explicit yaml path)
@@ -623,6 +831,9 @@ function parseFlags(argv) {
       flags.user = inlineValue !== undefined ? inlineValue : argv[++i];
     } else if (name === '--timeout') {
       flags.timeout = inlineValue !== undefined ? inlineValue : argv[++i];
+    } else if (name === '--dry-run') {
+      // MM-122: classify-domains dry run (count what WOULD be stamped).
+      flags.dryRun = inlineValue !== undefined ? inlineValue === 'true' : true;
     }
   }
   return flags;
@@ -665,6 +876,10 @@ async function main(argv = process.argv.slice(2)) {
     await embedSub(parseFlags(rest));
     return;
   }
+  if (sub === 'classify-domains') {
+    await classifyDomainsSub(parseFlags(rest));
+    return;
+  }
   if (sub === 'cost-overview') {
     await costOverview();
     return;
@@ -682,6 +897,8 @@ module.exports = {
   withProgressLogging,
   republish, // MM-110: standalone see_also republish core (store-injectable)
   embed, // MM-114: vector backfill core (store-injectable, config-gated)
+  classifyDomains, // MM-122: legacy domain backfill core (store-injectable)
+  classifyVerdict, // MM-122: exported for the unit test
   main,
 };
 

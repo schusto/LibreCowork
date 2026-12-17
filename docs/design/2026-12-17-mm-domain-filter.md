@@ -133,3 +133,35 @@ cross-user isolation and the legacy raw-insert shape; the /pages route carries
 facets) — 13/13. Client MemoryReview 113/113 (the U12/R3 test re-pointed at
 the lifecycle pill; I18n spec mirrors the new constants). Sweep 57/1 (the
 pre-existing environmental failure only).
+
+---
+
+## MM-122 amendment (2026-12-17, Erik: "2, plus a quick short llm run that classifies the rest per domain")
+
+The legacy rows get their domains in two stages, both recorded with a
+`domain_provenance` marker so the inference stays visible and reversible.
+The classification source is the EXTRACTS we have (the lesson text), never
+the source conversations: much cheaper than a full rebuild.
+
+- **Stage 1 (scope-inferred):** `entity.scope` person -> `personal`,
+  context -> `world`. Deterministic, no model call. 496 rows qualify in the
+  live store (328 person + 168 context).
+- **Stage 2 (llm-classified):** the remaining rows (collaboration scope —
+  669 rows, indeterminate by scope alone) go through ONE batched model call
+  per 20 lessons with a strict JSON verdict. The model is the extraction
+  tier. A failed or malformed verdict leaves the row UNSTAMPED: never
+  guessed, never silently wrong.
+
+The marker is a new optional contract field (`domain_provenance`:
+`scope-inferred` | `llm-classified`), absent on rows stamped at extraction
+time. It rides the `list_assumptions` payload so the review UI can show it.
+
+The command: `mm-admin.js classify-domains [--user U] [--dry-run]`.
+Idempotent (already-stamped rows are skipped); `--dry-run` counts what
+WOULD be stamped and writes nothing. After the backfill, republish stamps
+the pages' `domains` sets from the rows.
+
+Tests: tests/test-mm122-classify-domains.js 10/10 (scope stage, batched LLM
+stage with markers, malformed-verdict refusal, idempotence, dry run, no-
+transport degradation, verdict parsing, contract-checked replacement).
+Sweep 58/1 (the pre-existing environmental failure only).

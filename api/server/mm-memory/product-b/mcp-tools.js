@@ -371,6 +371,10 @@ function createMcpTools(opts) {
           scope: (row.entity || {}).scope || null,
           // MM-120: the producing prompt's domain; absent on legacy rows.
           ...(row.domain ? { domain: row.domain } : {}),
+          ...(row.domain_provenance ? { domain_provenance: row.domain_provenance } : {}),
+          // MM-122: how a legacy row got its domain (scope-inferred |
+          // llm-classified); absent on rows stamped at extraction time.
+          ...(row.domain_provenance ? { domain_provenance: row.domain_provenance } : {}),
           date: row.date || null,
           conv: row.conv || null,
           seen_in: [],
@@ -409,6 +413,8 @@ function createMcpTools(opts) {
         scope: entry.scope,
         // MM-120: the producing prompt's domain; absent on legacy rows.
         ...(entry.domain ? { domain: entry.domain } : {}),
+        // MM-122: the provenance marker rides through to the payload.
+        ...(entry.domain_provenance ? { domain_provenance: entry.domain_provenance } : {}),
         date: entry.date,
         conv: entry.conv,
         seen_in: entry.seen_in,

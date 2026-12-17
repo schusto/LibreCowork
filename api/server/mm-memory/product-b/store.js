@@ -425,6 +425,32 @@ function createStore(opts) {
   }
 
   /**
+   * replaceLedgerRow(userId, row) — MM-122: contract-checked in-place
+   * replacement, the escape hatch the domain backfill needs (a legacy row's
+   * domain stamp is a state change, not a new row; the ledger stays
+   * append-only for DECISIONS, this is the same gated surface mcp-tools'
+   * replaceRow uses). The row is validated before the write; a malformed
+   * replacement is refused, never silently stored.
+   */
+  async function replaceLedgerRow(userId, row) {
+    requireUserId(userId);
+    if (!row || typeof row !== 'object' || typeof row.id !== 'string') {
+      throw new Error('store: replaceLedgerRow requires a row with an id');
+    }
+    const doc = Object.assign({}, row, { userId });
+    if (strict) {
+      const errors = checkLedgerRow(doc);
+      if (errors.length) {
+        throw new Error(
+          `store: replacement row rejected by contract v1 (id=${row.id}): ${errors.join('; ')}`,
+        );
+      }
+    }
+    const res = await ledger().replaceOne({ userId, id: row.id }, doc);
+    return res.matchedCount || 0;
+  }
+
+  /**
    * facetCounts(userId) — MM-121: full-corpus facet counts for the review
    * pills. Counted over the UNFILTERED page set (the client's 200-page load
    * used to undercount every pill once the corpus grew past the cap). Domain
@@ -558,6 +584,7 @@ function createStore(opts) {
     getPage,
     listPages,
     facetCounts, // MM-121: full-corpus facet counts for the review pills
+    replaceLedgerRow, // MM-122: contract-checked in-place replacement (backfill)
     exportMarkdown,
     listCostEvents, // MM-92: persisted run-snapshot read-back
     collection,

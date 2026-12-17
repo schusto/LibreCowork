@@ -138,6 +138,7 @@ Two row classes:
 | `tag` | string | no | pipeline label (e.g. `concrete`); open string, products may extend |
 | `lifecycle` | string enum | no | `assumption` \| `confirmed` \| `tombstone` \| `superseded` \| `forgotten` |
 | `domain` | string enum | no | MM-120: the producing prompt's domain — `personal` (personal-learning) \| `reflection` (agent-improvement) \| `world` (memory-extraction). Stamped at append time by the ingestion loop. Legacy rows carry no domain (the review UI shows them under an 'unsegmented' bucket; never guessed). |
+| `domain_provenance` | string enum | no | MM-122: how a LEGACY row got its domain — `scope-inferred` (entity.scope mapping) \| `llm-classified` (the classify-domains backfill verdict). Absent on rows stamped at extraction time. The marker keeps the inference visible and reversible. |
 | `valid_from` | RFC 3339 | no | |
 | `invalid_at` | RFC 3339 | no | tombstone stamp; never deletion |
 | `userId` | string | no | Product B scoping; absent in Product A |
