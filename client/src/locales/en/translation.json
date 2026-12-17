@@ -4080,7 +4080,6 @@
   "com_ui_mm_review_detail_body": "Page detail and lifecycle actions arrive in a later release.",
   "com_ui_mm_review_detail_title": "Detail and lifecycle",
   "com_ui_mm_review_disabled_body": "The MM memory module is not enabled on this server.",
-  "com_ui_mm_review_open_full_review": "Open full review",
   "com_ui_mm_review_disabled_title": "Memory module disabled",
   "com_ui_mm_review_config_default_label": "Default",
   "com_ui_mm_review_config_default_unavailable": "Default text unavailable (no seed revision in history).",

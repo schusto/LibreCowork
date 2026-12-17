@@ -34,8 +34,9 @@ jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,
   useDocumentTitle: () => {},
 }));
-/** MM-61: the panel's "Open full review" link uses useNavigate; mock it so
- *  the spec can assert the navigation target without a router. */
+/** The panel still uses useNavigate for its mount-time navigation to
+ *  /memory-review (2026-12-14 behavior); mock it so the spec can assert the
+ *  navigation target without a router. */
 const mockNavigate = jest.fn();
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
@@ -88,28 +89,17 @@ describe('MMSidePanel (left-panel MM config region, MM-59)', () => {
     expect(mockMmState).toHaveBeenCalledTimes(1);
   });
 
-  /** MM-61 (UI-12): the routed /memory-review page was orphaned by the MM-59
-   *  move; the panel must carry an explicit path to the full review surface. */
-  it('MM-61: renders an "Open full review" link in the ready state that navigates to /memory-review', async () => {
+  /** MM-132: the MM-61 "Open full review" button was removed (the mount-time
+   *  navigation already opens the full review surface). The remaining
+   *  navigate usage is the one-shot mount navigation, covered here. */
+  it('navigates to /memory-review once on mount', async () => {
     mockMmState.mockResolvedValue({});
     render(<MMSidePanel />);
 
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/memory-review', { replace: true });
+
     await screen.findByTestId('mm-config-region');
-    const link = screen.getByTestId('mm-open-full-review');
-    expect(link).toBeInTheDocument();
-    expect(link).toHaveTextContent('com_ui_mm_review_open_full_review');
-
-    await userEvent.click(link);
-    expect(mockNavigate).toHaveBeenCalledWith('/memory-review');
-  });
-
-  it('MM-61: renders the "Open full review" link in the disabled state too', async () => {
-    mockMmState.mockRejectedValue(
-      Object.assign(new Error('Not Found'), { response: { status: 404 } }),
-    );
-    render(<MMSidePanel />);
-
-    await screen.findByText('com_ui_mm_review_disabled_title');
-    expect(screen.getByTestId('mm-open-full-review')).toBeInTheDocument();
+    expect(screen.queryByTestId('mm-open-full-review')).not.toBeInTheDocument();
   });
 });

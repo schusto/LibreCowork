@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Spinner } from '@librechat/client';
-import { AlertCircle, ExternalLink } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import ConfigRegion from './ConfigRegion';
 import { useLocalize } from '~/hooks';
 import { mmState } from './api';
@@ -24,9 +24,8 @@ type PanelPhase = 'loading' | 'disabled' | 'ready';
 
 export default function MMSidePanel() {
   const localize = useLocalize();
-  /** MM-61 (UI-12): the routed /memory-review page was orphaned by the MM-59
-   *  move; this is the explicit path from the panel to the full review
-   *  surface (option (a) of the card: smallest change, route untouched). */
+  /** useNavigate stays: the mount-time effect below opens /memory-review in
+   *  the main area when the panel opens (2026-12-14 behavior). */
   const navigate = useNavigate();
 
   const [phase, setPhase] = useState<PanelPhase>('loading');
@@ -58,21 +57,6 @@ export default function MMSidePanel() {
     }
   }, [navigate]);
 
-  /** MM-61: the path to the full review surface, present in every phase so
-   *  the table+detail are reachable even while the module state is unknown
-   *  or disabled. Styled as a quiet text button, theme tokens only. */
-  const openFullReview = (
-    <button
-      type="button"
-      data-testid="mm-open-full-review"
-      className="text-text-secondary hover:text-text-primary flex items-center gap-1.5 self-start p-1 text-xs"
-      onClick={() => navigate('/memory-review')}
-    >
-      <ExternalLink className="size-3.5" aria-hidden="true" />
-      {localize('com_ui_mm_review_open_full_review')}
-    </button>
-  );
-
   if (phase === 'loading') {
     return (
       <div
@@ -82,7 +66,6 @@ export default function MMSidePanel() {
       >
         <Spinner size={24} />
         <span className="sr-only">{localize('com_ui_loading')}</span>
-        {openFullReview}
       </div>
     );
   }
@@ -104,7 +87,6 @@ export default function MMSidePanel() {
           <Button variant="outline" size="sm" className="" onClick={probe}>
             {localize('com_ui_mm_review_retry')}
           </Button>
-          {openFullReview}
         </div>
       </div>
     );
@@ -112,7 +94,6 @@ export default function MMSidePanel() {
 
   return (
     <div data-testid="mm-side-panel" className="flex h-full w-full flex-col overflow-hidden">
-      {openFullReview}
       <ConfigRegion />
     </div>
   );
