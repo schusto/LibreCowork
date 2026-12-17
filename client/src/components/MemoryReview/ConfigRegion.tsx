@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SystemRoles } from 'librechat-data-provider';
-import { Button, Spinner, Switch, TooltipAnchor } from '@librechat/client';
-import { AlertCircle, ChevronDown, ChevronRight, CircleHelp } from 'lucide-react';
+import { Button, Spinner } from '@librechat/client';
+import { AlertCircle } from 'lucide-react';
 import type { TranslationKeys } from '~/hooks/useLocalize';
 import {
   mmPrompts,
@@ -22,6 +22,10 @@ import {
 } from './api';
 import { useLocalize, useAuthContext } from '~/hooks';
 import RebuildSection from './ConfigRegion/RebuildSection';
+import PassToggleCard from './ConfigRegion/PassToggleCard';
+import PromptEditor from './ConfigRegion/PromptEditor';
+import DefaultBlock from './ConfigRegion/DefaultBlock';
+import RevisionHistory from './ConfigRegion/RevisionHistory';
 
 /**
  * Left-hand prompts / configuration region (card MM-40 / UI-4).
@@ -55,6 +59,13 @@ import RebuildSection from './ConfigRegion/RebuildSection';
  * Rebuild (BE-7) is admin-gated client-side via SystemRoles.ADMIN (the
  * server enforces it too): estimate first, explicit "Confirm rebuild"
  * second, then the run summary. Non-admins never see the control.
+ *
+ * MM-134 (step 6): the slot <li> is composition only. The pass toggle
+ * (PassToggleCard), the effective-prompt block (PromptEditor), the
+ * default block (DefaultBlock) and the revision history
+ * (RevisionHistory) are sub-components; this parent keeps ALL state and
+ * orchestration (load, refreshSlot, refreshHistory, save, togglePass,
+ * toggleHistory, prefetchRevisionHistory).
  */
 
 /** The three slots, in display order. */
@@ -79,14 +90,6 @@ const PASS_LABEL_KEY: Record<string, TranslationKeys> = {
   agentImprovement: 'com_ui_mm_review_config_pass_agent_improvement',
   personalLearning: 'com_ui_mm_review_config_pass_personal_learning',
   linkJudge: 'com_ui_mm_review_config_pass_link_judge',
-};
-
-/** Pass key -> i18n help-popup key (MM-49 / UI-5c). */
-const PASS_HELP_KEY: Record<string, TranslationKeys> = {
-  extraction: 'com_ui_mm_review_help_pass_extraction',
-  agentImprovement: 'com_ui_mm_review_help_pass_agent_improvement',
-  personalLearning: 'com_ui_mm_review_help_pass_personal_learning',
-  linkJudge: 'com_ui_mm_review_help_pass_link_judge',
 };
 
 /** Slot -> ingestion pass key (MM-58). Verified against MMPassFlags in
@@ -453,7 +456,8 @@ export default function ConfigRegion() {
         {localize('com_ui_mm_review_prompts_title')}
       </h3>
 
-      {/* ── Prompt slots ── */}
+      {/* ── Prompt slots (MM-134: composition only; all state and
+          orchestration stay in this parent) ── */}
       <ul className="space-y-3">
         {SLOTS.map((slot) => {
           const entry = prompts.find((p) => p.slot === slot);
@@ -502,81 +506,14 @@ export default function ConfigRegion() {
                   "set by admin" badge. Prefs-unavailable renders an explicit
                   note, never a fake toggle. */}
               {passKey && (
-                <div
-                  data-testid={`mm-config-pass-${passKey}`}
-                  data-enabled={String(passPrefs?.user[passKey] === true)}
-                  data-ceiling={String(passPrefs?.ceiling[passKey] === true)}
-                  className="border-border-medium mt-1.5 flex items-center gap-1.5 border-b border-dashed pb-1.5"
-                >
-                  {!passPrefs ? (
-                    <span className="text-text-secondary text-xs">
-                      {localize('com_ui_mm_review_config_passes_unavailable')}
-                    </span>
-                  ) : (
-                    <>
-                      <span className="text-text-primary text-xs">
-                        {localize(PASS_LABEL_KEY[passKey])}
-                      </span>
-                      <TooltipAnchor
-                        description={localize(PASS_HELP_KEY[passKey])}
-                        side="top"
-                        render={
-                          <button
-                            type="button"
-                            className="text-text-secondary hover:text-text-primary rounded p-0.5"
-                            aria-label={localize('com_ui_mm_review_help_aria', {
-                              target: localize(PASS_LABEL_KEY[passKey]),
-                            })}
-                            data-testid={`mm-config-pass-help-${passKey}`}
-                          >
-                            <CircleHelp className="size-3.5" aria-hidden="true" />
-                          </button>
-                        }
-                      />
-                      {passPrefs.ceiling[passKey] !== true && (
-                        <span
-                          data-testid={`mm-config-pass-admin-${passKey}`}
-                          className="text-text-secondary bg-surface-hover rounded px-1.5 py-0.5 text-xs"
-                        >
-                          {localize('com_ui_mm_review_config_pass_admin_set')}
-                        </span>
-                      )}
-                      {passBusy && (
-                        <span
-                          data-testid={`mm-config-pass-saving-${passKey}`}
-                          role="status"
-                          className="text-text-secondary text-xs"
-                        >
-                          {localize('com_ui_mm_review_config_pass_saving')}
-                        </span>
-                      )}
-                      <span className="ml-auto flex items-center gap-1.5">
-                        {/* MM-59: the app-standard Switch (Radix role="switch",
-                            theme tokens bg-surface-inverted / bg-switch-unchecked). */}
-                        <Switch
-                          checked={passPrefs.user[passKey] === true}
-                          onCheckedChange={() => togglePass(passKey)}
-                          disabled={passPrefs.ceiling[passKey] !== true}
-                          aria-label={localize(PASS_LABEL_KEY[passKey])}
-                          data-testid={`mm-config-pass-toggle-${passKey}`}
-                        />
-                        <span
-                          className={
-                            passPrefs.user[passKey] === true
-                              ? 'text-status-success text-xs'
-                              : 'text-text-secondary bg-surface-hover rounded px-1.5 py-0.5 text-xs'
-                          }
-                        >
-                          {localize(
-                            passPrefs.user[passKey] === true
-                              ? 'com_ui_mm_review_config_pass_enabled'
-                              : 'com_ui_mm_review_config_pass_disabled',
-                          )}
-                        </span>
-                      </span>
-                    </>
-                  )}
-                </div>
+                <PassToggleCard
+                  passKey={passKey}
+                  passPrefs={passPrefs}
+                  saving={passBusy}
+                  errorMessage={passErr}
+                  errorPlacement="sibling"
+                  onToggle={() => togglePass(passKey)}
+                />
               )}
               {passErr && (
                 <p
@@ -588,167 +525,29 @@ export default function ConfigRegion() {
                 </p>
               )}
 
-              {/* Current effective prompt (user content: never translated,
-                  never hardcoded). MM-59: when overridable AND an entry
-                  exists the effective text is the EDITOR itself — the same
-                  testid, an in-place textarea seeded from entry.text; a
-                  save appends a new revision server-side. When not
-                  overridable the read-only <pre> rendering is unchanged. */}
-              {/* eslint-disable-next-line no-nested-ternary */}
-              {entry ? (
-                overridable ? (
-                  <textarea
-                    data-testid={`mm-config-effective-${slot}`}
-                    aria-label={localize('com_ui_mm_review_config_edit_inplace_aria', {
-                      slot: slotLabel(slot),
-                    })}
-                    placeholder={localize('com_ui_mm_review_config_edit_inplace_placeholder', {
-                      slot: slotLabel(slot),
-                    })}
-                    className="border-border-medium bg-surface-secondary text-text-primary focus-visible:ring-focus-control mt-2 h-32 w-full rounded-md border p-2 font-mono text-xs focus-visible:ring-2 focus-visible:outline-hidden"
-                    value={draft}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setDrafts((cur) => ({ ...cur, [slot]: value }));
-                      setEditedSlots((cur) => new Set(cur).add(slot));
-                    }}
-                  />
-                ) : (
-                  <pre
-                    data-testid={`mm-config-effective-${slot}`}
-                    className="bg-surface-secondary text-text-primary mt-2 max-h-40 overflow-y-auto rounded p-2 font-mono text-xs whitespace-pre-wrap"
-                  >
-                    {entry.text}
-                  </pre>
-                )
-              ) : (
-                <p
-                  data-testid={`mm-config-effective-missing-${slot}`}
-                  className="text-text-secondary mt-2 text-xs"
-                >
-                  {localize('com_ui_mm_review_config_slot_unavailable')}
-                </p>
-              )}
+              {/* Current effective prompt + Save row (MM-59 in-place editor,
+                  read-only <pre>, or the missing-entry note). */}
+              <PromptEditor
+                slot={slot}
+                entry={entry}
+                draft={draft}
+                busy={busy}
+                overridable={overridable}
+                passKey={passKey}
+                slotLabel={slotLabel(slot)}
+                onChange={(value) => {
+                  setDrafts((cur) => ({ ...cur, [slot]: value }));
+                  setEditedSlots((cur) => new Set(cur).add(slot));
+                }}
+                onSave={() => save(slot)}
+              />
 
               {/* Default text underneath (honesty rule: never fabricated). */}
-              <div className="mt-2">
-                <span className="text-text-secondary text-xs">
-                  {localize('com_ui_mm_review_config_default_label')}
-                </span>
-                {defaultText !== null ? (
-                  <pre
-                    data-testid={`mm-config-default-${slot}`}
-                    className="text-text-secondary border-border-medium mt-1 max-h-32 overflow-y-auto rounded border border-dashed p-2 font-mono text-xs whitespace-pre-wrap"
-                  >
-                    {defaultText}
-                  </pre>
-                ) : (
-                  <p
-                    data-testid={`mm-config-default-unavailable-${slot}`}
-                    className="text-text-secondary mt-1 text-xs"
-                  >
-                    {localize('com_ui_mm_review_config_default_unavailable')}
-                  </p>
-                )}
-              </div>
+              <DefaultBlock slot={slot} defaultText={defaultText} />
 
-              {/* MM-59: the in-place editor IS the only way to change the
-                  active prompt (the old append-only textarea is gone). This
-                  row carries the Save button + the editor help popup. Save
-                  stays disabled while the text is empty or unchanged from
-                  the effective text (no no-op revisions). */}
-              {overridable && entry && (
-                <div className="mt-1 flex items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    disabled={busy || !draft.trim() || draft.trim() === (entry.text ?? '').trim()}
-                    onClick={() => save(slot)}
-                  >
-                    {localize('com_ui_mm_review_config_save')}
-                  </Button>
-                  {/* MM-62 (UI-13): the Save-row (?) carries the no-rebuild
-                      disclosure (NEW key), not the frozen MM-49 pass help the
-                      toggle's (?) already shows. The duplicate is gone. */}
-                  {passKey && (
-                    <TooltipAnchor
-                      description={localize('com_ui_mm_review_config_save_help')}
-                      side="top"
-                      render={
-                        <button
-                          type="button"
-                          className="text-text-secondary hover:text-text-primary rounded p-0.5"
-                          aria-label={localize('com_ui_mm_review_help_aria', {
-                            target: localize(PASS_LABEL_KEY[passKey]),
-                          })}
-                          data-testid={`mm-config-editor-help-${slot}`}
-                        >
-                          <CircleHelp className="size-3.5" aria-hidden="true" />
-                        </button>
-                      }
-                    />
-                  )}
-                </div>
-              )}
-
-              {/* Revision history: collapsible, append-only trail. */}
-              <div className="mt-2">
-                <button
-                  type="button"
-                  data-testid={`mm-config-history-toggle-${slot}`}
-                  className="text-text-secondary flex items-center gap-1 text-xs"
-                  aria-expanded={hist.open}
-                  onClick={() => toggleHistory(slot)}
-                >
-                  {hist.open ? (
-                    <ChevronDown className="size-3" aria-hidden="true" />
-                  ) : (
-                    <ChevronRight className="size-3" aria-hidden="true" />
-                  )}
-                  {localize('com_ui_mm_review_config_history_toggle')}
-                </button>
-                {hist.open && (
-                  <div className="mt-1">
-                    {hist.loading && (
-                      <p
-                        data-testid={`mm-config-history-loading-${slot}`}
-                        className="text-text-secondary text-xs"
-                      >
-                        {localize('com_ui_mm_review_config_history_loading')}
-                      </p>
-                    )}
-                    {hist.error && (
-                      <p
-                        data-testid={`mm-config-history-error-${slot}`}
-                        className="text-text-secondary text-xs"
-                      >
-                        {localize('com_ui_mm_review_config_history_failed')}
-                      </p>
-                    )}
-                    {!hist.loading && !hist.error && hist.history.length === 0 && (
-                      <p
-                        data-testid={`mm-config-history-empty-${slot}`}
-                        className="text-text-secondary text-xs"
-                      >
-                        {localize('com_ui_mm_review_config_history_empty')}
-                      </p>
-                    )}
-                    {hist.history.length > 0 && (
-                      <ul className="space-y-1">
-                        {hist.history.map((rev) => (
-                          <li
-                            key={`${rev.seq}-${rev.validFrom}`}
-                            data-testid={`mm-config-history-entry-${slot}-${rev.seq}`}
-                            className="text-text-secondary text-xs"
-                          >
-                            <span>{rev.validFrom}</span>
-                            {rev.createdBy && <span> · {rev.createdBy}</span>}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-              </div>
+              {/* Revision history: collapsible, append-only trail. Lazy
+                  fetch stays parent-owned via toggleHistory. */}
+              <RevisionHistory slot={slot} hist={hist} onToggle={() => toggleHistory(slot)} />
             </li>
           );
         })}
@@ -759,85 +558,20 @@ export default function ConfigRegion() {
           choice, "set by admin" badge when the ceiling disables it) but in
           its own card: the judge has no prompt-slot card here (the
           'link-judge' prompt is admin-managed server-side). The
-          deterministic linkage stays background: always on, no toggle. */}
-      <div
-        data-testid={`mm-config-pass-${LINK_JUDGE_PASS_KEY}`}
-        data-enabled={String(passPrefs?.user[LINK_JUDGE_PASS_KEY] === true)}
-        data-ceiling={String(passPrefs?.ceiling[LINK_JUDGE_PASS_KEY] === true)}
+          deterministic linkage stays background: always on, no toggle.
+          MM-134: rendered via the shared PassToggleCard (errorPlacement
+          'inside' preserves this card's testid-less error note). */}
+      <PassToggleCard
+        passKey={LINK_JUDGE_PASS_KEY}
+        passPrefs={passPrefs}
+        saving={savingPass === LINK_JUDGE_PASS_KEY}
+        errorMessage={
+          passError && passError.passKey === LINK_JUDGE_PASS_KEY ? passError.message : null
+        }
+        errorPlacement="inside"
+        onToggle={() => togglePass(LINK_JUDGE_PASS_KEY)}
         className="border-border-medium rounded-md border p-2"
-      >
-        {!passPrefs ? (
-          <span className="text-text-secondary text-xs">
-            {localize('com_ui_mm_review_config_passes_unavailable')}
-          </span>
-        ) : (
-          <div className="flex items-center gap-1.5">
-            <span className="text-text-primary text-xs">
-              {localize(PASS_LABEL_KEY[LINK_JUDGE_PASS_KEY])}
-            </span>
-            <TooltipAnchor
-              description={localize(PASS_HELP_KEY[LINK_JUDGE_PASS_KEY])}
-              side="top"
-              render={
-                <button
-                  type="button"
-                  className="text-text-secondary hover:text-text-primary rounded p-0.5"
-                  aria-label={localize('com_ui_mm_review_help_aria', {
-                    target: localize(PASS_LABEL_KEY[LINK_JUDGE_PASS_KEY]),
-                  })}
-                  data-testid={`mm-config-pass-help-${LINK_JUDGE_PASS_KEY}`}
-                >
-                  <CircleHelp className="size-3.5" aria-hidden="true" />
-                </button>
-              }
-            />
-            {passPrefs.ceiling[LINK_JUDGE_PASS_KEY] !== true && (
-              <span
-                data-testid={`mm-config-pass-admin-${LINK_JUDGE_PASS_KEY}`}
-                className="text-text-secondary bg-surface-hover rounded px-1.5 py-0.5 text-xs"
-              >
-                {localize('com_ui_mm_review_config_pass_admin_set')}
-              </span>
-            )}
-            {savingPass === LINK_JUDGE_PASS_KEY && (
-              <span
-                data-testid={`mm-config-pass-saving-${LINK_JUDGE_PASS_KEY}`}
-                role="status"
-                className="text-text-secondary text-xs"
-              >
-                {localize('com_ui_mm_review_config_pass_saving')}
-              </span>
-            )}
-            <span className="ml-auto flex items-center gap-1.5">
-              <Switch
-                checked={passPrefs.user[LINK_JUDGE_PASS_KEY] === true}
-                onCheckedChange={() => togglePass(LINK_JUDGE_PASS_KEY)}
-                disabled={passPrefs.ceiling[LINK_JUDGE_PASS_KEY] !== true}
-                aria-label={localize(PASS_LABEL_KEY[LINK_JUDGE_PASS_KEY])}
-                data-testid={`mm-config-pass-toggle-${LINK_JUDGE_PASS_KEY}`}
-              />
-              <span
-                className={
-                  passPrefs.user[LINK_JUDGE_PASS_KEY] === true
-                    ? 'text-status-success text-xs'
-                    : 'text-text-secondary bg-surface-hover rounded px-1.5 py-0.5 text-xs'
-                }
-              >
-                {localize(
-                  passPrefs.user[LINK_JUDGE_PASS_KEY] === true
-                    ? 'com_ui_mm_review_config_pass_enabled'
-                    : 'com_ui_mm_review_config_pass_disabled',
-                )}
-              </span>
-            </span>
-          </div>
-        )}
-        {passError && passError.passKey === LINK_JUDGE_PASS_KEY && (
-          <p role="alert" className="text-text-secondary mt-1 text-xs">
-            {passError.message}
-          </p>
-        )}
-      </div>
+      />
 
       {saveError && (
         <p data-testid="mm-config-save-error" role="alert" className="text-text-secondary text-xs">
