@@ -115,6 +115,40 @@ const SYNTH_B = 'Synthetic conversation beta: a different discussion about deplo
     },
   );
 
+  // ── 1b. MM-128: transport-level disabled verdict counts in disabledCalls ────
+  await atest(
+    'MM-128: transport-level disabled verdict counted in disabledCalls, not llmCalls',
+    async () => {
+      need();
+      const disabledTransport = {
+        async call() {
+          // The transport itself disables the call (degrade-not-throw shape).
+          return {
+            verdict: { verdict: 'disabled', disabled: true, reason: 'endpoint disabled', proposals: [] },
+          };
+        },
+      };
+      const layer = mm.createModelLayer({
+        tiers: { extractionModel: 'fake-small' },
+        transport: disabledTransport,
+      });
+      const r = await layer.call('extraction', { input: SYNTH_A });
+      assert(r && r.verdict && r.verdict.disabled === true, 'disabled verdict returned');
+      const snap = layer.meter.snapshot();
+      eq(
+        snap.disabledCalls,
+        1,
+        'verdict line counts the transport-level disabled call in disabledCalls',
+      );
+      eq(snap.llmCalls, 0, 'no LLM work happened: llmCalls stays zero');
+      eq(
+        (snap.byPhase.extraction && snap.byPhase.extraction.calls) || 0,
+        0,
+        'disabled transport verdict records no phase call bucket',
+      );
+    },
+  );
+
   // ── 2. Transport injection: right tier, verdict returned ─────────────────────
   await atest(
     'transport injection: transport called with the configured tier; its verdict returned',

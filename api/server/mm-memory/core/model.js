@@ -322,7 +322,16 @@ function createModelLayer(layerOptions = {}) {
 
     const verdict =
       result && typeof result === 'object' && result.verdict ? result.verdict : DISABLED();
-    meter.record(tier, result && result.usage, userId);
+    // MM-128: a transport-returned disabled verdict counts into the SAME
+    // disabledCalls counter as the pre-call disabled paths, never into
+    // llmCalls (no LLM work happened: the transport disabled the call).
+    // The verdict line (meter snapshot -> mm-admin computeVerdict) must not
+    // under-report disabled work.
+    if (verdict && verdict.disabled === true) {
+      meter._counters.disabled();
+    } else {
+      meter.record(tier, result && result.usage, userId);
+    }
     // MM-104 (D8): a disabled verdict produced by the COMBINED tier's retry
     // probe is NOT cached. The retry already spent the one immediate attempt
     // D8 allows; caching the degraded verdict would make the next nightly's
