@@ -7,7 +7,7 @@
   "required": ["id", "action"],
   "properties": {
     "id": { "type": "string", "minLength": 1 },
-    "action": { "type": "string", "enum": ["confirm", "reject", "correct", "refile", "supersede"] },
+    "action": { "type": "string", "enum": ["confirm", "reject", "correct", "refile", "supersede", "forget", "resurrect"] },
     "new_text": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "minLength": 1 },
     "quote": { "type": "string" },

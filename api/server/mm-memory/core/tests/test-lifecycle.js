@@ -106,10 +106,12 @@ const KIND_ENUM = [
   'link',
   'link_reject',
   'fact_reject',
+  'fact_forget', // MM-119
+  'fact_resurrect', // MM-119
   'link_invalidate',
   'status-decision',
 ];
-const LIFECYCLE_ENUM = ['assumption', 'confirmed', 'tombstone', 'superseded'];
+const LIFECYCLE_ENUM = ['assumption', 'confirmed', 'tombstone', 'superseded', 'forgotten']; // MM-119
 const RFC3339 = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.[0-9]+)?([Zz]|[+-]\d{2}:?\d{2})$/;
 const ID_RE = /^[a-f0-9]{6,32}$/;
 
@@ -634,6 +636,98 @@ test('zero-LLM: lifecycle.js dependency closure contains no model/network module
       `network call found in ${f}`,
     );
   }
+});
+
+// ── MM-119: forget (delete a true-but-unwanted fact, no veto) ───────────────
+test('forget: stamps lifecycle forgotten + invalid_at, emits fact_forget audit row', () => {
+  const rows = [assumptionRow()];
+  const out = lc.applyAction(
+    { id: 'aabbccddeeff', action: 'forget', reason: 'irrelevant', date: '2026-12-17' },
+    { rows },
+  );
+  const row = out.rows.find((r) => r.id === 'aabbccddeeff');
+  assertEq(row.lifecycle, 'forgotten', 'row stamped forgotten');
+  assert(RFC3339.test(row.invalid_at), 'invalid_at is RFC 3339');
+  assert(String(row.reason || '').startsWith('forgotten:'), 'reason carries the forget marker');
+  const audit = out.rows.find((r) => r.kind === 'fact_forget');
+  assert(audit, 'a fact_forget audit row is emitted');
+  assertEq(audit.fact_id, 'aabbccddeeff', 'audit row names the forgotten fact');
+  assertValidRows(out.rows, 'forget');
+});
+
+test('forget: carries NO veto — tombstoneNeverResurrects does not block a re-statement', () => {
+  // The defining property of forget vs reject: a forgotten fact must not veto
+  // a similar future finding. The gate only knows tombstones.
+  const forgotten = assumptionRow({ id: 'forg0ten0001', lifecycle: 'forgotten' });
+  const gate = lc.tombstoneNeverResurrects([forgotten], 'the exampleville transit board opens at 06:00');
+  assertEq(gate.blocked, false, 'a forgotten row never blocks a re-statement');
+  // Contrast: a tombstone DOES block.
+  const tomb = assumptionRow({ id: 'tom0stone0001', lifecycle: 'tombstone', invalid_at: '2026-12-05T10:00:00Z' });
+  const gate2 = lc.tombstoneNeverResurrects([tomb], 'the exampleville transit board opens at 06:00');
+  assertEq(gate2.blocked, true, 'a tombstone still blocks (reject keeps its veto)');
+});
+
+test('forget: the row carries the live-view filter key', () => {
+  const rows = [assumptionRow()];
+  const out = lc.applyAction({ id: 'aabbccddeeff', action: 'forget' }, { rows });
+  const row = out.rows.find((r) => r.id === 'aabbccddeeff');
+  assertEq(row.lifecycle, 'forgotten', 'the live-view filter key is set');
+});
+
+// ── MM-119: resurrect (lift a tombstone veto, owner action) ─────────────────
+test('resurrect: lifts the tombstone, restores lifecycle, emits fact_resurrect audit row', () => {
+  const dead = assumptionRow({
+    id: 'deadbeef0001',
+    lifecycle: 'tombstone',
+    invalid_at: '2026-12-05T10:00:00Z',
+    reason: 'wrong line',
+  });
+  const out = lc.applyAction({ id: 'deadbeef0001', action: 'resurrect', date: '2026-12-17' }, { rows: [dead] });
+  const row = out.rows.find((r) => r.id === 'deadbeef0001');
+  assertEq(row.lifecycle, 'assumption', 'an unattested tombstone resurrects to assumption (re-enters review)');
+  assert(row.invalid_at === undefined, 'invalid_at cleared');
+  assert(row.reason === undefined, 'the rejection reason is no longer a live veto');
+  assert(RFC3339.test(row.valid_from), 'a fresh valid_from is stamped');
+  const audit = out.rows.find((r) => r.kind === 'fact_resurrect');
+  assert(audit, 'a fact_resurrect audit row is emitted');
+  assertValidRows(out.rows, 'resurrect');
+});
+
+test('resurrect: an attested tombstone resurrects to confirmed', () => {
+  const dead = assumptionRow({
+    id: 'att0resur0001',
+    lifecycle: 'tombstone',
+    invalid_at: '2026-12-05T10:00:00Z',
+    attested: true,
+    quote: 'the user own words',
+  });
+  const out = lc.applyAction({ id: 'att0resur0001', action: 'resurrect' }, { rows: [dead] });
+  const row = out.rows.find((r) => r.id === 'att0resur0001');
+  assertEq(row.lifecycle, 'confirmed', 'an attested tombstone resurrects to confirmed');
+  assertEq(row.attested, true, 'the attestation survives');
+});
+
+test('resurrect: a non-tombstoned row is refused (nothing to resurrect)', () => {
+  const live = assumptionRow();
+  let threw = false;
+  try {
+    lc.applyAction({ id: 'aabbccddeeff', action: 'resurrect' }, { rows: [live] });
+  } catch (e) {
+    threw = true;
+  }
+  assert(threw, 'resurrect on a live row throws');
+});
+
+test('resurrect: the resurrected row is no longer blocked by its own old veto', () => {
+  const dead = assumptionRow({
+    id: 'deadbeef0002',
+    lifecycle: 'tombstone',
+    invalid_at: '2026-12-05T10:00:00Z',
+  });
+  const out = lc.applyAction({ id: 'deadbeef0002', action: 'resurrect' }, { rows: [dead] });
+  const row = out.rows.find((r) => r.id === 'deadbeef0002');
+  const gate = lc.tombstoneNeverResurrects([row], 'the exampleville transit board opens at 06:00');
+  assertEq(gate.blocked, false, 'the resurrected row no longer vetoes its own statement');
 });
 
 // ── Report ──────────────────────────────────────────────────────────────────

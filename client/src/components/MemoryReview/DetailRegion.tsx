@@ -86,6 +86,9 @@ interface DetailData {
 /** Per-card inline UI state (reject confirmation, correction text, refile). */
 interface CardUi {
   confirmingReject?: boolean;
+  /** MM-119: forget confirm state (two-step, the reject pattern: forget is
+   *  destructive — the fact leaves the live store). */
+  confirmingForget?: boolean;
   rejectReason?: string;
   correcting?: boolean;
   newText?: string;
@@ -396,7 +399,7 @@ export default function DetailRegion({
   };
 
   /** MM-54: 'move' joins the resolve vocabulary for per-row decisions. */
-  type ResolveDecision = 'confirm' | 'reject' | 'correct' | 'refile' | 'move';
+  type ResolveDecision = 'confirm' | 'reject' | 'correct' | 'refile' | 'move' | 'forget' | 'resurrect';
 
   const act = (
     a: MMAssumption,
@@ -712,7 +715,53 @@ export default function DetailRegion({
                     >
                       {localize('com_ui_mm_review_detail_refile')}
                     </Button>
+                    {/* MM-119: Forget — a true-but-unwanted fact leaves the
+                        live store. Two-step (destructive), like reject. */}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className=""
+                      disabled={busy}
+                      data-testid={`mm-forget-${key}`}
+                      onClick={() => patchUi(key, { confirmingForget: !cardUi.confirmingForget })}
+                    >
+                      {localize('com_ui_mm_review_assumption_forget')}
+                    </Button>
                   </div>
+
+                  {/* forget: confirmation step first (the fact leaves the
+                      live store; a similar future finding may be suggested
+                      again — that is the point). */}
+                  {cardUi.confirmingForget && (
+                    <div
+                      data-testid={`mm-forget-confirm-${key}`}
+                      className="border-border-medium bg-surface-secondary mt-2 rounded-md border p-2"
+                    >
+                      <p className="text-text-primary text-xs">
+                        {localize('com_ui_mm_review_detail_forget_confirm')}
+                      </p>
+                      <div className="mt-1 flex gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={busy}
+                          data-testid={`mm-forget-final-${key}`}
+                          onClick={() => act(a, 'forget')}
+                        >
+                          {localize('com_ui_mm_review_detail_forget_yes')}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          data-testid={`mm-forget-cancel-${key}`}
+                          onClick={() => patchUi(key, { confirmingForget: false })}
+                        >
+                          {localize('com_ui_mm_review_detail_forget_no')}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* reject: confirmation step first (tombstone consequence) */}
                   {cardUi.confirmingReject && (
@@ -1299,6 +1348,177 @@ export default function DetailRegion({
                                 className="mt-1"
                                 disabled={busy || !(rowUi.refileSubject ?? '').trim()}
                                 data-testid={`mm-row-move-submit-${r.id}`}
+                                onClick={() =>
+                                  actRow(r, 'move', {
+                                    title: (rowUi.refileSubject ?? '').trim(),
+                                    ...(rowUi.refileNote?.trim()
+                                      ? { reason: rowUi.refileNote.trim() }
+                                      : {}),
+                                  })
+                                }
+                              >
+                                {localize('com_ui_mm_review_detail_row_move_label')}
+                              </Button>
+                            </div>
+                          )}
+                        </>
+                      )}
+
+                      {/* MM-119: tombstone review. Users make mistakes; a
+                          rejected-on-false-grounds fact must be recoverable.
+                          Tombstoned rows get Resurrect, Correct, Refile and
+                          Forget. Resurrect lifts the row's own veto (owner
+                          action); Correct/Refile already work on tombstones
+                          server-side; Forget deletes the tombstone. */}
+                      {tombstone && (
+                        <>
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className=""
+                              disabled={busy}
+                              data-testid={`mm-row-resurrect-${r.id}`}
+                              onClick={() => actRow(r, 'resurrect')}
+                            >
+                              {localize('com_ui_mm_review_detail_row_resurrect')}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className=""
+                              disabled={busy}
+                              data-testid={`mm-row-correct-${r.id}`}
+                              onClick={() =>
+                                patchUi(key, {
+                                  correcting: !rowUi.correcting,
+                                  newText: rowUi.correcting ? rowUi.newText : rowText,
+                                })
+                              }
+                            >
+                              {localize('com_ui_mm_review_assumption_correct')}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className=""
+                              disabled={busy}
+                              data-testid={`mm-row-refile-${r.id}`}
+                              onClick={() =>
+                                patchUi(key, {
+                                  refileOpen: !rowUi.refileOpen,
+                                  refileListOpen: !rowUi.refileOpen,
+                                  refileHighlight: !rowUi.refileOpen ? 0 : -1,
+                                })
+                              }
+                            >
+                              {localize('com_ui_mm_review_detail_row_move_label')}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className=""
+                              disabled={busy}
+                              data-testid={`mm-row-forget-${r.id}`}
+                              onClick={() =>
+                                patchUi(key, { confirmingForget: !rowUi.confirmingForget })
+                              }
+                            >
+                              {localize('com_ui_mm_review_assumption_forget')}
+                            </Button>
+                          </div>
+
+                          {/* forget the tombstone: two-step (destructive). */}
+                          {rowUi.confirmingForget && (
+                            <div
+                              data-testid={`mm-row-forget-confirm-${r.id}`}
+                              className="border-border-medium bg-surface-secondary mt-1 rounded-md border p-2"
+                            >
+                              <p className="text-text-primary text-xs">
+                                {localize('com_ui_mm_review_detail_forget_confirm')}
+                              </p>
+                              <div className="mt-1 flex gap-1.5">
+                                <Button
+                                  size="sm"
+                                  variant="destructive"
+                                  disabled={busy}
+                                  data-testid={`mm-row-forget-final-${r.id}`}
+                                  onClick={() => actRow(r, 'forget')}
+                                >
+                                  {localize('com_ui_mm_review_detail_forget_yes')}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={busy}
+                                  data-testid={`mm-row-forget-cancel-${r.id}`}
+                                  onClick={() => patchUi(key, { confirmingForget: false })}
+                                >
+                                  {localize('com_ui_mm_review_detail_forget_no')}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* correct a tombstone: inline editor (the server
+                              attests the replacement when the row carries a
+                              verbatim quote, otherwise it lands unverified). */}
+                          {rowUi.correcting && (
+                            <div
+                              data-testid={`mm-row-correct-editor-${r.id}`}
+                              className="border-border-medium bg-surface-secondary mt-1 rounded-md border p-2"
+                            >
+                              <label className="text-text-primary block text-xs font-medium">
+                                {localize('com_ui_mm_review_detail_correct_label')}
+                              </label>
+                              <textarea
+                                className="border-border-medium bg-surface-primary mt-1 h-16 w-full rounded-md border p-1.5 text-xs"
+                                placeholder={localize(
+                                  'com_ui_mm_review_assumption_correct_placeholder',
+                                )}
+                                value={rowUi.newText ?? ''}
+                                onChange={(e) => patchUi(key, { newText: e.target.value })}
+                              />
+                              <Button
+                                size="sm"
+                                className="mt-1"
+                                disabled={busy || !(rowUi.newText ?? '').trim()}
+                                data-testid={`mm-row-correct-apply-${r.id}`}
+                                onClick={() =>
+                                  actRow(r, 'correct', {
+                                    new_text: (rowUi.newText ?? '').trim(),
+                                    ...(r.quote ? { quote: r.quote } : {}),
+                                  })
+                                }
+                              >
+                                {localize('com_ui_mm_review_assumption_apply_correction')}
+                              </Button>
+                            </div>
+                          )}
+
+                          {/* refile a tombstone: panel reusing the refile
+                              suggestion machinery. */}
+                          {rowUi.refileOpen && (
+                            <div
+                              data-testid={`mm-row-refile-panel-${r.id}`}
+                              className="border-border-medium bg-surface-secondary mt-1 rounded-md border p-2"
+                            >
+                              <label className="text-text-primary block text-xs font-medium">
+                                {localize('com_ui_mm_review_detail_row_move_label')}
+                              </label>
+                              <input
+                                className="bg-surface-primary text-text-primary border-border-medium mt-1 h-7 w-full rounded-md border px-1.5 text-xs"
+                                placeholder={localize(
+                                  'com_ui_mm_review_detail_refile_subject_placeholder',
+                                )}
+                                value={rowUi.refileSubject ?? ''}
+                                onChange={(e) => patchUi(key, { refileSubject: e.target.value })}
+                              />
+                              <Button
+                                size="sm"
+                                className="mt-1"
+                                disabled={busy || !(rowUi.refileSubject ?? '').trim()}
+                                data-testid={`mm-row-refile-submit-${r.id}`}
                                 onClick={() =>
                                   actRow(r, 'move', {
                                     title: (rowUi.refileSubject ?? '').trim(),

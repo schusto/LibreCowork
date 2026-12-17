@@ -272,7 +272,7 @@ const MM_RESOLVE_ASSUMPTION_SCHEMA = {
     },
     decision: {
       type: 'string',
-      enum: ['confirm', 'reject', 'correct', 'refile', 'move'],
+      enum: ['confirm', 'reject', 'correct', 'refile', 'move', 'forget', 'resurrect'],
       description: 'What the user decided.',
     },
     title: {
@@ -614,8 +614,10 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
     {
       name: 'resolve_assumption',
       description:
-        'Decide an assumption or act on one ledger row: confirm|reject|correct|refile|move. ' +
-        'confirm fans out only for identical statements; the others target exactly the row named by id.',
+        'Decide an assumption or act on one ledger row: confirm|reject|correct|refile|move|forget|resurrect. ' +
+        'confirm fans out only for identical statements; the others target exactly the row named by id. ' +
+        'forget deletes a true-but-unwanted fact (no veto; a similar future finding may be suggested again). ' +
+        'resurrect lifts a tombstone veto (owner action on their own row).',
       inputSchema: MM_RESOLVE_ASSUMPTION_SCHEMA,
       handler: mmResolveAssumption,
     },

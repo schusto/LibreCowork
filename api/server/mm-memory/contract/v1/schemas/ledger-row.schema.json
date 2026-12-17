@@ -34,7 +34,8 @@
         "assumption",
         "confirmed",
         "tombstone",
-        "superseded"
+        "superseded",
+        "forgotten"
       ]
     },
     "scope": {
@@ -213,6 +214,8 @@
             "link",
             "link_reject",
             "fact_reject",
+        "fact_forget",
+        "fact_resurrect",
             "link_invalidate",
             "status-decision",
             "alias",

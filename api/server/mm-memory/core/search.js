@@ -388,6 +388,11 @@ async function hybridSearch(request, deps = {}) {
     const doc = documents[f.id];
     if (!doc) continue; // engine returned an id we cannot project: skip
     if (!passesFilters(doc, req.filters)) continue;
+    // MM-119: a forgotten row is deleted from the live view. The product
+    // layer excludes forgotten rows when building the documents map; this is
+    // the contract-boundary backstop so a forgotten fact can never surface as
+    // a hit regardless of what the caller injects.
+    if (doc.lifecycle === 'forgotten') continue;
     const isSuperseded = doc.lifecycle === 'superseded';
     if (isSuperseded && !includeSuperseded) {
       const winner = winnerOf(f.id);

@@ -162,7 +162,9 @@ function createMcpTools(opts) {
     const recurrence = new Map(); // lesson text -> distinct conv ids
     for (const row of rows) {
       if (row.kind !== undefined || !row.entity) continue; // bookkeeping only
-      if (row.lifecycle === 'tombstone') continue;
+      // MM-119: a forgotten row is deleted from the live view (no veto, no
+      // search presence). Tombstones stay excluded too (they are retired).
+      if (row.lifecycle === 'tombstone' || row.lifecycle === 'forgotten') continue;
       const doc = rowToDoc(row);
       const canon = aliasCanon.has(doc.slug) ? aliasCanon.get(doc.slug) : doc.slug;
       doc.slug = canon;
@@ -197,7 +199,9 @@ function createMcpTools(opts) {
       if (p.scope) doc.scope = p.scope;
       if (!doc.type && p.type) doc.type = p.type;
       if (!doc.applies_when && p.subject) doc.applies_when = p.subject;
-      const facts = (p.facts || []).filter((f) => f.lifecycle !== 'tombstone');
+      const facts = (p.facts || []).filter(
+        (f) => f.lifecycle !== 'tombstone' && f.lifecycle !== 'forgotten',
+      );
       if (facts.length && !doc.summary) doc.summary = facts.map((f) => f.text).join(' ');
       documents[canonP] = doc;
       for (const l of p.see_also || []) {
@@ -419,9 +423,11 @@ function createMcpTools(opts) {
     requireUserId(a.userId, 'resolve_assumption');
     const idOrSlug = requireString(a.id || a.slug, 'id', 'resolve_assumption');
     const decision = a.decision;
-    if (!['confirm', 'reject', 'correct', 'refile', 'move'].includes(decision)) {
+    // MM-119: forget (delete a true-but-unwanted fact, no veto) and resurrect
+    // (lift a tombstone's veto) join the decision vocabulary.
+    if (!['confirm', 'reject', 'correct', 'refile', 'move', 'forget', 'resurrect'].includes(decision)) {
       throw new Error(
-        `resolve_assumption: decision must be one of confirm|reject|correct|refile|move (got ${JSON.stringify(decision)})`,
+        `resolve_assumption: decision must be one of confirm|reject|correct|refile|move|forget|resurrect (got ${JSON.stringify(decision)})`,
       );
     }
     // MM-54 (UI-8b): move is refile + slug relocation. It targets exactly the
@@ -460,15 +466,25 @@ function createMcpTools(opts) {
     // Ledger state for the action: the target plus every live row sharing its
     // statement (recurrence rows ride the same decision) and the tombstones
     // (the core's resurrection gate needs them in state).
+    // MM-119: forget and resurrect are PER-ROW actions (doctrine: per-row
+    // actions touch exactly the targeted row). The state is the target row
+    // alone plus the tombstones (resurrect needs isTombstone to see the row;
+    // forget stamps the target). Recurrence siblings do NOT ride forget or
+    // resurrect: the owner is deciding about THIS row, not the statement.
+    const perRow = decision === 'forget' || decision === 'resurrect';
     const statementKey = String(target.lesson || '').toLowerCase();
-    const siblings = all.filter(
-      (r) =>
-        r.kind === undefined &&
-        String(r.lesson || '').toLowerCase() === statementKey &&
-        r.lifecycle !== 'tombstone',
-    );
+    const siblings = perRow
+      ? [target]
+      : all.filter(
+          (r) =>
+            r.kind === undefined &&
+            String(r.lesson || '').toLowerCase() === statementKey &&
+            r.lifecycle !== 'tombstone',
+        );
     const tombstones = all.filter((r) => r.kind === undefined && r.lifecycle === 'tombstone');
-    const stateRows = [...siblings, ...tombstones];
+    const stateRows = perRow
+      ? [target, ...tombstones.filter((t) => t.id !== target.id)]
+      : [...siblings, ...tombstones];
 
     // seenIn per row: the DISTINCT conversations that carry the statement —
     // recurrence is what the two-source rule counts, so every sibling row
@@ -661,7 +677,10 @@ function createMcpTools(opts) {
     // m3 fix: filter at the query when the slug is known (republish always knows it).
     const rows = await store.listRows(userId, { entitySlug: slug });
     const scoped = rows.filter((r) => r.kind === undefined && r.entity && r.entity.slug === slug);
-    const live = scoped.filter((r) => r.lifecycle !== 'tombstone');
+    // MM-119: 'forgotten' rows are deleted from the live view: excluded from
+    // both live facts and the tombstone list (a forget is not a rejection;
+    // the row must not reappear as a tombstone fact).
+    const live = scoped.filter((r) => r.lifecycle !== 'tombstone' && r.lifecycle !== 'forgotten');
     const dead = scoped.filter((r) => r.lifecycle === 'tombstone');
     const existing = await store.getPage(userId, { slug });
     if (!scoped.length && !existing) return null; // nothing to publish
@@ -960,7 +979,7 @@ const RESOLVE_ASSUMPTION_INPUT_SCHEMA = {
     },
     decision: {
       type: 'string',
-      enum: ['confirm', 'reject', 'correct', 'refile', 'move'],
+      enum: ['confirm', 'reject', 'correct', 'refile', 'move', 'forget', 'resurrect'],
       description: 'What the user decided.',
     },
     title: {

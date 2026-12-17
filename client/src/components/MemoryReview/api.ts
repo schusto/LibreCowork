@@ -320,7 +320,7 @@ export const mmRebuildRun = (): Promise<MMRebuildSummary> =>
 export const mmResolve = (body: {
   id?: string;
   slug?: string;
-  decision: 'confirm' | 'reject' | 'correct' | 'refile' | 'move';
+  decision: 'confirm' | 'reject' | 'correct' | 'refile' | 'move' | 'forget' | 'resurrect';
   /** decision=refile: the target subject (MM-42 / BE-4). Required for refile.
    *  decision=move (MM-54): the target page name. Required for move. */
   title?: string;

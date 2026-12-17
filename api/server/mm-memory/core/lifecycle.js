@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const DEFAULT_CONFIG = Object.freeze({
   idLength: 12, // hex chars of derived ids (contract allows 6-32)
   moveMarker: 'moved to:', // relocation marker on tombstone reasons (narrow match)
+  forgetMarker: 'forgotten:', // MM-119: audit marker on a forgotten row's reason
 });
 
 function loadConfig() {
@@ -324,6 +325,84 @@ function doRefile(action, state, cfg) {
   return { rows: rows.concat([moved]), decision: { refiled: row.id, to: target } };
 }
 
+// ── MM-119: forget and resurrect ────────────────────────────────────────────
+//
+// FORGET: a fact can be factually correct but unwanted or irrelevant. Reject
+// is too strong (it stamps an eternal veto). Forget is a delete operation:
+// the row is stamped lifecycle 'forgotten' and excluded from every live view
+// (search, review, projections). NO veto: a similar finding in a future
+// conversation may be suggested again — that is the point. The ledger is
+// append-only for AUDIT, so the row is never physically deleted; the
+// 'forgotten' stamp + a fact_forget audit row are the deletion record.
+// Erik's ruling 2026-12-17: "Basically this is a delete operation. Reject is
+// too strong. ... Since they are deleted a similar find in a future
+// conversation might be suggested again."
+function doForget(action, state, cfg) {
+  const rows = (state.rows || []).map(clone);
+  const row = findTargetRow(rows, action.id);
+  const date = dateOr(action, new Date().toISOString().slice(0, 10));
+  row.lifecycle = 'forgotten';
+  row.invalid_at = nowRfc3339();
+  row.reason = `${cfg.forgetMarker} ${action.reason || 'owner forget'}`.trim();
+  // Audit row (contract §5.1 pattern): the decision is recorded, the fact is
+  // not retained as a live row. fact_forget carries NO veto semantics.
+  const appended = [
+    {
+      id: digest(['fact_forget', row.id, date], cfg),
+      kind: 'fact_forget',
+      fact_id: row.id,
+      slug: (row.entity && row.entity.slug) || '',
+      date,
+      ...(action.reason ? { reason: action.reason } : {}),
+    },
+  ];
+  return {
+    rows: rows.concat(appended),
+    edges: appended,
+    decision: { forgotten: row.id },
+  };
+}
+
+// RESURRECT: tombstone review. Users make mistakes; something rejected on
+// false grounds must be recoverable. The row's own veto is lifted: the
+// tombstone stamp is removed, invalid_at cleared, and the lifecycle restored
+// (confirmed when the row was attested, else assumption — it re-enters review
+// as an unconfirmed statement the owner can confirm). A fact_resurrect audit
+// row records the decision. This is an OWNER action on a specific row, not a
+// re-offer: tombstoneNeverResurrects gates algorithmic re-statements, never
+// the owner's explicit decision on their own tombstone.
+function doResurrect(action, state, cfg) {
+  const rows = (state.rows || []).map(clone);
+  const row = findTargetRow(rows, action.id);
+  if (!isTombstone(row))
+    throw new Error(
+      `lifecycle: resurrect on non-tombstoned row ${action.id} refused (nothing to resurrect)`,
+    );
+  const date = dateOr(action, new Date().toISOString().slice(0, 10));
+  const wasAttested = row.attested === true;
+  delete row.invalid_at;
+  // The rejection reason is no longer a live veto; keep the audit trail in
+  // the resurrect row instead.
+  delete row.reason;
+  row.lifecycle = wasAttested ? 'confirmed' : 'assumption';
+  row.valid_from = nowRfc3339();
+  const appended = [
+    {
+      id: digest(['fact_resurrect', row.id, date], cfg),
+      kind: 'fact_resurrect',
+      fact_id: row.id,
+      slug: (row.entity && row.entity.slug) || '',
+      date,
+      ...(wasAttested ? { attested: true } : {}),
+    },
+  ];
+  return {
+    rows: rows.concat(appended),
+    edges: appended,
+    decision: { resurrected: row.id, attested: wasAttested },
+  };
+}
+
 function doSupersede(action, state, cfg) {
   if (!action.new_text || !action.title) {
     throw new Error('lifecycle: supersede requires new_text and title (contract §5.5)');
@@ -391,6 +470,8 @@ const ACTIONS = {
   correct: doCorrect,
   refile: doRefile,
   supersede: doSupersede,
+  forget: doForget, // MM-119
+  resurrect: doResurrect, // MM-119
 };
 
 /**
@@ -417,6 +498,8 @@ module.exports = {
   attestationCheck,
   tombstoneNeverResurrects,
   supersedeKeepsBoth,
+  doForget, // MM-119
+  doResurrect, // MM-119
   // id derivation (contract §4.2 tuples), exported for products that need to
   // pre-derive ids before calling applyAction:
   ids: { lessonId, scopeId, supersedeEdgeId, factRejectId, saltedId },

@@ -89,9 +89,11 @@ by id, so a replayed batch is a no-op.
 
 `valid_from` / `invalid_at` are RFC 3339 timestamps (date-time). `date` fields on bookkeeping
 rows are ISO calendar dates (`YYYY-MM-DD`). **Tombstones use `invalid_at`; deletion never
-exists.** A rejected statement is retired by stamping `invalid_at`; the row and the page
-survive. An absent `invalid_at` means "still valid"; an open end is never backfilled with
-"today".
+exists — EXCEPT `forget` (MM-119).** A rejected statement is retired by stamping `invalid_at`;
+the row and the page survive. A forgotten statement is stamped `lifecycle: "forgotten"` +
+`invalid_at` and leaves the live view entirely (no veto; re-suggestion allowed); the ledger
+row is never physically deleted (append-only audit), the lifecycle stamp is the deletion.
+An absent `invalid_at` means "still valid"; an open end is never backfilled with "today".
 
 ### 4.4 Provenance
 
@@ -165,6 +167,8 @@ implementation):
 | `link` | `a`, `b`, `an`, `bn`, `why`, `date` | page pair approved by the pair check |
 | `link_reject` | `a`, `b`, `date` | pair checked and refused (negative cache) |
 | `fact_reject` | `fact_id`, `slug`, `date`, `reason` | one fact rejected |
+| `fact_forget` | `fact_id`, `slug`, `date`, `reason?` | one fact forgotten (no veto; MM-119) |
+| `fact_resurrect` | `fact_id`, `slug`, `date`, `attested?` | one tombstone lifted (MM-119) |
 | `link_invalidate` | `a`, `b`, `date`, `fact_id` | a fact on one endpoint invalidated the link |
 | `status-decision` | `slug`, `from`, `to`, `date`, `source` | additive audit event for lifecycle decisions |
 | `alias` | `old`, `new` (slugs), `date`, `why?` | subject-cluster merge: slug `old` is read as slug `new` |
@@ -272,7 +276,7 @@ ranking never drops assumptions, only weights them down.
 | Field | Type | Req | Notes |
 |---|---|---|---|
 | `id` | string | yes | target entry id (or a distinctive text fragment; resolution is product-side) |
-| `action` | string enum | yes | `confirm` \| `reject` \| `correct` \| `refile` \| `supersede` |
+| `action` | string enum | yes | `confirm` \| `reject` \| `correct` \| `refile` \| `supersede` \| `forget` \| `resurrect` |
 | `new_text` | string | conditional | required for `correct` (the user's own wording) and `supersede` (the replacing statement) |
 | `title` | string | conditional | required for `supersede` (winner page name) and `refile` (target subject) |
 | `quote` | string | no | verbatim quote of the user saying it |
@@ -290,6 +294,18 @@ Semantics (normative):
 - `refile`: fact is true but on the wrong subject; moved WITHOUT the rejection veto.
 - `supersede`: new statement replaces the old page's currency; old page keeps every fact,
   gains `lifecycle: "superseded"` + a typed edge; both pages survive.
+- `forget` (MM-119): a fact that is factually correct but unwanted or irrelevant. The row
+  is stamped `lifecycle: "forgotten"` + `invalid_at` and a `fact_forget` audit row is
+  appended. **NO veto**: a similar finding in a future conversation MAY be suggested again
+  (this is the defining difference from `reject`). Forgotten rows are excluded from search,
+  review and every projection. The ledger stays append-only for audit; the live view is the
+  row's lifecycle.
+- `resurrect` (MM-119): tombstone review. Users make mistakes; a rejected-on-false-grounds
+  fact must be recoverable. The row's own veto is lifted: the tombstone stamp is removed,
+  `invalid_at` cleared, lifecycle restored (`confirmed` when the row was attested, else
+  `assumption` — it re-enters review), and a `fact_resurrect` audit row is appended. This is
+  an OWNER action on a specific row, never an algorithmic re-offer: `tombstoneNeverResurrects`
+  gates re-statements, not the owner's decision on their own tombstone.
 
 ### 5.6 IngestionBatch (`schemas/ingestion-batch.schema.json`)
 

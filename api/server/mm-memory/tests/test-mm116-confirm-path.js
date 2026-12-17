@@ -347,6 +347,110 @@ test('case 5: a CONFIRMED row is NOT an assumption (semantic gate holds)', async
   ok(!found, 'a confirmed row is not returned as an assumption');
 });
 
+test('case 6: FORGET removes a true-but-unwanted fact from the live view (no veto)', async () => {
+  // MM-119: forget is a delete operation. The row is stamped 'forgotten',
+  // excluded from search and projections, and carries NO veto: a similar
+  // future finding may be suggested again.
+  await s.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000d1',
+      lesson: 'Example Person forgets this fact.',
+      conv: 'conv-mm116-forget',
+    }),
+  );
+  const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
+  const tools = createResolveTools({ store: s, libDb: () => db });
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000d1',
+    decision: 'forget',
+    reason: 'irrelevant',
+  });
+  eq(res.outcome.forgotten, 'aaaaaa0000d1', 'the outcome names the forgotten row');
+  const row = await s.getRow(USER_A, { id: 'aaaaaa0000d1' });
+  eq(row.lifecycle, 'forgotten', 'the row is stamped forgotten');
+  // A fact_forget audit row exists.
+  const audit = (await s.listRows(USER_A, {})).find((r) => r.kind === 'fact_forget');
+  ok(audit, 'a fact_forget audit row was appended');
+  // The forgotten row is NOT an assumption anymore.
+  const list = await tools.list_assumptions({ userId: USER_A, limit: 200 });
+  const stillAssumption = list.assumptions.find((a) => a.id === 'aaaaaa0000d1');
+  ok(!stillAssumption, 'a forgotten row is not returned as an assumption');
+  // NO veto: the resurrection gate does not block a re-statement of it.
+  const lc = require(path.join(MM_DIR, 'core', 'lifecycle.js'));
+  const gate = lc.tombstoneNeverResurrects([row], 'Example Person forgets this fact.');
+  eq(gate.blocked, false, 'a forgotten row never vetoes a future re-statement');
+});
+
+test('case 7: RESURRECT lifts a tombstone veto (owner action)', async () => {
+  // MM-119: a rejected-on-false-grounds fact must be recoverable. Resurrect
+  // is an owner action on their own row: the tombstone stamp is removed, the
+  // lifecycle restored, and the row's own veto lifted.
+  await s.appendRow(
+    USER_A,
+    assumptionRow({
+      id: 'aaaaaa0000e1',
+      lesson: 'Example Person was rejected on false grounds.',
+      conv: 'conv-mm116-res',
+      lifecycle: 'tombstone',
+      invalid_at: '2026-12-16T10:00:00Z',
+      reason: 'wrong line',
+    }),
+  );
+  const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
+  const tools = createResolveTools({ store: s, libDb: () => db });
+  const res = await tools.resolve_assumption({
+    userId: USER_A,
+    id: 'aaaaaa0000e1',
+    decision: 'resurrect',
+  });
+  eq(res.outcome.resurrected, 'aaaaaa0000e1', 'the outcome names the resurrected row');
+  const row = await s.getRow(USER_A, { id: 'aaaaaa0000e1' });
+  eq(row.lifecycle, 'assumption', 'the tombstone is lifted back to assumption (re-enters review)');
+  ok(row.invalid_at === undefined, 'invalid_at cleared');
+  // A fact_resurrect audit row exists.
+  const audit = (await s.listRows(USER_A, {})).find((r) => r.kind === 'fact_resurrect');
+  ok(audit, 'a fact_resurrect audit row was appended');
+  // The resurrected row is no longer blocked by its own old veto.
+  const lc = require(path.join(MM_DIR, 'core', 'lifecycle.js'));
+  const gate = lc.tombstoneNeverResurrects([row], 'Example Person was rejected on false grounds.');
+  eq(gate.blocked, false, 'the resurrected row no longer vetoes its own statement');
+});
+
+test('case 8: a FORGOTTEN row never surfaces in search (contract backstop)', async () => {
+  // MM-119: the search core must never surface a forgotten row even if the
+  // product layer accidentally injects it. Defense in depth.
+  const { hybridSearch } = require(path.join(MM_DIR, 'core', 'search.js'));
+  const documents = {
+    'forgotten-doc': {
+      slug: 'forgotten-page',
+      name: 'Forgotten Page',
+      summary: 'a forgotten fact',
+      lifecycle: 'forgotten',
+    },
+    'live-doc': {
+      slug: 'live-page',
+      name: 'Live Page',
+      summary: 'a live fact',
+      lifecycle: 'assumption',
+    },
+  };
+  const out = await hybridSearch(
+    { query: 'fact', limit: 10 },
+    {
+      documents,
+      keywordSearch: async () => [
+        { id: 'forgotten-doc', score: 1 },
+        { id: 'live-doc', score: 0.5 },
+      ],
+    },
+  );
+  const slugs = (out.hits || []).map((h) => h.slug);
+  ok(!slugs.includes('forgotten-page'), 'a forgotten row is never a search hit');
+  ok(slugs.includes('live-page'), 'the live row still surfaces');
+});
+
 test('teardown: drop mm_mm116_eval and assert the db list is unchanged', async () => {
   await db.dropDatabase();
   await s.close();
