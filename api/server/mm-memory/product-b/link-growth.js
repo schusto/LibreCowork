@@ -73,6 +73,13 @@
 //      summary.slugs from this pass and calls republishPageSeeAlso. The pass
 //      reports every touched slug in summary.slugs (contract unchanged).
 //
+//   MM-137 (parity fix, work-graph.js:2023): the old relinkAllEntities skips
+//      pages whose lifecycle is "superseded" during candidate generation.
+//      MM ports the skip at the row level: a slug whose ledger rows are ALL
+//      superseded (no live row left) proposes no new pairs and is excluded
+//      from the candidate universe; a page with ANY live row still does.
+//      Reported honestly in summary.link.supersededSkipped.
+//
 // Writes go through store.appendRow — the same append-only ledger discipline
 // as ingest-loop (contract v1 validated at the store boundary).
 
@@ -332,6 +339,9 @@ function createLinkGrowth({
         rejected: 0, // decided pairs the judge refused (link_reject rows)
         judgeSkipped: 0, // candidates the judge could not decide (disabled / no injection)
         semanticCandidates: 0, // pairs from the semantic leg (post threshold)
+        // MM-137: slugs excluded from candidate generation because every
+        // ledger row on the slug is superseded (work-graph.js:2023 parity).
+        supersededSkipped: 0,
         degraded: null,
       },
       // MM-110: touched-slug derivation. Every slug named by a row appended
@@ -355,6 +365,25 @@ function createLinkGrowth({
     ]);
     const lessonRows = allRows.filter(
       (r) => r && r.kind === undefined && r.entity && r.entity.slug && r.conv && r.lesson,
+    );
+    // MM-137 (parity fix, port of work-graph.js:2023): the old relink scan
+    // skips pages with lifecycle === "superseded". MM's equivalent: a slug
+    // whose ledger rows are ALL superseded (no live row left) has nothing
+    // to propose links FROM, so it leaves the candidate universe entirely;
+    // a slug with ANY live row still participates (the card's acceptance:
+    // "a page whose live rows are all superseded proposes no new pairs; a
+    // page with any live row still does"). Row-level because the pass builds
+    // signatures from rows and pages; a superseded page whose rows were
+    // superseded away is exactly the dead-statement page the old scan skipped.
+    const liveSlugSet = new Set(
+      allRows
+        .filter((r) => r && r.kind === undefined && r.lifecycle !== 'superseded' && r.entity && r.entity.slug)
+        .map((r) => r.entity.slug),
+    );
+    const supersededSlugs = new Set(
+      [...new Set(allRows.filter((r) => r && r.kind === undefined && r.entity && r.entity.slug).map((r) => r.entity.slug))].filter(
+        (s) => !liveSlugSet.has(s),
+      ),
     );
     const existingIds = new Set(allRows.map((r) => r && r.id).filter(Boolean));
     // MM-112: verdict memory (linkKnowledge port). Decided pairs are NEVER
@@ -441,7 +470,11 @@ function createLinkGrowth({
       );
     }
 
-    const slugs = [...sigBySlug.keys()].sort();
+    // MM-137: the candidate universe. Slugs whose rows are all superseded
+    // leave the universe (the old scan's page skip, work-graph.js:2023);
+    // the count is reported, never silent.
+    const slugs = [...sigBySlug.keys()].filter((s) => !supersededSlugs.has(s)).sort();
+    summary.link.supersededSkipped = [...sigBySlug.keys()].filter((s) => supersededSlugs.has(s)).length;
     // MM-108: document frequency per token over the signature corpus. A
     // token is NOISY when it occurs in more than noiseT * slugCount slugs:
     // boilerplate vocabulary that survives in nearly every signature. The

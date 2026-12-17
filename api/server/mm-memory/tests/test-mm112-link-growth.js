@@ -348,6 +348,57 @@ async function main() {
     eq(layer.calls.length, 1, 'the 2-rare-token pair reached the judge');
   });
 
+  // ── 2c. MM-137: SUPERSEDED-PAGE SKIP (work-graph.js:2023 parity) ─────────
+
+  test('2c: a slug whose rows are ALL superseded proposes no new pairs', async () => {
+    // Hub + spoke share 2 rare tokens (quokka/mangosteen): without the skip
+    // the pair would reach the judge. The hub's rows are ALL superseded:
+    // the slug leaves the candidate universe entirely.
+    const rows = hubSpokeFixture('iotahub', ['iotaspoke']);
+    for (const r of rows) if (r.entity.slug === 'iotahub') r.lifecycle = 'superseded';
+    const userId = await freshUser(rows);
+    const layer = stubModelLayer(() => '{"follow": true, "why": "same root cause in another situation"}');
+    const g = linkGrowth.createLinkGrowth({
+      store,
+      modelLayer: layer,
+      promptStore,
+      semanticLeg: null,
+      noiseThreshold: 1.0,
+    });
+    const out = await g.runPass({ userId });
+    eq(layer.calls.length, 0, 'the all-superseded slug proposes nothing: zero judge calls');
+    eq(out.link.supersededSkipped, 1, 'the skip is reported honestly (one slug excluded)');
+    eq(out.link.proposed, 0, 'zero candidates proposed');
+  });
+
+  test('2d: a page with ANY live row still collects (mixed page)', async () => {
+    // Same fixture, but the hub keeps ONE live row: the pair still reaches
+    // the judge (the card's acceptance: "a page with any live row still does").
+    // hubSpokeFixture gives the hub exactly ONE row; the fixture adds a
+    // second live row on the hub slug so the page is MIXED (one superseded,
+    // one live) while the spoke stays untouched.
+    const rows = hubSpokeFixture('iotamix', ['iotamixspoke']);
+    const hubRows = rows.filter((r) => r.entity.slug === 'iotamix');
+    eq(hubRows.length, 1, 'fixture sanity: the hub starts with one row');
+    hubRows[0].lifecycle = 'superseded';
+    rows.push(
+      lessonRow('iotamix-second-row', 'iotamix', 'Hub Page', ['quokka', 'mangosteen', 'hubonly2']),
+    );
+    const userId = await freshUser(rows);
+    const layer = stubModelLayer(() => '{"follow": true, "why": "same root cause in another situation"}');
+    const g = linkGrowth.createLinkGrowth({
+      store,
+      modelLayer: layer,
+      promptStore,
+      semanticLeg: null,
+      noiseThreshold: 1.0,
+    });
+    const out = await g.runPass({ userId });
+    eq(layer.calls.length, 1, 'the mixed page still reaches the judge');
+    eq(out.link.supersededSkipped, 0, 'no slug excluded (the hub has a live row)');
+    eq(out.link.appended, 1, 'the pair is decided normally');
+  });
+
   // ── 3. JUDGE-AS-DEFAULT ───────────────────────────────────────────────────
 
   test('3a: judgeEnabled default true => undecided candidate pair produces a call and a verdict row', async () => {
