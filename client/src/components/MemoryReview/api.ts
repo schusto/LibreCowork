@@ -393,10 +393,15 @@ export interface MMCostOverviewResponse {
       lastRun?: {
         ts: string;
         userId: string | null;
+        /** MM-139 (additive): the last nightly run's meter.llmCalls. */
+        calls?: number;
         inputTokens: number;
         outputTokens: number;
       };
       projected?: {
+        /** MM-139 (additive): projected calls per day (last run x cadence),
+         *  derived exactly like the token per-day fields. */
+        callsPerDay?: number;
         inputTokensPerDay: number;
         outputTokensPerDay: number;
         money?: { perDay: number; perMonth30: number };

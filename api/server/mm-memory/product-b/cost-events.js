@@ -240,9 +240,14 @@ function createCostAggregator({ store, prices } = {}) {
 /**
  * nightlyProjection(nightlyEvents, { intervalHours, prices }) ->
  *   { data: 'last-run', basis, cadenceHours, runsPerDay, lastRun: { ts, userId,
- *     inputTokens, outputTokens }, projected: { inputTokensPerDay,
- *     outputTokensPerDay, money?: { perDay, perMonth30 } } }
+ *     calls, inputTokens, outputTokens }, projected: { callsPerDay,
+ *     inputTokensPerDay, outputTokensPerDay, money?: { perDay, perMonth30 } } }
  *   | { data: 'no-data', reason }
+ *
+ * MM-139 (additive): lastRun.calls is the last run's meter.llmCalls; projected
+ * .callsPerDay is derived EXACTLY like the token per-day fields (last run x
+ * runsPerDay), so callsPerDay is the projected per-day call count, not the
+ * per-run count (lastRun.calls is that).
  *
  * Empty history => 'no-data' with NO projected number (honest absence, never
  * zero-as-fact). Cadence default 24h when intervalHours is not finite/positive
@@ -269,10 +274,16 @@ function nightlyProjection(nightlyEvents, { intervalHours, prices } = {}) {
     lastRun: {
       ts: last.ts instanceof Date ? last.ts.toISOString() : String(last.ts),
       userId: last.userId || null,
+      // MM-139 (additive): the run's own model-call count, straight from the
+      // snapshot meter (same llmCalls the byMonth bucket counts).
+      calls: last.meter.llmCalls || 0,
       inputTokens,
       outputTokens,
     },
     projected: {
+      // MM-139 (additive): per-day call count, derived exactly like the token
+      // per-day fields below (last run x runsPerDay).
+      callsPerDay: (last.meter.llmCalls || 0) * runsPerDay,
       inputTokensPerDay: inputTokens * runsPerDay,
       outputTokensPerDay: outputTokens * runsPerDay,
     },

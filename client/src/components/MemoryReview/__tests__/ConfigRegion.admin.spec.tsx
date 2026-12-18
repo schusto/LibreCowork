@@ -77,13 +77,21 @@ jest.mock('@librechat/client', () => ({
 }));
 jest.mock('~/hooks', () => ({
   /** Interpolating localize (AssumptionsQueue.spec pattern) so the
-   *  summary/cost assertions can check real numbers, not just keys. */
-  useLocalize: () => (key: string, options?: Record<string, unknown>) => {
-    let out = key;
-    for (const [k, v] of Object.entries(options ?? {})) {
-      out = out.split('{' + '{' + k + '}' + '}').join(String(v));
-    }
-    return out;
+   *  summary/cost assertions can check real numbers, not just keys.
+   *  MM-139: the template is resolved from the raw en translation file
+   *  FIRST (translation.json is plain data; jest reads it directly), so
+   *  placeholder-free keys render their real English text and the headline
+   *  assertions can check the exact rendered strings. Keys missing from the
+   *  file fall back to the bare key. */
+  useLocalize: () => {
+    const en = jest.requireActual('~/locales/en/translation.json') as Record<string, string>;
+    return (key: string, options?: Record<string, unknown>) => {
+      let out = typeof en[key] === 'string' ? en[key] : key;
+      for (const [k, v] of Object.entries(options ?? {})) {
+        out = out.split('{' + '{' + k + '}' + '}').join(String(v));
+      }
+      return out;
+    };
   },
   useAuthContext: () => {
     const role = (globalThis as { __mmAuthRole?: string }).__mmAuthRole;
@@ -209,10 +217,12 @@ const costOverviewResponse = (): LooseRecord => ({
       lastRun: {
         ts: '2026-12-18T02:00:00.000Z',
         userId: 'u1',
+        calls: 14, // MM-139: the run's meter.llmCalls
         inputTokens: 8000,
         outputTokens: 2000,
       },
       projected: {
+        callsPerDay: 14, // MM-139: last run x runsPerDay (1 here)
         inputTokensPerDay: 8000,
         outputTokensPerDay: 2000,
         money: { perDay: 0.5, perMonth30: 15 },
@@ -264,18 +274,15 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
     const admin = await screen.findByTestId('mm-config-admin');
-    expect(within(admin).getByText('com_ui_mm_review_config_admin_title')).toBeInTheDocument();
-    expect(
-      within(admin).getByText('com_ui_mm_review_config_admin_run_ingestion'),
-    ).toBeInTheDocument();
+    expect(within(admin).getByText('Admin ops')).toBeInTheDocument();
+    expect(within(admin).getByText('Run ingestion')).toBeInTheDocument();
     await waitFor(() => expect(mockMmCostOverview).toHaveBeenCalledTimes(1));
   });
 
   it('run ingestion: loading state during the run, then the per-phase summary', async () => {
-    // NOTE: the mocked localize interpolates {{key}} placeholders; the raw
-    // i18n keys (com_ui_mm_review_config_admin_*) carry no placeholders, so
-    // numeric assertions below check the per-phase ROWS and the block
-    // presence, not the interpolated counter values.
+    // NOTE: the mocked localize interpolates {{key}} placeholders against
+    // the raw en strings (MM-139), so the rendered text is the real English
+    // with real counter values.
     setRole('ADMIN');
     let resolveRun: (v: unknown) => void = () => {};
     mockMmIngestRun.mockReturnValue(
@@ -286,36 +293,43 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
 
-    await userEvent.click(screen.getByText('com_ui_mm_review_config_admin_run_ingestion'));
+    await userEvent.click(screen.getByText('Run ingestion'));
     await waitFor(() => expect(mockMmIngestRun).toHaveBeenCalledTimes(1));
     // Loading state while the synchronous run is in flight.
     expect(screen.getByTestId('mm-config-admin-ingest-running')).toBeInTheDocument();
     // The button is gone while running (no double trigger).
-    expect(
-      screen.queryByText('com_ui_mm_review_config_admin_run_ingestion'),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Run ingestion')).not.toBeInTheDocument();
 
     resolveRun(ingestRunResponse());
 
     const summary = await screen.findByTestId('mm-config-admin-ingest-summary');
-    // Per-phase activity: every phase key renders its own row.
-    for (const phase of ['extraction', 'moment', 'baseline', 'distill', 'personal']) {
-      expect(
-        within(summary).getByText(`com_ui_mm_review_config_admin_phase_${phase}`),
-      ).toBeInTheDocument();
+    // Per-phase activity: every phase renders its own row with the
+    // fixture's real counter values (fixture: extraction 6/4800/1200,
+    // moment 2/1600/400, baseline 1/800/200, distill 2/1600/400,
+    // personal 1/800/200).
+    // Raw numbers: the phase rows interpolate the bucket values WITHOUT
+    // the component's fmt() helper (only the cost block formats).
+    const phaseRows: Array<[string, string]> = [
+      ['extraction', 'extraction — 6 calls · 4800 input tokens · 1200 output tokens'],
+      ['moment', 'moment — 2 calls · 1600 input tokens · 400 output tokens'],
+      // count=1 pluralizes to "1 calls" under the mock (no i18next
+      // plurals); the real app renders "1 call".
+      ['baseline', 'baseline — 1 calls · 800 input tokens · 200 output tokens'],
+      ['distill', 'distill — 2 calls · 1600 input tokens · 400 output tokens'],
+      ['personal', 'personal — 1 calls · 800 input tokens · 200 output tokens'],
+    ];
+    for (const [phase, row] of phaseRows) {
+      expect(within(summary).getByText(row)).toBeInTheDocument();
     }
-    // Meter counters: the llmCalls / disabledCalls rows render (the mocked
-    // localize returns the bare key, so the values are not in the DOM).
-    expect(
-      within(summary).getByText('com_ui_mm_review_config_admin_llm_calls'),
-    ).toBeInTheDocument();
-    expect(
-      within(summary).getByText('com_ui_mm_review_config_admin_disabled_calls'),
-    ).toBeInTheDocument();
+    // Meter counters: the llmCalls / disabledCalls rows with their values.
+    expect(within(summary).getByText('LLM calls: 12')).toBeInTheDocument();
+    expect(within(summary).getByText('Disabled calls: 2')).toBeInTheDocument();
     // linkGrowth / aliasMerge / republished blocks.
-    expect(summary).toHaveTextContent('com_ui_mm_review_config_admin_link_growth');
-    expect(summary).toHaveTextContent('com_ui_mm_review_config_admin_alias_merge');
-    expect(summary).toHaveTextContent('com_ui_mm_review_config_admin_republished');
+    expect(summary).toHaveTextContent('Link growth');
+    expect(summary).toHaveTextContent('u1 — 2 co-occurrence rows · 1 judged links');
+    expect(summary).toHaveTextContent('Alias merge');
+    expect(summary).toHaveTextContent('Republished pages');
+    expect(summary).toHaveTextContent('1 republished · 0 failed');
   });
 
   it('run ingestion failure shows an error, never a summary', async () => {
@@ -324,47 +338,115 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-region');
 
-    await userEvent.click(screen.getByText('com_ui_mm_review_config_admin_run_ingestion'));
+    await userEvent.click(screen.getByText('Run ingestion'));
     const err = await screen.findByTestId('mm-config-admin-ingest-error');
     expect(err).toHaveTextContent('store down');
     expect(screen.queryByTestId('mm-config-admin-ingest-summary')).not.toBeInTheDocument();
     // The run button returns after the failure.
-    expect(screen.getByText('com_ui_mm_review_config_admin_run_ingestion')).toBeInTheDocument();
+    expect(screen.getByText('Run ingestion')).toBeInTheDocument();
   });
 
-  it('cost overview renders actual spend by pass/user/month plus both projections', async () => {
+  it('cost overview headline: cadence-labelled nightly + rebuild lines with the projected calls and tokens', async () => {
     setRole('ADMIN');
     render(<ConfigRegion />);
     const cost = await screen.findByTestId('mm-config-admin-cost');
     await waitFor(() =>
       expect(
-        within(cost).queryByText('com_ui_mm_review_config_admin_cost_loading'),
+        within(cost).queryByText('Loading cost overview…'),
+      ).not.toBeInTheDocument(),
+    );
+    const headline = within(cost).getByTestId('mm-config-admin-cost-headline');
+
+    // The ~/hooks mock interpolates {{key}} placeholders against the RAW
+    // en key strings, so the rendered headline carries the real i18n
+    // values with real numbers (fmt = toLocaleString('en-US')).
+    // Nightly line: cadence clause (server cadenceHours=24) + tokens-first
+    // figures with the projected calls.
+    expect(headline).toHaveTextContent(
+      'per scheduled ingestion run (every 24h): ~14 model calls · ~8,000 input + ~2,000 output tokens',
+    );
+    // Prices ARE configured: the headline money figures carry the cost and
+    // the operator statement is NOT shown.
+    expect(headline).toHaveTextContent('projected 0.5000 per night · 15.00 per 30 days');
+    // Rebuild line: one-time cadence folded in + projected calls + money.
+    expect(headline).toHaveTextContent('one-time, per full rebuild: ~20 projected model calls');
+    expect(headline).toHaveTextContent('projected rebuild spend: 2.5000');
+    expect(
+      within(headline).queryByTestId('mm-config-admin-cost-tokens-note'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('cost overview: per-user drill-down and meter details are collapsed by default', async () => {
+    setRole('ADMIN');
+    render(<ConfigRegion />);
+    const cost = await screen.findByTestId('mm-config-admin-cost');
+    await waitFor(() =>
+      expect(
+        within(cost).queryByText('Loading cost overview…'),
       ).not.toBeInTheDocument(),
     );
 
-    // Actual buckets: pass keys and the month bucket render.
-    expect(within(cost).getByText('extraction')).toBeInTheDocument();
-    expect(within(cost).getByText('distill')).toBeInTheDocument();
-    expect(within(cost).getByText('u1')).toBeInTheDocument();
-    expect(within(cost).getByText('2026-12')).toBeInTheDocument();
-    // Money is shown when prices are configured.
-    expect(cost).toHaveTextContent('com_ui_mm_review_config_admin_money_total');
-    // Both projections render.
+    // Both sections render their toggles, collapsed: the bucket internals
+    // (pass keys, month bucket, runs line, money total) are NOT in the DOM.
+    const perUser = within(cost).getByTestId('mm-config-admin-cost-per-user');
+    const details = within(cost).getByTestId('mm-config-admin-cost-details');
     expect(
-      within(cost).getByText('com_ui_mm_review_config_admin_cost_projected_nightly'),
-    ).toBeInTheDocument();
+      within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle'),
+    ).toHaveAttribute('aria-expanded', 'false');
     expect(
-      within(cost).getByText('com_ui_mm_review_config_admin_cost_projected_rebuild'),
-    ).toBeInTheDocument();
-    // MM-139: both projection blocks carry a cadence header stating WHEN the
-    // cost occurs (nightly = per scheduled run; rebuild = one-time).
+      within(details).getByTestId('mm-config-admin-cost-details-toggle'),
+    ).toHaveAttribute('aria-expanded', 'false');
+    expect(within(cost).queryByText('extraction')).not.toBeInTheDocument();
+    expect(within(cost).queryByText('2026-12')).not.toBeInTheDocument();
     expect(
-      within(cost).getByText('com_ui_mm_review_config_admin_cost_nightly_cadence'),
-    ).toBeInTheDocument();
+      within(cost).queryByText('Persisted run snapshots: 4'),
+    ).not.toBeInTheDocument();
     expect(
-      within(cost).getByText('com_ui_mm_review_config_admin_cost_rebuild_cadence'),
+      within(cost).queryByText(/Actual spend \(priced tiers\)/),
+    ).not.toBeInTheDocument();
+    expect(
+      within(details).getByText('Show meter details'),
     ).toBeInTheDocument();
-    expect(cost).toHaveTextContent('com_ui_mm_review_config_admin_cost_runs');
+
+    // Per-user toggle reveals the user row with its numbers (fmt: 11,200).
+    await userEvent.click(
+      within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle'),
+    );
+    expect(
+      within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle'),
+    ).toHaveAttribute('aria-expanded', 'true');
+    // The mock interpolates against the raw en values, so the row renders
+    // with real numbers (fmt: 11,200 / 2,800).
+    expect(perUser).toHaveTextContent('u1 — 14 calls · 11,200 input · 2,800 output tokens');
+  });
+
+  it('cost overview: meter details toggle reveals runs line, buckets and money total', async () => {
+    setRole('ADMIN');
+    render(<ConfigRegion />);
+    const cost = await screen.findByTestId('mm-config-admin-cost');
+    await waitFor(() =>
+      expect(
+        within(cost).queryByText('Loading cost overview…'),
+      ).not.toBeInTheDocument(),
+    );
+    const details = within(cost).getByTestId('mm-config-admin-cost-details');
+
+    await userEvent.click(
+      within(details).getByTestId('mm-config-admin-cost-details-toggle'),
+    );
+    expect(
+      within(details).getByTestId('mm-config-admin-cost-details-toggle'),
+    ).toHaveAttribute('aria-expanded', 'true');
+    // The label flips to Hide.
+    expect(within(details).getByText('Hide meter details')).toBeInTheDocument();
+    // The moved internals render: runs line, pass + month buckets, money.
+    expect(
+      within(details).getByText('Persisted run snapshots: 4'),
+    ).toBeInTheDocument();
+    expect(within(details).getByText('extraction')).toBeInTheDocument();
+    expect(within(details).getByText('distill')).toBeInTheDocument();
+    expect(within(details).getByText('2026-12')).toBeInTheDocument();
+    expect(details).toHaveTextContent('Actual spend (priced tiers): 1.2340');
   });
 
   it('cost overview without prices shows tokens only (no fabricated money)', async () => {
@@ -382,12 +464,17 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     const cost = await screen.findByTestId('mm-config-admin-cost');
     await waitFor(() =>
       expect(
-        within(cost).queryByText('com_ui_mm_review_config_admin_cost_loading'),
+        within(cost).queryByText('Loading cost overview…'),
       ).not.toBeInTheDocument(),
     );
-    expect(cost).toHaveTextContent('extraction');
-    expect(cost).toHaveTextContent('com_ui_mm_review_config_admin_tokens_only');
-    expect(cost).not.toHaveTextContent('com_ui_mm_review_config_admin_money_total');
+    // The operator statement renders in the headline (tokens-only honesty:
+    // no price was computed, so none is shown). The money total lives in the
+    // collapsed meter details; absent from the DOM entirely.
+    const headline = within(cost).getByTestId('mm-config-admin-cost-headline');
+    expect(
+      within(headline).getByTestId('mm-config-admin-cost-tokens-note'),
+    ).toHaveTextContent("Tokens shown; multiply by your provider's rates for the price.");
+    expect(cost).not.toHaveTextContent('Actual spend (priced tiers)');
   });
 
   it('cost overview no-data nightly projection renders the reason, not a zero', async () => {
@@ -402,7 +489,7 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     const cost = await screen.findByTestId('mm-config-admin-cost');
     await waitFor(() =>
       expect(
-        within(cost).queryByText('com_ui_mm_review_config_admin_cost_loading'),
+        within(cost).queryByText('Loading cost overview…'),
       ).not.toBeInTheDocument(),
     );
     expect(cost).toHaveTextContent('no persisted nightly run snapshots yet');
