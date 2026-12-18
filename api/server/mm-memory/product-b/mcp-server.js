@@ -370,34 +370,39 @@ function slugifyInline(name) {
 }
 
 function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
-  // MM-68 (BE-14): the semantic leg is constructed from the same
-  // memory.mm.embeddings config shape as the route, but the MCP server has
-  // no librechat.yaml, so the config arrives via env:
-  //   MM_EMBEDDINGS_ENABLED=true   (the toggle; DEFAULT OFF)
-  //   MM_EMBED_URL / EMBED_URL     (the OpenAI-style endpoint)
-  //   MM_EMBED_MODEL               (the embedding model)
+  // MM-68 (BE-14) / COW-91: the semantic leg is constructed from the same
+  // memory.mm.embeddings config shape as the route. COW-91 unified the
+  // source: the yaml memory.mm.embeddings block (librechat.yaml, or
+  // MM_MEMORY_YAML) wins; MM_EMBEDDINGS_ENABLED / MM_EMBED_MODEL are a
+  // deprecated env fallback honored only when the yaml block is absent;
+  // neither => default OFF (enabled: false).
   // semanticLegFactory (optional 4th argument) lets tests inject a leg (or
-  // force the degraded null) instead of env construction. Any construction
-  // failure degrades to keyword-only: null leg, no throw.
+  // force the degraded null) instead of yaml/env construction. Any
+  // construction failure degrades to keyword-only: null leg, no throw.
   let semanticLeg = null;
   try {
     if (typeof semanticLegFactory === 'function') {
       semanticLeg = semanticLegFactory(store) || null;
     } else {
-      const appConfig = {
-        memory: {
-          mm: {
-            embeddings: {
-              enabled: process.env.MM_EMBEDDINGS_ENABLED === 'true',
-              ...(process.env.MM_EMBED_MODEL ? { model: process.env.MM_EMBED_MODEL } : {}),
-            },
-          },
-        },
-      };
-      // store.db() builds the handle lazily (no connection yet); the driver
-      // connects on first operation, so an unreachable Mongo surfaces inside
-      // createSemanticLeg's try/catch and degrades, never throws.
-      semanticLeg = createSemanticLeg({ db: store.db(), appConfig });
+      // COW-91: yaml memory.mm.embeddings wins; env is a deprecated fallback
+      // (yaml-config.js). Source 'none' => today's default-off appConfig.
+      const { resolveEmbeddingsConfigFromYaml } = require('./yaml-config');
+      const resolved = resolveEmbeddingsConfigFromYaml();
+      if (resolved.source === 'env' && resolved.deprecationWarning) {
+        process.stderr.write(`[mm-memory-mcp] ${resolved.deprecationWarning}\n`);
+      }
+      if (resolved.source !== 'none' && resolved.config) {
+        process.stderr.write(
+          `[mm-memory-mcp] embeddings config source: ${resolved.source === 'yaml' ? 'yaml' : 'env (deprecated)'}\n`,
+        );
+        semanticLeg = createSemanticLeg({ db: store.db(), appConfig: resolved.config });
+      } else {
+        const appConfig = { memory: { mm: { embeddings: { enabled: false } } } };
+        // store.db() builds the handle lazily (no connection yet); the driver
+        // connects on first operation, so an unreachable Mongo surfaces inside
+        // createSemanticLeg's try/catch and degrades, never throws.
+        semanticLeg = createSemanticLeg({ db: store.db(), appConfig });
+      }
     }
   } catch (e) {
     process.stderr.write(
@@ -408,8 +413,8 @@ function buildTools(store, userIdResolver, convDbFactory, semanticLegFactory) {
   if (semanticLeg) {
     process.stderr.write('[mm-memory-mcp] semantic search leg enabled (embeddings on)\n');
   }
-  // MM-68 follow-up (2026-12-15): the MCP server reads config from env
-  // (no librechat.yaml). MM_SEARCH_LEG_WEIGHTS is a JSON {semantic,keyword}
+  // MM-68 follow-up (2026-12-15), wording updated by COW-91: leg weights
+  // still arrive via env. MM_SEARCH_LEG_WEIGHTS is a JSON {semantic,keyword}
   // object; absent => the env/default equal weights apply (the default policy).
   let searchConfig;
   try {

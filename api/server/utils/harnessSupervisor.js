@@ -211,8 +211,9 @@
  *   EMBED_URL — still used by embedQuery for the topic-shift centroid; the
  *   retrieval legs no longer touch Qdrant (COW-90): proactive injection is
  *   served by the MM memory module (product-b store + hybrid search), with
- *   the semantic leg configured via MM_EMBEDDINGS_ENABLED / MM_EMBED_MODEL /
- *   MM_EMBED_URL (same env contract as mm-memory/product-b/mcp-server.js).
+ *   the semantic leg configured via the yaml memory.mm.embeddings block,
+ *   with MM_EMBEDDINGS_ENABLED / MM_EMBED_MODEL as the deprecated env
+ *   fallback (COW-91; same resolution as mm-memory/product-b/mcp-server.js).
  */
 
 const axios = require('axios');
@@ -589,18 +590,22 @@ function getMmSearchTools() {
     }
     const dbName = process.env.MM_DB_NAME || 'mm_memory';
     const store = createStore({ connectionString: conn, dbName });
-    // Semantic-leg config shape mirrors mcp-server.js buildTools(): env-based
-    // (no librechat.yaml here), DEFAULT OFF, degrades to keyword-only.
-    const appConfig = {
-      memory: {
-        mm: {
-          embeddings: {
-            enabled: process.env.MM_EMBEDDINGS_ENABLED === 'true',
-            ...(process.env.MM_EMBED_MODEL ? { model: process.env.MM_EMBED_MODEL } : {}),
-          },
-        },
-      },
-    };
+    // COW-91: shared yaml-config resolution (same as mcp-server.js buildTools):
+    // yaml memory.mm.embeddings wins; MM_EMBEDDINGS_ENABLED / MM_EMBED_MODEL
+    // are a deprecated env fallback; neither => default OFF, keyword-only.
+    // The singleton cache below means the yaml is read at most once per process.
+    const { resolveEmbeddingsConfigFromYaml } = require('../mm-memory/product-b/yaml-config');
+    const resolved = resolveEmbeddingsConfigFromYaml();
+    if (resolved.source === 'env' && resolved.deprecationWarning) {
+      logger.warn(`[harnessSupervisor] ${resolved.deprecationWarning}`);
+    }
+    if (resolved.source !== 'none' && resolved.config) {
+      logger.info(`[harnessSupervisor] MM embeddings config source: ${resolved.source}`);
+    }
+    const appConfig =
+      resolved.source !== 'none' && resolved.config
+        ? resolved.config
+        : { memory: { mm: { embeddings: { enabled: false } } } };
     const semanticLeg = createSemanticLeg({ db: store.db(), appConfig });
     const tools = createMcpTools({
       store,
