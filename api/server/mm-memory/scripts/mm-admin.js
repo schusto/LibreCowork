@@ -427,12 +427,19 @@ async function skillCandidates(opts = {}) {
       // Knob source: memory.mm.skillPromotion (yaml; snippets live in the
       // MM-131 evidence comment; the yaml itself is Erik's and not edited
       // here). Absent knobs fall back to the proven reference defaults.
+      // outDir: the yaml knob wins over the module default (Erik ruling
+      // 2026-12-18: the nightly outDir is configurable in the yaml).
       knobs: (cfg.mm && cfg.mm.skillPromotion) || undefined,
     });
+    const spCfg = (cfg.mm && cfg.mm.skillPromotion) || {};
     const summary = await promotion.runPass({
       userId: flags.user,
       ...(flags.dryRun === true ? { dryRun: true } : {}),
-      ...(typeof flags.out === 'string' && flags.out ? { outDir: flags.out } : {}),
+      ...(typeof flags.out === 'string' && flags.out
+        ? { outDir: flags.out }
+        : typeof spCfg.outDir === 'string' && spCfg.outDir
+          ? { outDir: spCfg.outDir }
+          : {}),
     });
     console.log(JSON.stringify(summary, null, 2));
     printVerdict(summary);

@@ -362,6 +362,37 @@ function createIngestionLoop({
     return createAliasMerge({ store });
   };
 
+  // MM-131 follow-up (Erik ruling 2026-12-18): the skill-promotion pass runs
+  // at the END of the nightly session, after the growth passes and the
+  // republish. Toggle: memory.mm.skillPromotion.enabled, DEFAULT OFF — same
+  // discipline as linkGrowth/aliasMerge: an un-attended new writer must not
+  // silently change runs. A failure NEVER fails the ingestion run: it is
+  // recorded in summary.skillPromotion and swallowed (Erik ruling: the
+  // nightly ingestion result is unaffected; drafts are a review artifact).
+  const skillPromotionPass = (passes && passes.skillPromotionPass) || null;
+  const skillPromotionEnabled = () => {
+    if (passes && typeof passes.skillPromotion === 'boolean') return passes.skillPromotion;
+    const sp = mmCfg.skillPromotion;
+    if (sp && typeof sp === 'object' && !Array.isArray(sp)) return sp.enabled === true;
+    return false;
+  };
+  const ensureSkillPromotion = () => {
+    if (skillPromotionPass) return skillPromotionPass;
+    const { createSkillPromotion } = require('./skill-promotion.js');
+    const sp = (mmCfg.skillPromotion && typeof mmCfg.skillPromotion === 'object')
+      ? mmCfg.skillPromotion
+      : {};
+    return createSkillPromotion({
+      store,
+      modelLayer,
+      promptStore,
+      // The whole block rides as knobs: enabled + outDir are read by the
+      // nightly block below; the maturity bars (minSources,
+      // minRetrospective, minSourcesDelta) are consumed by the pass itself.
+      knobs: sp,
+    });
+  };
+
   // MM-48: per-user pass preferences. `passPrefs` is optional; without it
   // the loop behaves exactly as before (config ceiling only). With it, the
   // effective state (ceiling AND user pref) is resolved per user at the top
@@ -1236,6 +1267,50 @@ function createIngestionLoop({
       // implementation shared with runLinkPassOnly); the call site keeps
       // the same gate and the same summary shape.
       await republishTouchedSlugs(summary, users);
+    }
+
+    // MM-131 follow-up (Erik ruling 2026-12-18): the skill-promotion pass
+    // runs at the END of the nightly session — after the growth passes and
+    // the surgical republish, before the meter snapshot. Per-user (the pass
+    // is strictly per-user), drafts to the yaml outDir, checkpoints in
+    // mm_skill_promotion_state. A failure never fails the run: recorded in
+    // summary.skillPromotion and swallowed (Erik ruling).
+    if (users.length && skillPromotionEnabled()) {
+      summary.skillPromotion = [];
+      for (const uid of [...new Set(users)]) {
+        try {
+          const sp = await ensureSkillPromotion();
+          const spCfg = (mmCfg.skillPromotion && typeof mmCfg.skillPromotion === 'object')
+            ? mmCfg.skillPromotion
+            : {};
+          const r = await sp.runPass({
+            userId: uid,
+            ...(typeof spCfg.outDir === 'string' && spCfg.outDir ? { outDir: spCfg.outDir } : {}),
+          });
+          // The full draft text rides in r.candidates[].text (the mm-admin
+          // retrieval path); the nightly summary carries the counts plus the
+          // draft paths, so a nightly log stays readable.
+          summary.skillPromotion.push({
+            userId: uid,
+            drafted: r.drafted,
+            declined: r.declined,
+            invalid: r.invalid,
+            errors: r.errors,
+            outDir: r.outDir,
+            degraded: r.degraded || null,
+            drafts: (r.candidates || [])
+              .filter((c) => c.outcome === 'drafted')
+              .map((c) => ({ slug: c.slug, draftPath: c.draftPath })),
+          });
+        } catch (e) {
+          summary.skillPromotion.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (users.length) {
+      summary.skillPromotion = {
+        enabled: false,
+        reason: 'pass-disabled (default off; enable via memory.mm.skillPromotion.enabled)',
+      };
     }
 
     if (modelLayer && modelLayer.meter) summary.meter = modelLayer.meter.snapshot();
