@@ -222,6 +222,16 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
       id: 'aaaaaa0000a2',
       lesson: 'Example Person owns a blue bicycle.',
       conv: 'conv-2026-0002',
+      // MM-141: its own subject so the unquoted-row omission test stays a
+      // single-row group (subject grouping would otherwise fold it into the
+      // standups group, whose first carrier carries a quote).
+      entity: {
+        name: 'example-person-bicycle',
+        type: 'person',
+        slug: 'example-person-bicycle',
+        scope: 'person',
+        subject: 'Example Person Bicycle',
+      },
     }),
   );
   await s.appendRow(
@@ -250,7 +260,9 @@ test('ledger row WITH a quote: the assumptions payload carries it verbatim', asy
 test('ledger row WITHOUT a quote: field omitted cleanly (absent, never null, never fabricated)', async () => {
   const res = await callAssumptions({}, { id: 'user-a' });
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
-  const bare = res.body.assumptions.find((a) => a.text === 'Example Person owns a blue bicycle.');
+  const bare = res.body.assumptions.find((a) =>
+    (a.ids || [a.id]).includes('aaaaaa0000a2'),
+  );
   ok(bare, 'the unquoted assumption is present');
   ok(!('quote' in bare), `quote omitted entirely, not null: ${JSON.stringify(bare)}`);
 });
@@ -258,9 +270,11 @@ test('ledger row WITHOUT a quote: field omitted cleanly (absent, never null, nev
 test('payload shape otherwise unchanged: existing fields intact, recurrence grouping intact', async () => {
   const res = await callAssumptions({}, { id: 'user-a' });
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}`);
-  eq(res.body.total, 2, 'two distinct statements (recurrence grouped)');
+  // MM-141: two subject groups (standups recurrence folded into one; the
+  // bicycle row on its own subject).
+  eq(res.body.total, 2, 'two subject groups (recurrence folded by subject)');
   const entry = res.body.assumptions.find(
-    (a) => a.text === 'Example Person prefers morning standups.',
+    (a) => (a.ids || [a.id]).includes('aaaaaa0000a1'),
   );
   for (const field of [
     'id',

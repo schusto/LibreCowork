@@ -37,6 +37,10 @@ const republishMod = require(path.resolve(__dirname, 'republish.js')); // MM-87 
 // createMcpTools to keep the module graph acyclic (resolve.js requires
 // the shared helpers from THIS module).
 const lifecycle = require(path.resolve(__dirname, '..', 'core', 'lifecycle.js'));
+// MM-141 Layer 1: the shared subject key (core/subject-key.js, extracted from
+// ingest-loop.js mm140SubjectKey). listAssumptions groups by it; the ingest
+// gate uses the same pattern. Core discipline: no product-b import here.
+const { subjectKey } = require(path.resolve(__dirname, '..', 'core', 'subject-key.js'));
 
 const DEFAULT_LIMIT = 4; // live-server parity: search_work_graph defaults to 4
 const MAX_LIMIT = 10; // contract §5.3: limit is 1..10
@@ -330,11 +334,21 @@ function createMcpTools(opts) {
    *                        sources, seen_in, ready_to_promote, reason,
    *                        lifecycle: "assumption" }], total }
    *
-   * Only lifecycle=assumption rows for THIS userId. Rows are grouped by
-   * statement text (the same statement recurring in a second conversation is
-   * one assumption with two sources). ready_to_promote applies C4's
-   * twoSourcePromotion rule without attestation (the attested path is decided
-   * at resolve time, with the user's own words).
+   * Only lifecycle=assumption rows for THIS userId. Rows are grouped by the
+   * MM-141 subject key (entity.subject, else entity.name, lowercased; the
+   * mm140SubjectKey pattern from core/subject-key.js): a subject recurring in
+   * a second conversation is ONE assumption with two sources, even when the
+   * wording differs. A row with no subject key groups by its exact statement
+   * text (the conservative floor: subjectless rows never merge).
+   * ready_to_promote applies C4's twoSourcePromotion rule without attestation
+   * (the attested path is decided at resolve time, with the user's own words).
+   *
+   * MM-141 HARD CONSTRAINT: grouping changes EVIDENCE COUNTING only. The
+   * confirm fan-out (resolve.js promoteSiblings) still fans out ONLY for
+   * IDENTICAL statements (exact lowercased lesson text); a subject-grouped
+   * list entry never widens what confirm promotes. Promotion decisions still
+   * require the user's word; ready_to_promote is a readiness signal, not a
+   * decision.
    */
   async function listAssumptions(args) {
     const a = args || {};
@@ -360,7 +374,12 @@ function createMcpTools(opts) {
     const slugFilter = typeof a.slug === 'string' && a.slug ? a.slug : null;
     // MM-120: optional domain filter (personal | reflection | world | unsegmented).
     const domainFilter = typeof a.domain === 'string' && a.domain ? a.domain : null;
-    const groups = new Map(); // lowercased statement -> entry
+    // MM-141 Layer 1: grouping key = the shared subject key when the row
+    // carries one; the exact lowercased statement text otherwise (the
+    // conservative floor, unchanged for subjectless rows). The MM-118
+    // (legacy un-stamped) classification, the MM-117 slug filter and the
+    // MM-120 domain filter all run BEFORE grouping, in their current order.
+    const groups = new Map(); // subject key | exact statement -> entry
     for (const row of rows) {
       if (row.kind !== undefined || !row.lesson) continue; // edge rows / non-lessons
       const lc = row.lifecycle;
@@ -378,7 +397,7 @@ function createMcpTools(opts) {
       } else if (domainFilter && row.domain !== domainFilter) {
         continue;
       }
-      const key = String(row.lesson).toLowerCase();
+      const key = subjectKey(row) || String(row.lesson).toLowerCase();
       let entry = groups.get(key);
       if (!entry) {
         entry = {

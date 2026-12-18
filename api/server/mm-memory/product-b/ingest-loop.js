@@ -70,6 +70,7 @@
 // ruling 2026-12-18); product-b/scheduler.js drives it.
 
 const crypto = require('crypto');
+const path = require('path');
 // MM-65 (BE-12): the nightly link-growth pass (cooccur + token-overlap links).
 const { createLinkGrowth } = require('./link-growth.js');
 // MM-101: shared per-turn content hygiene (the combined call site cleans each
@@ -250,14 +251,13 @@ function personalSectionProposals(section, cleanedTurns) {
 // entity.name. A candidate WITHOUT a subject key never merges (conservative:
 // never fuzzy-match subjectless rows).
 
-/** The stable grouping key for the gate; null when the row has none. */
-function mm140SubjectKey(row) {
-  const e = (row && row.entity) || {};
-  const subject = String(e.subject || '').trim();
-  if (subject) return subject.toLowerCase();
-  const name = String(e.name || '').trim();
-  return name ? name.toLowerCase() : null;
-}
+/**
+ * The stable grouping key for the gate; null when the row has none.
+ * MM-141: extracted to core/subject-key.js so listAssumptions (evidence
+ * counting) and the gate share ONE provenance pattern with no circular
+ * require. The body is byte-identical to the pre-MM-141 local function.
+ */
+const mm140SubjectKey = require(path.resolve(__dirname, '..', 'core', 'subject-key.js')).subjectKey;
 
 /**
  * mm140FindMergeTarget({ rows, candidate, threshold }) -> { row, ratio } | null
@@ -295,17 +295,32 @@ function proposalToRow(proposal, batch, domain) {
   const hint =
     proposal.entity_hint && typeof proposal.entity_hint === 'object' ? proposal.entity_hint : {};
   const scopeRaw = hint.scope || proposal.scope;
+  const name = String(hint.name || slugify(lesson).slice(0, 30) || 'lesson');
+  const subject = typeof hint.subject === 'string' ? hint.subject.trim() : '';
+  // MM-141 Layer 2: SLUG STABILITY. A row whose subject is a real noun phrase
+  // (personal-learning / extraction rows) gets a STABLE slug: slugify(subject),
+  // no batch/lesson hash, so the same subject recurring across conversations
+  // lands on ONE page instead of spawning a fragment per conversation. The
+  // hash suffix stays for rows without a real subject (conservative, matches
+  // the MM-140 gate rule: subjectless rows never fuzzy-match). The
+  // agent-improvement pass's subject is a concrete/general LABEL, not a page
+  // subject; those rows keep the hardcoded name ('agent-improvement') in the
+  // slug base and the hash suffix, preserving the existing bucket behavior.
+  const LABELLED_SUBJECTS = new Set(['concrete', 'general', 'disputed']);
+  const stableSlug =
+    subject && !LABELLED_SUBJECTS.has(subject.toLowerCase()) ? slugify(subject) : null;
+  const slugBase = stableSlug || slugify(hint.name || lesson);
+  const slug = stableSlug
+    ? slugBase.slice(0, 60)
+    : `${slugBase}-${rowId(batch && batch.batch_id, lesson).slice(0, 6)}`.slice(0, 60);
   const entity = {
-    name: String(hint.name || slugify(lesson).slice(0, 30) || 'lesson'),
+    name,
     type:
       KIND_TO_ENTITY_TYPE[proposal.kind] || (typeof hint.type === 'string' ? hint.type : 'fact'),
-    slug: `${slugify(hint.name || lesson)}-${rowId(batch && batch.batch_id, lesson).slice(0, 6)}`.slice(
-      0,
-      60,
-    ),
+    slug,
     scope: SCOPES.has(scopeRaw) ? scopeRaw : 'collaboration',
   };
-  if (typeof hint.subject === 'string' && hint.subject) entity.subject = hint.subject;
+  if (subject) entity.subject = subject;
 
   const row = {
     id: rowId(convId, lesson),
@@ -1693,6 +1708,9 @@ module.exports = {
   proposalToRow,
   rowId,
   slugify,
+  // MM-141: the shared subject key (core/subject-key.js), re-exported so
+  // existing callers/tests keep one import path.
+  mm140SubjectKey,
   _personalSectionProposals: personalSectionProposals,
   _combinedCallFailed: combinedCallFailed,
 };

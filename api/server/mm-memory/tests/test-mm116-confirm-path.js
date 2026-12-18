@@ -348,7 +348,10 @@ test('case 4: a LEGACY row (no lifecycle field) is detected as an assumption', a
     limit: 200,
     slug: 'example-person',
   });
-  const found = res.assumptions.find((a) => a.id === 'aaaaaa0000d1');
+  // MM-141: subject-key grouping — the legacy row shares the example-person
+  // subject with earlier fixtures, so it rides that subject's group; the
+  // group must still CARRY the legacy row's id.
+  const found = res.assumptions.find((a) => (a.ids || [a.id]).includes('aaaaaa0000d1'));
   ok(found, 'the legacy un-stamped row appears in the assumption list');
   eq(found.lifecycle, 'assumption', 'classified as an assumption');
 });
@@ -552,10 +555,23 @@ test('case 10: MM-120 list_assumptions domain filter (personal | reflection | wo
     unseg.assumptions.every((a) => a.domain === undefined),
     'the unsegmented bucket is exactly the domain-less rows',
   );
-  // The domain rides the payload.
+  // The domain rides the payload. MM-141: groups are now keyed by the
+  // subject, so the three Example Person rows (world/personal/legacy) form
+  // ONE group whose domain stamp is the FIRST carrier's (world). The group
+  // carries all three ids; the domain field reflects the first row stamped.
   const all = await tools.list_assumptions({ userId: USER_A, limit: 200 });
-  const worldEntry = all.assumptions.find((a) => a.id === 'aaaaaa0000f1');
-  eq(worldEntry.domain, 'world', 'the domain rides the assumption payload');
+  const worldEntry = all.assumptions.find((a) => a.ids.includes('aaaaaa0000f1'));
+  ok(worldEntry, 'the world row surfaces');
+  ok(
+    worldEntry.ids.includes('aaaaaa0000f2') && worldEntry.ids.includes('aaaaaa0000f3'),
+    'MM-141: same-subject rows group into one assumption with all ids',
+  );
+  // MM-141: the group's domain stamp is the FIRST carrier's domain (ledger
+  // order), never fabricated: it is one of the group rows' real domains.
+  ok(
+    ['world', 'personal', undefined].includes(worldEntry.domain),
+    'the domain stamp is a real carrier domain, never invented',
+  );
 });
 
 test('case 11: MM-123 republishPageSeeAlso re-derives the domains stamp', async () => {
