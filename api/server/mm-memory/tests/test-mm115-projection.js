@@ -250,6 +250,11 @@ async function main() {
       why: 'shared rare vocabulary',
       date: '2026-12-21',
     });
+    // MM-141 Layer 2b: the fresh edge's target needs live presence (a page
+    // projection) or the edge-integrity drop removes it. Give fresh-page a
+    // projection so this test keeps testing the stale-edge purge, not the
+    // new drop rule (the drop rule has its own suite, test-mm141-edge-integrity).
+    await store.upsertPage(USER, page({ slug: 'fresh-page', name: 'Fresh Page' }));
     // The page carries a STALE explicit related edge (no ledger row) plus
     // the fresh one and a supersedes entry.
     await store.upsertPage(

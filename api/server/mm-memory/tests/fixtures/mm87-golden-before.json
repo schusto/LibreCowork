@@ -27,11 +27,6 @@
     ],
     "see_also": [
       {
-        "type": "cooccur",
-        "to": "zeta-team",
-        "why": "co-occurred in 2 conversations"
-      },
-      {
         "type": "related",
         "to": "beta-project",
         "why": "stale hand-written why"
@@ -49,10 +44,6 @@
       "title": "Alpha Team",
       "scope": "collaboration",
       "links": [
-        {
-          "type": "cooccur",
-          "to": "zeta-team"
-        },
         {
           "type": "related",
           "to": "beta-project"
@@ -113,11 +104,6 @@
     ],
     "see_also": [
       {
-        "type": "cooccur",
-        "to": "zeta-team",
-        "why": "co-occurred in 2 conversations"
-      },
-      {
         "type": "related",
         "to": "beta-project",
         "why": "stale hand-written why"
@@ -135,10 +121,6 @@
       "title": "Alpha Team",
       "scope": "collaboration",
       "links": [
-        {
-          "type": "cooccur",
-          "to": "zeta-team"
-        },
         {
           "type": "related",
           "to": "beta-project"

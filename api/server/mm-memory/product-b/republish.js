@@ -65,18 +65,61 @@ const MM_140_SIMILARITY_THRESHOLD = 0.5;
  * The derived+merged see_also for one page. Pure (no store): allRows is the
  * caller's ledger snapshot, computed once per run, never per page.
  */
-function projectSeeAlso(page, slug, allRows) {
+function projectSeeAlso(page, slug, allRows, pageSlugs) {
   const canon = resolveSlug(allRows, slug);
   const derivedMap = buildSeeAlso(allRows);
-  const derived =
+  let derived =
     canon !== slug
       ? (derivedMap[canon] || []).filter((e) => e && e.to !== slug)
       : derivedMap[slug] || [];
+  // MM-141 Layer 2b: when the caller supplies the page-slug set, drop edges
+  // whose target has no live presence (no projection, no live rows).
+  if (pageSlugs) derived = dropDeadTargets(derived, slug, allRows, pageSlugs);
   // MM-115: the derived-edge whitelist. Explicit related/cooccur entries
   // survive only when the ledger backs them, so a republish purges stale
   // token-overlap-era edges (the reference REPLACED, never accumulated).
   const derivedKeys = new Set(derived.map((e) => `${e.type}|${e.to}`));
   return mergeSeeAlso(page, derived, slug, derivedKeys);
+}
+
+// ── MM-141 Layer 2b: projection-time edge integrity ─────────────────────────
+// A page projection must NEVER render an unresolvable see_also target as a
+// real page. An edge survives only when its target slug has a live presence:
+// a page projection, OR at least one live (non-tombstone/forgotten/superseded)
+// ledger row of its own. The LEDGER keeps every row; this is projection
+// cleanup only. Rationale (Layer 0 audit, 2026-12-18): 113 of 2,429 edges
+// pointed at 31 dead slugs with neither projection nor live rows — the
+// targets were never persisted under those slugs (per-row hash slugs) or were
+// superseded/merged away; the edges survived because buildSeeAlso fans out
+// with no existence check. DROP chosen over flag: the audit shows the targets
+// are not pending pages, and a flagged-but-rendered phantom is exactly the
+// search-result pollution MM-141 exists to kill. buildSeeAlso itself is
+// UNCHANGED (byte-identical for same ledger in): the drop happens at the
+// projection boundary, in ONE place both republish paths share.
+function liveTargetSlugs(allRows) {
+  const set = new Set();
+  for (const r of allRows || []) {
+    if (!r || r.kind !== undefined || !r.entity || !r.entity.slug) continue;
+    if (r.lifecycle === 'tombstone' || r.lifecycle === 'forgotten' || r.lifecycle === 'superseded')
+      continue;
+    set.add(r.entity.slug);
+  }
+  return set;
+}
+
+/**
+ * dropDeadTargets(links, slug, allRows, pageSlugs) -> links[]
+ * Pure. Keeps an edge when its target is the page's own slug (self-edges are
+ * already excluded upstream, but never drop what the page IS), has a page
+ * projection, or has live ledger rows. pageSlugs: Set of slugs with a page
+ * projection (caller-computed; republishPage passes the existing-page set it
+ * already knows, republishPageSeeAlso receives it from republishAllPages).
+ */
+function dropDeadTargets(links, slug, allRows, pageSlugs) {
+  const live = liveTargetSlugs(allRows);
+  return (links || []).filter(
+    (l) => l && (l.to === slug || live.has(l.to) || (pageSlugs && pageSlugs.has(l.to))),
+  );
 }
 
 // ── MM-140 Layer 2: republish-time similarity collapse ──────────────────────
@@ -264,10 +307,21 @@ async function republishPage(store, userId, slug, embedder) {
   // MM-67 (BE-13): see_also is DERIVED from the CANONICAL slug's ledger
   // rows when this page is an alias (the ledger carries the rows under the
   // canonical entity.slug; an alias slug has none of its own).
-  const derived =
+  // MM-141 Layer 2b: the page-slug set for the edge-integrity drop. One
+  // listPages per republish (republishPage is per-decision, not per-run;
+  // republishAllPages passes its already-loaded set through the surgical
+  // path instead).
+  const allPages = await store.listPages(userId, {});
+  const pageSlugs = new Set(allPages.map((p) => p && p.slug).filter(Boolean));
+  const derivedRaw = buildSeeAlso(allRows);
+  const derived = dropDeadTargets(
     canon !== slug
-      ? (buildSeeAlso(allRows)[canon] || []).filter((e) => e && e.to !== slug)
-      : buildSeeAlso(allRows)[slug] || [];
+      ? (derivedRaw[canon] || []).filter((e) => e && e.to !== slug)
+      : derivedRaw[slug] || [],
+    slug,
+    allRows,
+    pageSlugs,
+  );
   // MM-81: the merge itself lives in core/see-also.js (mergeSeeAlso) and is
   // shared with the rebuild's republish loop, so both paths produce
   // byte-identical projections for the same ledger state.
@@ -370,10 +424,19 @@ async function republishPage(store, userId, slug, embedder) {
  * keyword-only, the honest state. Idempotent: same text+model replaces,
  * never duplicates. No embedder argument = today's behaviour exactly.
  */
-async function republishPageSeeAlso(store, userId, slug, allRows, embedder) {
+async function republishPageSeeAlso(store, userId, slug, allRows, embedder, pageSlugs) {
   const page = await store.getPage(userId, { slug });
   if (!page) return null;
-  const links = projectSeeAlso(page, slug, allRows);
+  // MM-141 Layer 2b: when the caller passes the page-slug set (republishAllPages
+  // does, from its one listPages), the projection drops dead targets. Without
+  // it (the nightly surgical path), the set is loaded here: one getPage-free
+  // listPages per touched slug is the cost of never rendering a phantom.
+  let ps = pageSlugs;
+  if (!ps) {
+    const allPages = await store.listPages(userId, {});
+    ps = new Set(allPages.map((p) => p && p.slug).filter(Boolean));
+  }
+  const links = projectSeeAlso(page, slug, allRows, ps);
   // MM-123: the domains stamp is DERIVED from the page's live rows, same
   // rule as mcp-tools.js republishPage. The CLI republish path drifted from
   // that implementation (it rewrote see_also only), so the domain pills
@@ -434,13 +497,16 @@ async function republishPageSeeAlso(store, userId, slug, allRows, embedder) {
 async function republishAllPages(store, userId, embedder) {
   const allRows = await store.listRows(userId, {});
   const pages = await store.listPages(userId, {});
+  // MM-141 Layer 2b: one page-slug set for the whole run (the edge-integrity
+  // drop needs it per page; loading it once here is the whole cost).
+  const pageSlugs = new Set(pages.map((p) => p && p.slug).filter(Boolean));
   const out = { ok: 0, failed: [], edges: 0 };
   // Deterministic order: listPages already sorts by slug; sort again so the
   // contract holds even if the store's ordering ever changes.
   const slugs = pages.map((p) => p.slug).sort();
   for (const slug of slugs) {
     try {
-      const r = await republishPageSeeAlso(store, userId, slug, allRows, embedder);
+      const r = await republishPageSeeAlso(store, userId, slug, allRows, embedder, pageSlugs);
       if (r) {
         out.ok++;
         out.edges += r.edges;
@@ -454,6 +520,9 @@ async function republishAllPages(store, userId, embedder) {
 
 module.exports = {
   projectSeeAlso,
+  // MM-141 Layer 2b: the edge-integrity drop rule (pure, reusable).
+  dropDeadTargets,
+  liveTargetSlugs,
   republishPage,
   republishPageSeeAlso,
   republishAllPages,
