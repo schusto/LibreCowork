@@ -10,10 +10,11 @@
  * docs/36_harness_supervisor_implementation_report.md):
  *
  *   1. getProactiveMemoryContext() — fires BEFORE the model's first turn.
- *      Embeds the latest user message and queries the `work_graph` and
- *      `chats` Qdrant collections directly (same infra `consolidate.js` and
- *      `mcp/memory/server.js` already use), then returns a labelled context
- *      block. This does not depend on the model deciding to call
+ *      Embeds the latest user message (the topic-shift centroid still needs
+ *      the vector) and runs ONE user-scoped MM memory search
+ *      (mm-memory/product-b: store + hybrid search, COW-90 — the legacy
+ *      Qdrant `work_graph`/`chats` legs are gone), then returns a labelled
+ *      context block. This does not depend on the model deciding to call
  *      `search_work_graph` / `search_memory` — it happens whether or not the
  *      model would have remembered to. The existing tools stay available and
  *      still carry their "CALL THIS TOOL BEFORE STARTING ANY TASK" mandate
@@ -27,10 +28,10 @@
  *      the current message's cosine similarity to that centroid stays above
  *      CWK_SUPERVISOR_TOPIC_SHIFT_THRESHOLD for fewer than
  *      CWK_SUPERVISOR_TOPIC_SHIFT_MAX_STALE_TURNS turns since the last actual
- *      injection. Cosine similarity is the same distance metric the
- *      `work_graph`/`chats` Qdrant collections themselves use (`Cosine`, see
- *      mcp/memory/server.js), and reuses the same embedding already computed
- *      for the search below rather than a second embed call.
+ *      injection. Cosine similarity matches the metric the legacy Qdrant
+ *      collections used (`Cosine`, see mcp/memory/server.js), and reuses the
+ *      embedding computed once at the top of the pass rather than a second
+ *      embed call.
  *
  *   2. trackAndDetectStuckPattern() — fires AFTER context reduction runs,
  *      using `stats.toolDeduped` (already computed by
@@ -140,8 +141,6 @@
  *   CWK_SUPERVISOR_MIN_MESSAGE_CHARS          Skip proactive search below this length (default: 15)
  *   CWK_SUPERVISOR_WORK_GRAPH_LIMIT           Max work-graph hits to inject (default: 2)
  *   CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD       Cosine score floor for work-graph (default: 0.3 — matches search_work_graph's own default)
- *   CWK_SUPERVISOR_CHATS_LIMIT                Max past-chat hits to inject (default: 2)
- *   CWK_SUPERVISOR_CHATS_THRESHOLD            Cosine score floor for chats (default: 0.25 — matches search_memory's own default)
  *   CWK_SUPERVISOR_TIMEOUT_MS                 Hard timeout for the whole proactive-context pass (default: 2000)
  *   CWK_SUPERVISOR_STUCK_TURNS                Consecutive turns with tool_deduped>0 before nudging, global default (default: 3)
  *   CWK_SUPERVISOR_STUCK_TURNS_BY_AGENT       JSON object mapping agent id (suffix-stripped, e.g. `{"agent_abc123":2}`) to a
@@ -209,10 +208,11 @@
  *   docs/39_stall_recovery_implementation_report.md §10 and
  *   shouldFireStallProbe()'s docstring.)
  *
- *   EMBED_URL, QDRANT_URL, QDRANT_COLL_WORK_GRAPH, QDRANT_COLL_CHATS —
- *   intentionally reuse the exact same env var names consolidate.sh already
- *   sets, so the two processes agree on where memory lives without a second
- *   place to configure it. Defaults mirror mcp/memory/lib/config.js.
+ *   EMBED_URL — still used by embedQuery for the topic-shift centroid; the
+ *   retrieval legs no longer touch Qdrant (COW-90): proactive injection is
+ *   served by the MM memory module (product-b store + hybrid search), with
+ *   the semantic leg configured via MM_EMBEDDINGS_ENABLED / MM_EMBED_MODEL /
+ *   MM_EMBED_URL (same env contract as mm-memory/product-b/mcp-server.js).
  */
 
 const axios = require('axios');
@@ -232,8 +232,6 @@ const WORK_GRAPH_LIMIT    = parseInt(process.env.CWK_SUPERVISOR_WORK_GRAPH_LIMIT
 // choice. Compose still pins CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD=0.3 until the
 // flip restart; Erik removes/updates that line when he flips (gateway/README.md).
 const WORK_GRAPH_THRESHOLD = parseFloat(process.env.CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD ?? '0.5');
-const CHATS_LIMIT         = parseInt(process.env.CWK_SUPERVISOR_CHATS_LIMIT ?? '2', 10);
-const CHATS_THRESHOLD     = parseFloat(process.env.CWK_SUPERVISOR_CHATS_THRESHOLD ?? '0.25');
 const TIMEOUT_MS          = parseInt(process.env.CWK_SUPERVISOR_TIMEOUT_MS ?? '2000', 10);
 const STUCK_TURNS         = parseInt(process.env.CWK_SUPERVISOR_STUCK_TURNS ?? '3', 10);
 
@@ -377,12 +375,11 @@ const STALL_PROBE_INDICATOR =
  * context or be charged as output tokens. This closes the visibility gap
  * docs/42_proactive_injection_visibility_report.md was written to close:
  * without it, "fired and came back thin" and "never fired" look identical
- * from the chat. The first `%d` is the work-graph hit count, the second the
- * chat hit count.
+ * from the chat. The single `%d` is the number of MM memory hits injected.
  */
 const INJECTION_INDICATOR =
   process.env.CWK_SUPERVISOR_INJECTION_INDICATOR ??
-  'Consulted memory + work graph for this task (%d work-graph, %d chat results)';
+  'Consulted MM memory for this task (%d memory results)';
 
 /**
  * [cowork] Component 4: tool-voice reminder (2026-11).
@@ -571,9 +568,51 @@ const TODO_VOICE_ENABLED =
   (process.env.CWK_TODO_VOICE_ENABLED ?? 'true').toLowerCase() !== 'false';
 
 const EMBED_URL  = process.env.EMBED_URL  || 'http://host.docker.internal:9000/v1/embeddings';
-const QDRANT_URL = process.env.QDRANT_URL || 'http://host.docker.internal:6333';
-const QDRANT_COLL_WORK_GRAPH = process.env.QDRANT_COLL_WORK_GRAPH || 'work_graph';
-const QDRANT_COLL_CHATS      = process.env.QDRANT_COLL_CHATS      || 'chats';
+
+// [cowork] COW-90: MM retrieval for proactive injection (replaces the legacy
+// Qdrant work-graph + chats legs). Lazy cached singleton; construction never
+// throws (store.db() connects lazily) and a cached failure degrades to a
+// logged skip, never fabricates context.
+let mmSearchToolsCache; // { tools, semanticEnabled } | null, undefined = not tried yet
+function getMmSearchTools() {
+  if (mmSearchToolsCache !== undefined) return mmSearchToolsCache;
+  try {
+    const { createStore } = require('../mm-memory/product-b/store');
+    const { createSemanticLeg } = require('../mm-memory/product-b/embeddings');
+    const { createMcpTools } = require('../mm-memory/product-b/mcp-tools');
+    // Connection resolution mirrors mm-memory/product-b/mcp-server.js
+    // buildStore(): MM_MONGO_URI -> host MONGO_URI with the db path stripped
+    // -> the store's own default.
+    let conn = process.env.MM_MONGO_URI;
+    if (!conn && process.env.MONGO_URI) {
+      conn = process.env.MONGO_URI.replace(/\/[^/]*\/?$/, '/'); // strip the db path
+    }
+    const dbName = process.env.MM_DB_NAME || 'mm_memory';
+    const store = createStore({ connectionString: conn, dbName });
+    // Semantic-leg config shape mirrors mcp-server.js buildTools(): env-based
+    // (no librechat.yaml here), DEFAULT OFF, degrades to keyword-only.
+    const appConfig = {
+      memory: {
+        mm: {
+          embeddings: {
+            enabled: process.env.MM_EMBEDDINGS_ENABLED === 'true',
+            ...(process.env.MM_EMBED_MODEL ? { model: process.env.MM_EMBED_MODEL } : {}),
+          },
+        },
+      },
+    };
+    const semanticLeg = createSemanticLeg({ db: store.db(), appConfig });
+    const tools = createMcpTools({
+      store,
+      ...(semanticLeg ? { vectorSearch: semanticLeg.vectorSearch } : {}),
+    });
+    mmSearchToolsCache = { tools, semanticEnabled: Boolean(semanticLeg) };
+  } catch (e) {
+    logger.warn(`[harnessSupervisor] MM search tools unavailable, proactive injection degraded: ${e.message}`);
+    mmSearchToolsCache = null;
+  }
+  return mmSearchToolsCache;
+}
 
 function parseAgentThresholdMap(raw) {
   if (!raw) return {};
@@ -685,138 +724,48 @@ function updateEmaCentroid(prevCentroid, embedding, alpha) {
   return embedding.map((v, i) => alpha * v + (1 - alpha) * prevCentroid[i]);
 }
 
-// ── Component 1: proactive memory / work-graph injection ───────────────────
+// ── Component 1: proactive MM memory injection ─────────────────────────────
 
-async function searchCollection({ vector, collection, limit, scoreThreshold, filter }) {
-  const res = await axios.post(
-    `${QDRANT_URL}/collections/${collection}/points/search`,
-    {
-      vector,
-      limit,
-      with_payload: true,
-      score_threshold: scoreThreshold,
-      ...(filter ? { filter } : {}),
-    },
-    { timeout: TIMEOUT_MS },
-  );
-  return res.data?.result || [];
-}
-
-/*
- * ── #1 retrieval-gateway client — DEFAULT-ON with legacy fallback ───────────
- * docs/backlog/supervisor.md #1 (approved STANDALONE, Erik 2026-12-04) and #2
- * (INV-4). Card #2 close 2026-12-07: the gateway path is now the C1 DEFAULT.
- * CWK_RETRIEVAL_GATEWAY_BASE defaults to http://host.docker.internal:8788
- * (the standalone gateway, cowork/gateway/server.mjs); setting it to the empty
- * string explicitly restores the legacy inline Qdrant path byte-for-byte
- * (rollback lever, see gateway/README.md "Rollback story"). Routing through
- * the gateway inherits supersede hiding (INV-4) and the measured floor for
- * free: ranking lives exclusively behind mcp/memory/lib/wg-retrieve.js and
- * this client adds none. Fail-open contract unchanged: gateway errors log a
- * warning and yield an empty work-graph leg, never a failed turn.
- */
-const RETRIEVAL_GATEWAY_BASE = (process.env.CWK_RETRIEVAL_GATEWAY_BASE ?? 'http://host.docker.internal:8788').replace(/\/+$/, '');
-// Phase-2 shared secret (gateway GATEWAY_AUTH_TOKEN counterpart). Unset -> no
-// auth header is sent at all and requests are byte-identical to phase 1; only
-// meaningful once the gateway runs with a token configured. Read once at module
-// load like BASE; still fully dark while BASE is unset.
-const RETRIEVAL_GATEWAY_TOKEN = (process.env.CWK_RETRIEVAL_GATEWAY_TOKEN || '').trim();
-
-/**
- * Pure mapper, exported for unit tests: gateway hit -> the legacy Qdrant-point
- * shape the C1 renderers already consume (formatWorkGraphHit and
- * workGraphFreshnessBits read payload.* only). Field names follow the gateway
- * edge contract documented in mcp/memory/lib/wg-retrieve.js commonFields();
- * `status` at the edge IS payload.lifecycle (lib naming bridge noted there).
- */
-function gatewayHitToLegacyHit(h) {
-  return {
-    id: h.slug,
-    payload: {
-      name: h.title || '',
-      entity_type: h.entity_type || '',
-      summary: h.summary || '',
-      scope: h.scope || '',
-      lifecycle: h.status || '',
-      attested: h.attested === true,
-      ...(h.valid_from ? { valid_from: h.valid_from } : {}),
-      ...(h.invalid_at ? { invalid_at: h.invalid_at } : {}),
-      updated: h.updated || '',
-      ...(Number.isInteger(h.sources) ? { sources: h.sources } : {}),
-    },
-  };
-}
-
-async function searchWorkGraphViaGateway({ query, limit, scoreThreshold }) {
-  const res = await axios.post(
-    `${RETRIEVAL_GATEWAY_BASE}/search/v1`,
-    { query, top_k: limit, min_score: scoreThreshold },
-    {
-      timeout: TIMEOUT_MS,
-      // Header omitted entirely when unconfigured (phase-1 request unchanged);
-      // present only when both BASE and TOKEN are set, matching the gateway's
-      // x-gateway-token scheme (see cowork/gateway/server.mjs authorize()).
-      ...(RETRIEVAL_GATEWAY_TOKEN ? { headers: { 'x-gateway-token': RETRIEVAL_GATEWAY_TOKEN } } : {}),
-    },
-  );
-  const hits = Array.isArray(res.data?.hits) ? res.data.hits : [];
-  // Honor the returned supersede-hidden set: the gateway reports
-  // meta.supersedesHidden (true under the shared lib's default); rows still
-  // carrying status:"superseded" are dropped here as a second backstop, so an
-  // older gateway cannot reintroduce the INV-4 leak this routing fixes.
-  return hits
-    .filter((h) => h && typeof h.slug === 'string' && h.status !== 'superseded')
-    .map(gatewayHitToLegacyHit);
-}
-
-// Freshness contract (Erik 2026-11-24): an injected card must carry enough of the
-// page's decision front-matter for the agent to judge CURRENT vs OLD. Facts about
-// people/situations decay; method lessons mostly do not — so every hit shows its
-// updated date and lifecycle marks, and only FACT scopes (person/context) get an
-// explicit verify-the-world-now nudge once their stated truth is aged. Built purely
-// from payload fields the indexer already writes; absent fields render as nothing.
+// Freshness contract (Erik 2026-11-24, preserved through the COW-90 Qdrant -> MM
+// migration): an injected card must carry enough of the page's decision
+// front-matter for the agent to judge CURRENT vs OLD. Facts about people/
+// situations decay; method lessons mostly do not — so only FACT scopes
+// (person/context) get the explicit verify-the-world-now nudge once their
+// stated truth is aged. Built from the SearchHit's OPTIONAL COW-90 freshness
+// fields (updated/valid_from/invalid_at); absent fields render as nothing.
 const FACT_STALE_DAYS = 60;
-function workGraphFreshnessBits(p) {
+function mmFreshnessBits(hit) {
   const bits = [];
-  const marks = [];
-  if (p.scope && p.scope !== 'collaboration') marks.push(p.scope);
-  if (p.lifecycle) marks.push(p.lifecycle);          // assumption / superseded visible
-  if (p.attested === true) marks.push('attested');   // Erik's own words outrank inference
-  if (marks.length) bits.push(marks.join(', '));
-  if (p.invalid_at) bits.push(`ended ${p.invalid_at}`); // the state stopped being true
-  else if (p.valid_from) bits.push(`since ${p.valid_from}`);
-  if (Number.isInteger(p.sources)) bits.push(`sources:${p.sources}`);
-  if (p.updated) bits.push(`updated ${p.updated}`);
+  if (hit.lifecycle) bits.push(hit.lifecycle);            // assumption / superseded visible
+  if (hit.attested === false) bits.push('unattested');   // inference the user never confirmed
+  if (hit.invalid_at) bits.push('INVALIDATED');          // the state stopped being true
   const ageOf = (d) => {
     const t = Date.parse(String(d || ''));
     return Number.isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);
   };
-  const factScope = p.scope === 'person' || p.scope === 'context';
-  const age = ageOf(factScope && p.invalid_at ? p.invalid_at : p.updated);
-  if (factScope && !p.invalid_at && age !== null && age >= FACT_STALE_DAYS) {
-    bits.push(`AGED ~${Math.round(age / 30)}mo — verify current state before relying on this`);
+  const factScope = hit.scope === 'person' || hit.scope === 'context';
+  const age = ageOf(hit.updated || hit.valid_from);
+  if (factScope && !hit.invalid_at && age !== null && age >= FACT_STALE_DAYS) {
+    bits.push(`AGED ~${Math.round(age / 30)}mo — verify current state before relying on it`);
   }
-  return bits.length ? ' | ' + bits.join(' | ') : '';
+  return bits.length ? ', ' + bits.join(', ') : '';
 }
 
-function formatWorkGraphHit(hit) {
-  const { name, entity_type, summary } = hit.payload || {};
-  const body = summary ? summary.trim().slice(0, 400) : '(no summary)';
-  const fresh = workGraphFreshnessBits(hit.payload || {});
-  return `- [work graph: ${name || '(unnamed)'}, ${entity_type || '?'}${fresh}] ${body}`;
-}
-
-function formatChatHit(hit) {
-  const { title, date, summary } = hit.payload || {};
-  const body = summary ? summary.trim().slice(0, 300) : '(no summary)';
-  return `- [past conversation: "${title || '(untitled)'}", ${date || '?'}] ${body}`;
+function formatSearchHit(hit) {
+  const name = hit.name || hit.slug || '(unnamed)';
+  const kind = hit.scope || hit.type || '?';
+  const fresh = mmFreshnessBits(hit);
+  const body = hit.summary || hit.applies_when || '';
+  return `- [mm: ${name}, ${kind}${fresh}] ${body}`.trimEnd();
 }
 
 /**
  * @param {object} opts
  * @param {string} opts.userMessage       Latest user turn's text.
  * @param {string} [opts.conversationId]  Also keys the topic-shift gate's state; omit to skip gating.
- * @param {string} [opts.userId]          Scopes the `chats` search — omit to skip chat search.
+ * @param {string} [opts.userId]          Scopes the MM memory search (the MM store is user-scoped by
+ *                                        construction) — omit for a logged skip, no injection. Never
+ *                                        queried unscoped: search_work_graph's requireUserId throws.
  * @param {object} [opts.agent]           Unused today (threshold config only applies to component 2),
  *                                        accepted for a consistent call signature between both components.
  * @returns {Promise<string|null>}     A labelled context block to push into
@@ -864,58 +813,47 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
       }
     }
 
-    // #1 retrieval-gateway routing (DEFAULT-ON since card #2, 2026-12-07):
-    // with CWK_RETRIEVAL_GATEWAY_BASE set to '' (explicit rollback) this ternary
-    // takes the ELSE branch and the code below it is exactly what ran before the
-    // gateway existed, byte-for-byte. With the default base in effect, ONLY the
-    // work-graph leg moves behind the gateway; the chats leg keeps its own Qdrant
-    // REST call because the gateway serves no chats endpoint yet. The embed above
-    // still runs — the topic-shift centroid needs the vector regardless.
-    const searches = RETRIEVAL_GATEWAY_BASE ? [
-      searchWorkGraphViaGateway({
-        query: userMessage,
-        limit: WORK_GRAPH_LIMIT,
-        scoreThreshold: WORK_GRAPH_THRESHOLD,
-      }).catch((e) => {
-        logger.warn(`[harnessSupervisor] work_graph gateway search failed: ${e.message}`);
-        return [];
-      }),
-    ] : [
-      searchCollection({
-        vector,
-        collection: QDRANT_COLL_WORK_GRAPH,
-        limit: WORK_GRAPH_LIMIT,
-        scoreThreshold: WORK_GRAPH_THRESHOLD,
-        // Person-knowledge lifecycle: assumptions (inferred, not yet confirmed by
-        // recurrence) are no longer hard-excluded here. They surface in proactive
-        // context like any other entry and carry a rank penalty instead
-        // (ASSUMPTION_RANK_FACTOR in mcp/memory/lib/hybrid-search.js): a wrong
-        // assumption visible in conversation gets corrected on the spot, which
-        // beats a manual review cycle. No filter key is sent for this leg now.
-      }).catch((e) => {
-        logger.warn(`[harnessSupervisor] work_graph search failed: ${e.message}`);
-        return [];
-      }),
-    ];
-
-    if (userId) {
-      searches.push(
-        searchCollection({
-          vector,
-          collection: QDRANT_COLL_CHATS,
-          limit: CHATS_LIMIT,
-          scoreThreshold: CHATS_THRESHOLD,
-          filter: { must: [{ key: 'user', match: { value: userId } }] },
-        }).catch((e) => {
-          logger.warn(`[harnessSupervisor] chats search failed: ${e.message}`);
-          return [];
-        }),
-      );
+    // [cowork] COW-90: retrieval is ONE user-scoped MM memory search. The
+    // legacy Qdrant work-graph leg and the chats leg are both gone; ranking,
+    // supersede hiding and freshness fields live in the MM module. Fail-open
+    // contract unchanged: no userId, unavailable tools, timeout or error all
+    // yield zero hits, never a failed turn. The embed above still runs — the
+    // topic-shift centroid needs the vector regardless.
+    let mmHits = [];
+    if (!userId) {
+      // The MM store is user-scoped by construction; search_work_graph's
+      // requireUserId throws on a missing userId. Never query unscoped.
+      logger.debug(`[harnessSupervisor] conv=${convLabel} proactive_context skipped: no userId`);
+    } else {
+      const mm = getMmSearchTools();
+      if (!mm) {
+        // Construction failure already warned once inside getMmSearchTools();
+        // the cached null keeps this a silent skip thereafter.
+      } else {
+        const searchPromise = mm.tools.search_work_graph({
+          query: userMessage,
+          userId: String(userId),
+          limit: WORK_GRAPH_LIMIT,
+          score_threshold: WORK_GRAPH_THRESHOLD,
+        });
+        // Mirrors the old per-search timeout: on TIMEOUT_MS the search is
+        // abandoned (fail-open, same as the old .catch(...) -> [] per leg).
+        const searchTimeout = new Promise((resolve) =>
+          setTimeout(() => resolve(null), TIMEOUT_MS),
+        );
+        const result = await Promise.race([searchPromise, searchTimeout]);
+        if (result === null) {
+          logger.warn(`[harnessSupervisor] conv=${convLabel} MM search timed out after ${TIMEOUT_MS}ms`);
+        } else {
+          mmHits = Array.isArray(result.hits) ? result.hits : [];
+          if (result.semantic_search_enabled === false) {
+            logger.info('[harnessSupervisor] proactive injection is keyword-only (MM semantic leg off)');
+          }
+        }
+      }
     }
 
-    const [workGraphHits, chatHits = []] = await Promise.all(searches);
-
-    if (workGraphHits.length === 0 && chatHits.length === 0) {
+    if (mmHits.length === 0) {
       // Nothing relevant found — still advance the topic centroid (we did see
       // this message), but don't reset the staleness counter: no injection
       // actually happened, so the "hasn't injected recently" clock keeps ticking.
@@ -933,16 +871,10 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
     const lines = [
       '# Instruction: relevant background was found automatically — check it before you respond',
       '',
-      'The system searched memory and the work graph based on your message above ' +
-        '(not something you asked for) and found the items below. Before writing ' +
-        'your response: decide whether any of this is actually relevant. If it ' +
-        'is, use it. If none of it is relevant, ignore it and answer normally; ' +
-        'do not force a connection that is not there. For a deeper or ' +
-        'differently-phrased look than what is shown here, call ' +
-        '`search_work_graph` or `search_memory` directly.',
+      'The system searched the memory store (MM pages and ledger) based on your ' +
+        'message above. If it is relevant, use it; it is not the live web.',
       '',
-      ...workGraphHits.map(formatWorkGraphHit),
-      ...chatHits.map(formatChatHit),
+      ...mmHits.map(formatSearchHit),
     ];
 
     const block = lines.join('\n');
@@ -956,8 +888,7 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
 
     logger.info(
       `[harnessSupervisor] conv=${convLabel} proactive_context ` +
-        `work_graph=${workGraphHits.length} chats=${chatHits.length} ` +
-        `~chars=${block.length}`,
+        `mm_hits=${mmHits.length} ~chars=${block.length}`,
     );
 
     /**
@@ -969,12 +900,8 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
     if (typeof onInjected === 'function' && INJECTION_INDICATOR) {
       try {
         await onInjected({
-          text: INJECTION_INDICATOR.replace('%d', String(workGraphHits.length)).replace(
-            '%d',
-            String(chatHits.length),
-          ),
-          workGraphCount: workGraphHits.length,
-          chatCount: chatHits.length,
+          text: INJECTION_INDICATOR.replace('%d', String(mmHits.length)),
+          mmCount: mmHits.length,
         });
       } catch (e) {
         logger.warn(
@@ -2604,9 +2531,6 @@ async function buildPriorTurnsCorpus(conversationId, { excludeMessageId } = {}) 
 }
 
 module.exports = {
-  // [cowork] #1 retrieval-gateway phase 1 (dark): pure mapper exported for unit
-  // tests; production wiring only activates behind CWK_RETRIEVAL_GATEWAY_BASE.
-  gatewayHitToLegacyHit,
   // [cowork] COW-3b(b): window math exported for unit tests (pure, DB-free)
   countFiresInWindow,
   TOOL_VOICE_FIRE_WINDOW_MS,

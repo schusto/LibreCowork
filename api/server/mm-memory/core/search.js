@@ -307,6 +307,14 @@ function projectHit(doc, fusedScore, matchedVia, related) {
   if (d.applies_when !== undefined) hit.applies_when = d.applies_when;
   if (Array.isArray(d.keywords)) hit.keywords = d.keywords;
   if (d.summary !== undefined) hit.summary = d.summary;
+  // COW-90: additive contract change - OPTIONAL freshness fields so the
+  // harness supervisor's AGED nudge survives the Qdrant -> MM migration.
+  // Present only when the underlying document carries them (rows:
+  // valid_from/invalid_at; page projections: updated/valid_from/invalid_at).
+  // Absent keeps the hit backward compatible with contract v1 §5.4.
+  if (d.updated !== undefined) hit.updated = d.updated;
+  if (d.valid_from !== undefined) hit.valid_from = d.valid_from;
+  if (d.invalid_at !== undefined) hit.invalid_at = d.invalid_at;
   return hit;
 }
 

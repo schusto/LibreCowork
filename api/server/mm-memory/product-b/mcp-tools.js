@@ -84,6 +84,13 @@ function rowToDoc(row) {
     rowSources: 1, // per-row corroboration; refined below from recurrence
     applies_when: e.applies_when,
     keywords: Array.isArray(e.keywords) ? e.keywords : undefined,
+    // COW-90: freshness pass-through for the supervisor's AGED nudge. The
+    // ledger row carries `valid_from`/`invalid_at` (rfc3339 strings,
+    // ledger-row.schema.json); `updated` exists only on page projections
+    // (stamped by republish.js) and is passed through in the page loop
+    // below. Absent fields simply do not appear on the document.
+    ...(row.valid_from ? { valid_from: row.valid_from } : {}),
+    ...(row.invalid_at ? { invalid_at: row.invalid_at } : {}),
   };
   for (const k of Object.keys(doc)) if (doc[k] === undefined) delete doc[k];
   return doc;
@@ -208,6 +215,11 @@ function createMcpTools(opts) {
       if (p.scope) doc.scope = p.scope;
       if (!doc.type && p.type) doc.type = p.type;
       if (!doc.applies_when && p.subject) doc.applies_when = p.subject;
+      // COW-90: freshness pass-through from the page projection (the page
+      // wins over the row: the projection is the current published truth).
+      if (p.updated) doc.updated = p.updated;
+      if (p.valid_from) doc.valid_from = p.valid_from;
+      if (p.invalid_at) doc.invalid_at = p.invalid_at;
       const facts = (p.facts || []).filter(
         (f) => f.lifecycle !== 'tombstone' && f.lifecycle !== 'forgotten',
       );
