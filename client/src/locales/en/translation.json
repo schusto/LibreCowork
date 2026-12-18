@@ -4161,7 +4161,7 @@
   "com_ui_mm_review_config_admin_cost_headline_money_nightly": "projected {{perDay}} per night · {{perMonth}} per 30 days",
   "com_ui_mm_review_config_admin_cost_projected_rebuild": "Projected rebuild cost",
   "com_ui_mm_review_config_admin_cost_rebuild_cadence_generic": "one-time, per full rebuild",
-  "com_ui_mm_review_config_admin_cost_headline_rebuild": "~{{calls}} projected model calls",
+  "com_ui_mm_review_config_admin_cost_headline_rebuild": "~{{calls}} projected model calls · ~{{input}} input + ~{{output}} output tokens",
   "com_ui_mm_review_config_admin_cost_headline_money_rebuild": "projected rebuild spend: {{money}}",
   "com_ui_mm_review_config_admin_cost_rebuild_calls": "Projected new calls: {{count}}",
   "com_ui_mm_review_config_admin_cost_rebuild_money": "Projected rebuild spend: {{money}}",

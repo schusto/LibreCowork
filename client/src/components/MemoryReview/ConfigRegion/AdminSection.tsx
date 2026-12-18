@@ -370,6 +370,12 @@ export default function AdminSection() {
                   calls: fmt(
                     (cost.projection.rebuild.totals?.estimated_new_calls as number) ?? 0,
                   ),
+                  input: fmt(
+                    (cost.projection.rebuild.totals?.estimated_input_tokens as number) ?? 0,
+                  ),
+                  output: fmt(
+                    (cost.projection.rebuild.totals?.estimated_output_tokens as number) ?? 0,
+                  ),
                 })}
                 {typeof cost.projection.rebuild.totals?.money === 'number' &&
                   ` — ${localize('com_ui_mm_review_config_admin_cost_headline_money_rebuild', {

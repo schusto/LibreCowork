@@ -369,7 +369,7 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     // the operator statement is NOT shown.
     expect(headline).toHaveTextContent('projected 0.5000 per night · 15.00 per 30 days');
     // Rebuild line: one-time cadence folded in + projected calls + money.
-    expect(headline).toHaveTextContent('one-time, per full rebuild: ~20 projected model calls');
+    expect(headline).toHaveTextContent('one-time, per full rebuild: ~20 projected model calls · ~16,000 input + ~4,000 output tokens');
     expect(headline).toHaveTextContent('projected rebuild spend: 2.5000');
     expect(
       within(headline).queryByTestId('mm-config-admin-cost-tokens-note'),
