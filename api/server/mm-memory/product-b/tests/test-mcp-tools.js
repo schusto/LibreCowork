@@ -398,20 +398,31 @@ test('with a fake vector engine, fusion order matches C6 semantics', async () =>
   eq(cur.matched_via, 'semantic+keyword', 'both legs matched');
 
   // Independent C6 recomputation over the same documents must agree on order.
+  // COW-92: the reference docs must carry the SAME contract fields Path A
+  // builds from the store rows (MM-68: rankWeight reads attested/provenance/
+  // lifecycle/rowSources), and the row-shaped `name` the rows carry (the page
+  // projection's display name never reaches a row document's name). Without
+  // these the two paths weight and score differently and the fusion orders
+  // diverge. Mirrors lessonRow(): provenance inferred, lifecycle confirmed,
+  // rowSources 1 (single conversation, no recurrence).
   const docs = {
     'current-method': {
       slug: 'current-method',
-      name: 'Current Method',
+      name: 'current-method',
       scope: 'collaboration',
       lifecycle: 'confirmed',
+      provenance: { type: 'inferred' },
+      rowSources: 1,
       keywords: ['current', 'method'],
       summary: 'Current method text about widgets.',
     },
     'example-method': {
       slug: 'example-method',
-      name: 'Example Method',
+      name: 'example-method',
       scope: 'collaboration',
       lifecycle: 'confirmed',
+      provenance: { type: 'inferred' },
+      rowSources: 1,
       keywords: ['shell', 'script'],
       summary: 'Example lesson text for synthetic testing.',
     },
