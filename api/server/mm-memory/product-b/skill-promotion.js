@@ -123,10 +123,7 @@ async function findCandidates(store, userId, knobs, state, rowsBySlug) {
   let taskTypePages = 0;
   for (const page of pages || []) {
     if (!page || !page.slug) continue;
-    const type =
-      page.type ||
-      (rowTypeBySlug && rowTypeBySlug.get(page.slug)) ||
-      null;
+    const type = page.type || (rowTypeBySlug && rowTypeBySlug.get(page.slug)) || null;
     if (type !== 'task-type') continue;
     taskTypePages++;
     // Mapping: old page.sources -> MM page.sources (required integer).
@@ -253,7 +250,9 @@ function createSkillPromotion({ store, modelLayer, promptStore, knobs } = {}) {
     const dryRun = typeof a.dryRun === 'boolean' ? a.dryRun : k.dryRun === true;
     // Mapping: skills/_candidates -> outDir (option wins; module default).
     const outDir =
-      typeof a.outDir === 'string' && a.outDir ? a.outDir : path.join(process.cwd(), 'skill-candidates');
+      typeof a.outDir === 'string' && a.outDir
+        ? a.outDir
+        : path.join(process.cwd(), 'skill-candidates');
     const runStart = Date.now();
     const summary = {
       userId,
@@ -325,9 +324,10 @@ function createSkillPromotion({ store, modelLayer, promptStore, knobs } = {}) {
           throw new Error(verdict.reason || 'model layer disabled the call');
         }
         raw =
-          verdict && typeof verdict.text === 'string'
+          verdict && typeof verdict.text === 'string' // eslint-disable-line no-nested-ternary
             ? verdict.text
-            : Array.isArray(verdict && verdict.proposals) && typeof verdict.proposals[0] === 'string'
+            : Array.isArray(verdict && verdict.proposals) &&
+                typeof verdict.proposals[0] === 'string'
               ? verdict.proposals[0]
               : '';
         raw = String(raw)

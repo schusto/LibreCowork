@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
-import type { _GroupMode } from './grouping';
 import type { MMGroupInput } from './api';
 import {
   mmState,
@@ -31,15 +30,42 @@ import {
   MAX_MEMBERS_MIN,
 } from './grouping';
 import { PanelHeader, PanelContent } from '~/components/ui';
+import { readGroupMax, writeGroupMax } from './groupPrefs';
+import { useLocalize, useAuthContext } from '~/hooks';
 import AssumptionsQueue from './AssumptionsQueue';
 import MMDetailDrawer from './MMDetailDrawer';
-import { useLocalize, useAuthContext } from '~/hooks';
-import { readGroupMax, writeGroupMax } from './groupPrefs';
 import { cn } from '~/utils';
 
 /** Client-side staleness filter states: any / fresh / stale. */
-const STALENESS = ['any', 'fresh', 'stale'] as const;
-type StalenessFilter = (typeof STALENESS)[number];
+type StalenessFilter = 'any' | 'fresh' | 'stale';
+
+/** Explicit i18n key families (literals, not template strings): the
+ *  unused-i18n gate scans for literal keys and reports template-built
+ *  families as unused. Mirrors the dynamic-key spec in __tests__/I18n.spec. */
+const LIFECYCLE_CHIP_KEYS: Record<string, TranslationKeys> = {
+  assumption: 'com_ui_mm_review_lifecycle_assumption' as TranslationKeys,
+  confirmed: 'com_ui_mm_review_lifecycle_confirmed' as TranslationKeys,
+  tombstone: 'com_ui_mm_review_lifecycle_tombstone' as TranslationKeys,
+  superseded: 'com_ui_mm_review_lifecycle_superseded' as TranslationKeys,
+  personal: 'com_ui_mm_review_lifecycle_personal' as TranslationKeys,
+  reflection: 'com_ui_mm_review_lifecycle_reflection' as TranslationKeys,
+  world: 'com_ui_mm_review_lifecycle_world' as TranslationKeys,
+  unsegmented: 'com_ui_mm_review_lifecycle_unsegmented' as TranslationKeys,
+};
+const STATUS_CHIP_KEYS: Record<string, TranslationKeys> = {
+  active: 'com_ui_mm_review_status_active' as TranslationKeys,
+  tombstone: 'com_ui_mm_review_status_tombstone' as TranslationKeys,
+};
+const STALENESS_CHIP_KEYS: Record<string, TranslationKeys> = {
+  any: 'com_ui_mm_review_staleness_any' as TranslationKeys,
+  fresh: 'com_ui_mm_review_staleness_fresh' as TranslationKeys,
+  stale: 'com_ui_mm_review_staleness_stale' as TranslationKeys,
+};
+const STALENESS_CELL_KEYS: Record<string, TranslationKeys> = {
+  fresh: 'com_ui_mm_review_staleness_fresh' as TranslationKeys,
+  stale: 'com_ui_mm_review_staleness_stale' as TranslationKeys,
+  unknown: 'com_ui_mm_review_staleness_unknown' as TranslationKeys,
+};
 
 /** MM-121: the pill vocabulary per facet. One pill row per facet; within a
  *  row the pills OR, across rows they AND (the facet pattern the dropdowns
@@ -62,8 +88,7 @@ const STALE_AFTER_DAYS = 90;
  *  MM-133: 'subject' removed per Erik's ruling 2026-12-18 - every non-graph
  *  grouping yields ~290 singletons on this corpus, so graph is the sole
  *  meaningful mode and the control is a toggle, not a drop-down. */
-const GROUP_MODES = ['none', 'graph'] as const;
-type GroupByMode = (typeof GROUP_MODES)[number];
+type GroupByMode = 'none' | 'graph';
 
 /** Clamp a user-typed max group size into the wg-browser window (4..60). */
 function clampGroupMax(value: string): number {
@@ -169,7 +194,7 @@ function LifecycleChip({
   testidPrefix?: string;
 }) {
   const localize = useLocalize();
-  const label = localize(labelKey ?? (`com_ui_mm_review_lifecycle_${value}` as TranslationKeys));
+  const label = localize(labelKey ?? LIFECYCLE_CHIP_KEYS[value]);
   return (
     <button
       type="button"
@@ -243,7 +268,7 @@ function PageRow({ page: p, onRowClick }: { page: MMPage; onRowClick: (page: MMP
         {Array.isArray(p.facts) ? p.facts.length : 0}
       </td>
       <td className="text-text-secondary py-1.5 text-xs">
-        {localize(`com_ui_mm_review_staleness_${stalenessOf(p)}`)}
+        {localize(STALENESS_CELL_KEYS[stalenessOf(p)])}
       </td>
     </tr>
   );
@@ -400,7 +425,7 @@ export default function MMReviewPanel({
         setLoadError((e?.message as string) || String(e));
       })
       .finally(() => setLoading(false));
-  }, [lifecycleFilter, statusFilter, domainFilter]);
+  }, [lifecycleFilter, statusFilter, domainFilter, user?.id]);
 
   useEffect(() => {
     loadState();
@@ -694,6 +719,7 @@ export default function MMReviewPanel({
                 value={lc}
                 count={legendCounts[lc]}
                 active={lifecycleFilter === lc}
+                labelKey={LIFECYCLE_CHIP_KEYS[lc]}
                 onToggle={(value) => setLifecycleFilter((cur) => (cur === value ? '' : value))}
               />
             ))}
@@ -716,7 +742,7 @@ export default function MMReviewPanel({
                 value={st}
                 count={statusCounts[st]}
                 active={statusFilter === st}
-                labelKey={`com_ui_mm_review_status_${st}` as TranslationKeys}
+                labelKey={STATUS_CHIP_KEYS[st]}
                 testidPrefix="mm-status-chip"
                 onToggle={(value) => setStatusFilter((cur) => (cur === value ? '' : value))}
               />
@@ -736,10 +762,10 @@ export default function MMReviewPanel({
                 value={st}
                 count={stalenessCounts[st]}
                 active={stalenessFilter === st}
-                labelKey={`com_ui_mm_review_staleness_${st}` as TranslationKeys}
+                labelKey={STALENESS_CHIP_KEYS[st]}
                 testidPrefix="mm-staleness-chip"
                 onToggle={(value) =>
-                  setStalenessFilter((cur) => (cur === value ? 'any' : value))
+                  setStalenessFilter((cur) => (cur === value ? 'any' : (value as StalenessFilter)))
                 }
               />
             ))}
@@ -758,6 +784,7 @@ export default function MMReviewPanel({
                 value={d}
                 count={domainCounts[d]}
                 active={domainFilter === d}
+                labelKey={LIFECYCLE_CHIP_KEYS[d]}
                 testidPrefix="mm-domain-chip"
                 onToggle={(value) => setDomainFilter((cur) => (cur === value ? '' : value))}
               />

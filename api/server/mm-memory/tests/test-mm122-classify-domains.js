@@ -86,7 +86,7 @@ function stubTransport(verdictFor) {
     zeroLLM: false,
     async call(tier, req) {
       calls.push({ tier, input: String(req.input || '') });
-      const ids = [...String(req.input || '').matchAll(/^([a-f0-9]{12})\t/mg)].map((m) => m[1]);
+      const ids = [...String(req.input || '').matchAll(/^([a-f0-9]{12})\t/gm)].map((m) => m[1]);
       const domains = verdictFor(ids);
       return {
         verdict: {
@@ -120,10 +120,30 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
   await db.dropDatabase();
   s = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
   await s.init();
-  await s.appendRow(USER, lessonRow('aaaaaa000001', 'person', 'Example Person prefers morning standups.'));
-  await s.appendRow(USER, lessonRow('aaaaaa000002', 'context', 'The exampleville office has a quiet floor.'));
-  await s.appendRow(USER, lessonRow('aaaaaa000003', 'collaboration', 'When patching vendored code, inspect live process state first.'));
-  await s.appendRow(USER, lessonRow('aaaaaa000004', 'collaboration', 'Never claim a file was written without grepping it back.'));
+  await s.appendRow(
+    USER,
+    lessonRow('aaaaaa000001', 'person', 'Example Person prefers morning standups.'),
+  );
+  await s.appendRow(
+    USER,
+    lessonRow('aaaaaa000002', 'context', 'The exampleville office has a quiet floor.'),
+  );
+  await s.appendRow(
+    USER,
+    lessonRow(
+      'aaaaaa000003',
+      'collaboration',
+      'When patching vendored code, inspect live process state first.',
+    ),
+  );
+  await s.appendRow(
+    USER,
+    lessonRow(
+      'aaaaaa000004',
+      'collaboration',
+      'Never claim a file was written without grepping it back.',
+    ),
+  );
   // An already-stamped row must be skipped by every stage.
   await s.appendRow(
     USER,
@@ -184,10 +204,7 @@ test('case 4: idempotence — a second run stamps nothing new', async () => {
 });
 
 test('case 5: dry run counts, writes nothing', async () => {
-  await s.appendRow(
-    USER,
-    lessonRow('aaaaaa000007', 'person', 'A dry-run-only row.'),
-  );
+  await s.appendRow(USER, lessonRow('aaaaaa000007', 'person', 'A dry-run-only row.'));
   const transport = stubTransport(() => [{ id: 'aaaaaa000007', domain: 'personal' }]);
   const out = await admin.classifyDomains({ store: s, user: USER, transport, dryRun: true });
   eq(out.dryRun, true, 'dry run flagged');
@@ -197,7 +214,12 @@ test('case 5: dry run counts, writes nothing', async () => {
 });
 
 test('case 6: no transport — the LLM stage degrades visibly', async () => {
-  const out = await admin.classifyDomains({ store: s, user: USER, transportOnly: false, cfg: null });
+  const out = await admin.classifyDomains({
+    store: s,
+    user: USER,
+    transportOnly: false,
+    cfg: null,
+  });
   // No cfg and no store-provided transport path: buildModelLayer is never
   // reached because cfg is null in this injected-store run; the LLM stage
   // must report the skip, not throw.
@@ -250,7 +272,7 @@ test('case 8: store.replaceLedgerRow is contract-checked', async () => {
   let threw = false;
   try {
     await s.replaceLedgerRow(USER, { id: 'bogus', lesson: 'no entity' });
-  } catch (e) {
+  } catch (_e) {
     threw = true;
   }
   ok(threw, 'a malformed replacement is refused');
@@ -282,7 +304,10 @@ test('case 9: --test N samples deterministically (even spacing, stable re-run)',
   // both sets). Determinism is the PICK RULE: sorted-by-id, evenly spaced.
   const allRows = await s.listRows(USER, {});
   const realIds = new Set(allRows.map((r) => r.id));
-  ok(seen.every((id) => realIds.has(id)), 'every sampled id is a real row');
+  ok(
+    seen.every((id) => realIds.has(id)),
+    'every sampled id is a real row',
+  );
   // Even spacing: the picked ids span the sorted range.
   const pickedSorted = [...seen].sort((a, b) => a.localeCompare(b));
   ok(pickedSorted[0] < pickedSorted[pickedSorted.length - 1], 'the sample spans the range');

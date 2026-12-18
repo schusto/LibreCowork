@@ -516,15 +516,24 @@ test('facetCounts: lifecycle/status/domain/staleness over the full corpus', asyn
   await s.upsertPage(
     'facet-user',
     page({
-      slug: 'fa', name: 'A', scope: 'person', lifecycle: 'assumption',
-      domains: ['world', 'personal'], facts: [{ text: 'a', valid_from: now }],
+      slug: 'fa',
+      name: 'A',
+      scope: 'person',
+      lifecycle: 'assumption',
+      domains: ['world', 'personal'],
+      facts: [{ text: 'a', valid_from: now }],
     }),
   );
   await s.upsertPage(
     'facet-user',
     page({
-      slug: 'fb', name: 'B', scope: 'person', status: 'tombstone', lifecycle: 'confirmed',
-      domains: ['reflection'], facts: [{ text: 'b', valid_from: old }],
+      slug: 'fb',
+      name: 'B',
+      scope: 'person',
+      status: 'tombstone',
+      lifecycle: 'confirmed',
+      domains: ['reflection'],
+      facts: [{ text: 'b', valid_from: old }],
     }),
   );
   // The legacy shape (no lifecycle, no domains) cannot go through upsertPage
@@ -532,17 +541,26 @@ test('facetCounts: lifecycle/status/domain/staleness over the full corpus', asyn
   // rows actually exist in the ledger.
   await db.collection('mm_pages').insertOne({
     userId: 'facet-user',
-    slug: 'fc', name: 'C', scope: 'person', status: 'active',
+    slug: 'fc',
+    name: 'C',
+    scope: 'person',
+    status: 'active',
     facts: [{ text: 'c' }], // no lifecycle, no domains, no dates
-    see_also: [], sources: 1, fact_count: 1,
+    see_also: [],
+    sources: 1,
+    fact_count: 1,
     front_matter: { title: 'C', scope: 'person', links: [] },
   });
   // A page for ANOTHER user must never be counted.
   await s.upsertPage(
     'facet-other',
     page({
-      slug: 'fo', name: 'O', scope: 'person', lifecycle: 'assumption',
-      domains: ['world'], facts: [{ text: 'o', valid_from: now }],
+      slug: 'fo',
+      name: 'O',
+      scope: 'person',
+      lifecycle: 'assumption',
+      domains: ['world'],
+      facts: [{ text: 'o', valid_from: now }],
     }),
   );
 

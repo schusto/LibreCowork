@@ -32,11 +32,9 @@ const assert = require('assert');
 const MM_DIR = path.resolve(__dirname, '..');
 const PRODUCT_B_DIR = path.resolve(MM_DIR, 'product-b');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
-const { buildSeeAlso, mergeSeeAlso, MAX_SEE_ALSO } = require(path.join(
-  MM_DIR,
-  'core',
-  'see-also.js',
-));
+const { buildSeeAlso, mergeSeeAlso, MAX_SEE_ALSO } = require(
+  path.join(MM_DIR, 'core', 'see-also.js'),
+);
 const republishMod = require(path.join(PRODUCT_B_DIR, 'republish.js'));
 
 const DB_NAME = 'mm_mm115_eval'; // isolated test db, never anything else
@@ -69,7 +67,9 @@ function page(over) {
       name: 'Hub Team',
       scope: 'collaboration',
       status: 'active',
-      facts: [{ text: 'Synthetic lesson about projection caps.', provenance: { type: 'inferred' } }],
+      facts: [
+        { text: 'Synthetic lesson about projection caps.', provenance: { type: 'inferred' } },
+      ],
       see_also: [],
       sources: 1,
       fact_count: 1,
@@ -89,7 +89,10 @@ const cooccurRow = (b, conv, n) => ({
   date: '2026-12-21',
 });
 
-let client, db, store, dbsBefore = [];
+let client,
+  db,
+  store,
+  dbsBefore = [];
 
 async function main() {
   test('connect to live Mongo, record db list BEFORE, seed isolated db', async () => {
@@ -117,7 +120,11 @@ async function main() {
     const hub = map['hub-team'];
     ok(Array.isArray(hub), 'hub-team projected');
     const cooccur = hub.filter((e) => e.type === 'cooccur');
-    eq(cooccur.length, 5, `exactly MAX_SEE_ALSO cooccur entries survive the cap, got ${cooccur.length}`);
+    eq(
+      cooccur.length,
+      5,
+      `exactly MAX_SEE_ALSO cooccur entries survive the cap, got ${cooccur.length}`,
+    );
     // Evidence order: n desc (n=8,7,6,5,4 kept; n=3,2,1 dropped).
     eq(
       cooccur.map((e) => e.to),
@@ -143,7 +150,11 @@ async function main() {
     // A far side with more than 5 kept pairs is capped the same way.
     const rows2 = [];
     for (let i = 1; i <= 8; i++) {
-      rows2.push({ ...cooccurRow('hub-team', `conv-b-${i}`, 9 - i), b: 'shared-hub', a: `far-${String(i).padStart(2, '0')}` });
+      rows2.push({
+        ...cooccurRow('hub-team', `conv-b-${i}`, 9 - i),
+        b: 'shared-hub',
+        a: `far-${String(i).padStart(2, '0')}`,
+      });
     }
     const map2 = buildSeeAlso(rows2);
     eq(
@@ -177,7 +188,11 @@ async function main() {
     }
     const map = buildSeeAlso(rows);
     const related = map['hub-team'].filter((e) => e.type === 'related');
-    eq(related.length, 9, `all 9 related entries survive (LLM-endorsed, uncapped), got ${related.length}`);
+    eq(
+      related.length,
+      9,
+      `all 9 related entries survive (LLM-endorsed, uncapped), got ${related.length}`,
+    );
   });
 
   // ── c. mergeSeeAlso whitelist semantics ───────────────────────────────────
@@ -197,7 +212,10 @@ async function main() {
     const derivedKeys = new Set(derived.map((e) => `${e.type}|${e.to}`));
     const merged = mergeSeeAlso(existing, derived, 'hub-team', derivedKeys);
     const keys = merged.map((e) => `${e.type}:${e.to}`);
-    ok(!keys.includes('related:stale-page'), `stale explicit related purged: ${JSON.stringify(keys)}`);
+    ok(
+      !keys.includes('related:stale-page'),
+      `stale explicit related purged: ${JSON.stringify(keys)}`,
+    );
     ok(keys.includes('related:backed-page'), 'ledger-backed explicit related kept');
     ok(keys.includes('supersedes:old-page'), 'explicit non-related entry always kept');
     ok(keys.includes('cooccur:co-page'), 'derived entry projected');
@@ -249,7 +267,10 @@ async function main() {
     ok(r && r.slug === 'hub-team', 'republish returned the page');
     const stored = await store.getPage(USER, { slug: 'hub-team' });
     const keys = stored.see_also.map((e) => `${e.type}:${e.to}`);
-    ok(!keys.includes('related:stale-page'), `stale edge purged by republish: ${JSON.stringify(keys)}`);
+    ok(
+      !keys.includes('related:stale-page'),
+      `stale edge purged by republish: ${JSON.stringify(keys)}`,
+    );
     ok(keys.includes('related:fresh-page'), 'ledger-backed edge present');
     ok(keys.includes('supersedes:old-page'), 'supersedes entry kept');
   });

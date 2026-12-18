@@ -252,7 +252,11 @@ test('RED->GREEN: non-admin authenticated GET /cost gets 403, no meter payload',
 test('MM-96: a user doc carrying roles:[{key:ADMIN}] but NO capability still gets 403', async () => {
   // The old broken predicate passed on this shape; the capability gate must not.
   const res = await callRoute('/cost', { id: 'mm91-fake-roles-admin', roles: [{ key: 'ADMIN' }] });
-  eq(res.statusCode, 403, `a roles-shaped user without the capability must get 403, got ${res.statusCode}`);
+  eq(
+    res.statusCode,
+    403,
+    `a roles-shaped user without the capability must get 403, got ${res.statusCode}`,
+  );
 });
 
 test('non-admin with a non-ADMIN role string still gets 403', async () => {

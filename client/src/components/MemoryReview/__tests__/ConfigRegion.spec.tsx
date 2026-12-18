@@ -487,7 +487,12 @@ describe('ConfigRegion', () => {
 
   it('toggling a ceiling-enabled pass PUTs the new state and reflects the response', async () => {
     mockMmPutPassPrefs.mockResolvedValue({
-      ceiling: { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: true },
+      ceiling: {
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: true,
+        linkJudge: true,
+      },
       // The server echoes the stored doc: the opt-in stuck.
       user: { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: true },
       clamped: [],
@@ -524,7 +529,12 @@ describe('ConfigRegion', () => {
    * other passes. The toggle must PUT the FULL desired state. */
   it('MM-59: toggling personalLearning PUTs the FULL three-key state, not a single key', async () => {
     mockMmPutPassPrefs.mockResolvedValue({
-      ceiling: { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: true },
+      ceiling: {
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: true,
+        linkJudge: true,
+      },
       user: { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: true },
       clamped: [],
     });
@@ -551,8 +561,18 @@ describe('ConfigRegion', () => {
 
   it('MM-59: toggling extraction (currently on) PUTs the full state with extraction off', async () => {
     mockMmPutPassPrefs.mockResolvedValue({
-      ceiling: { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: true },
-      user: { extraction: false, agentImprovement: false, personalLearning: false, linkJudge: false },
+      ceiling: {
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: true,
+        linkJudge: true,
+      },
+      user: {
+        extraction: false,
+        agentImprovement: false,
+        personalLearning: false,
+        linkJudge: false,
+      },
       clamped: [],
     });
     render(<ConfigRegion />);
@@ -604,8 +624,18 @@ describe('ConfigRegion', () => {
 
   it('MM-70: ceiling-disabled linkJudge renders locked with the admin badge', async () => {
     mockMmPassPrefs.mockResolvedValue({
-      ceiling: { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: false },
-      user: { extraction: true, agentImprovement: false, personalLearning: false, linkJudge: false },
+      ceiling: {
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: true,
+        linkJudge: false,
+      },
+      user: {
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: false,
+        linkJudge: false,
+      },
     });
     render(<ConfigRegion />);
     await screen.findByTestId('mm-config-pass-linkJudge');
@@ -615,7 +645,12 @@ describe('ConfigRegion', () => {
 
   it('MM-70: toggling linkJudge PUTs the FULL four-key state', async () => {
     mockMmPutPassPrefs.mockResolvedValue({
-      ceiling: { extraction: true, agentImprovement: false, personalLearning: true, linkJudge: true },
+      ceiling: {
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: true,
+        linkJudge: true,
+      },
       user: { extraction: true, agentImprovement: false, personalLearning: false, linkJudge: true },
       clamped: [],
     });

@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useLocalize } from '~/hooks';
 import type { MMPromptRevision } from '../api';
+import { useLocalize } from '~/hooks';
 
 /** Per-slot revision-history state (same shape as ConfigRegion's). */
 export interface RevisionHistoryState {

@@ -207,8 +207,18 @@ test('GET /pass-prefs: ceiling + effective user booleans (doc-less user = ceilin
     { userId: 'user-a', config: configDefault },
   );
   eq(res.statusCode, 200);
-  eq(res.body.ceiling, { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true });
-  eq(res.body.user, { extraction: true, agentImprovement: true, personalLearning: true, linkJudge: true });
+  eq(res.body.ceiling, {
+    extraction: true,
+    agentImprovement: true,
+    personalLearning: true,
+    linkJudge: true,
+  });
+  eq(res.body.user, {
+    extraction: true,
+    agentImprovement: true,
+    personalLearning: true,
+    linkJudge: true,
+  });
   eq(await db.collection('mm_user_pass_prefs').countDocuments({}), 0, 'GET wrote nothing');
 });
 
@@ -223,7 +233,12 @@ test('GET /pass-prefs: reflects the stored preference; user isolation holds', as
     {},
     { userId: 'user-a', config: configDefault },
   );
-  eq(a.body.user, { extraction: false, agentImprovement: true, personalLearning: true, linkJudge: true });
+  eq(a.body.user, {
+    extraction: false,
+    agentImprovement: true,
+    personalLearning: true,
+    linkJudge: true,
+  });
   const b = await call(
     firstHandler('/pass-prefs'),
     {},
@@ -250,7 +265,12 @@ test('PUT /pass-prefs: stores the choice, clamps to the ceiling, reports clamped
     },
   );
   eq(res.statusCode, 200);
-  eq(res.body.ceiling, { extraction: false, agentImprovement: true, personalLearning: true, linkJudge: true });
+  eq(res.body.ceiling, {
+    extraction: false,
+    agentImprovement: true,
+    personalLearning: true,
+    linkJudge: true,
+  });
   eq(
     res.body.user,
     { extraction: false, agentImprovement: false, personalLearning: true, linkJudge: true },
@@ -313,7 +333,10 @@ test('MM-70: the judge ceiling is nested (linkGrowth.judgeEnabled); a judge opt-
   eq(res.statusCode, 200);
   eq(res.body.ceiling.linkJudge, false, 'the nested judgeEnabled:false is the ceiling');
   eq(res.body.user.linkJudge, false, 'the judge opt-in is clamped off');
-  ok(res.body.clamped.includes('linkJudge'), `clamped names linkJudge: ${JSON.stringify(res.body.clamped)}`);
+  ok(
+    res.body.clamped.includes('linkJudge'),
+    `clamped names linkJudge: ${JSON.stringify(res.body.clamped)}`,
+  );
 });
 
 test('PUT /pass-prefs: missing passes body -> 400', async () => {

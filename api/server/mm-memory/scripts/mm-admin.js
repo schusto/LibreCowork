@@ -354,7 +354,9 @@ async function linkRun(opts = {}) {
       ...(flags.user ? { userId: flags.user } : {}),
       ...(flags.force === true ? { force: true } : {}),
       ...(flags.dryRun === true ? { dryRun: true } : {}),
-      ...(Number.isFinite(flags.budgetMs) && flags.budgetMs > 0 ? { budgetMs: flags.budgetMs } : {}),
+      ...(Number.isFinite(flags.budgetMs) && flags.budgetMs > 0
+        ? { budgetMs: flags.budgetMs }
+        : {}),
     });
     console.log(JSON.stringify(summary, null, 2));
     printVerdict(summary);
@@ -435,7 +437,7 @@ async function skillCandidates(opts = {}) {
     const summary = await promotion.runPass({
       userId: flags.user,
       ...(flags.dryRun === true ? { dryRun: true } : {}),
-      ...(typeof flags.out === 'string' && flags.out
+      ...(typeof flags.out === 'string' && flags.out // eslint-disable-line no-nested-ternary
         ? { outDir: flags.out }
         : typeof spCfg.outDir === 'string' && spCfg.outDir
           ? { outDir: spCfg.outDir }
@@ -590,7 +592,6 @@ async function republish(opts = {}) {
       // (resolveConn discipline), so an env-pointed run enumerates the same
       // deployment's users.
       const cfg = resolveConfig(opts.configPath ? { configPath: opts.configPath } : {});
-      const route = loadRoute();
       const { createIngestAdapter } = require('../product-b/ingest.js');
       const adapter = createIngestAdapter({
         connectionString: resolveConn(cfg.mm) || undefined,
@@ -846,16 +847,16 @@ async function classifyDomains(opts = {}) {
       out.alreadyStamped += lessons.length - unstamped.length;
 
       // Stage 1: scope mapping (deterministic).
-      const scopeCandidates = unstamped.filter(
-        (r) => SCOPE_MAP[(r.entity || {}).scope],
-      );
-      let llmCandidates = unstamped.filter(
-        (r) => !SCOPE_MAP[(r.entity || {}).scope],
-      );
+      const scopeCandidates = unstamped.filter((r) => SCOPE_MAP[(r.entity || {}).scope]);
+      let llmCandidates = unstamped.filter((r) => !SCOPE_MAP[(r.entity || {}).scope]);
       // MM-122: --test=N samples at most N rows per user. Deterministic:
       // sorted by id first, then evenly spaced picks, so a diagnostic run
       // and a re-run see the SAME rows (no flapping sample).
-      if (Number.isInteger(opts.testLimit) && opts.testLimit > 0 && llmCandidates.length > opts.testLimit) {
+      if (
+        Number.isInteger(opts.testLimit) &&
+        opts.testLimit > 0 &&
+        llmCandidates.length > opts.testLimit
+      ) {
         const sorted = [...llmCandidates].sort((x, y) => String(x.id).localeCompare(String(y.id)));
         const step = sorted.length / opts.testLimit;
         const picked = [];

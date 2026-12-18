@@ -204,3 +204,7 @@ scripts/activity-labels/results/
 
 # Mutation testing sandboxes
 .stryker-tmp/
+
+# Temporary directories
+api/server/mm-memory/product-b/tests/scratch/
+docs/tmp/

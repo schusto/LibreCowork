@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, useToastContext } from '@librechat/client';
-import { useLocalize } from '~/hooks';
 import { mmAliasRevoke, mmPageAliases, MMAliasRow } from '../api';
+import { useLocalize } from '~/hooks';
 
 /** MM-67 (scope 4): the page's alias state shape (the parent DetailRegion
  *  owns the loaded state; the type travels with the section). */
@@ -76,96 +76,96 @@ export default function AliasSection({
 
   return (
     <>
-            {aliases?.isAlias && (
-              <div className="border-border-medium border-t pt-2">
-                <h4 className="text-text-secondary text-xs font-medium">
-                  {localize('com_ui_mm_review_detail_alias_title')}
-                </h4>
-                <p data-testid="mm-alias-statement" className="text-text-primary mt-1 text-xs">
-                  {localize('com_ui_mm_review_detail_alias_statement', {
-                    canonical: aliases.aliasOf ?? aliases.canonical,
-                  })}
-                </p>
-                {aliases.aliasOf &&
-                  (onNavigateToSlug ? (
-                    <button
-                      type="button"
-                      className="text-text-primary font-mono underline"
-                      aria-label={localize('com_ui_mm_review_detail_alias_open_aria', {
-                        slug: aliases.aliasOf,
-                      })}
-                      onClick={() => onNavigateToSlug(aliases.aliasOf as string)}
-                    >
-                      {aliases.aliasOf}
-                    </button>
-                  ) : (
-                    <span className="text-text-primary font-mono">{aliases.aliasOf}</span>
-                  ))}
-                {(aliasVerdictRow?.why || aliasVerdictRow?.date) && (
-                  <p data-testid="mm-alias-why" className="text-text-secondary mt-0.5 text-xs">
-                    {[
-                      aliasVerdictRow?.date,
-                      aliasVerdictRow?.why
-                        ? localize('com_ui_mm_review_detail_alias_why', { why: aliasVerdictRow.why })
-                        : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                )}
-                <div className="mt-1.5">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className=""
-                    disabled={busyRevoke}
-                    data-testid="mm-alias-revoke"
-                    onClick={() => setConfirmingRevoke((v) => !v)}
-                  >
-                    {localize('com_ui_mm_review_detail_alias_revoke')}
-                  </Button>
-                </div>
-                {confirmingRevoke && (
-                  <div
-                    data-testid="mm-alias-revoke-confirm"
-                    className="border-border-medium bg-surface-secondary mt-1 rounded-md border p-2"
-                  >
-                    <p className="text-text-primary text-xs">
-                      {localize('com_ui_mm_review_detail_alias_revoke_confirm')}
-                    </p>
-                    <div className="mt-1 flex gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        disabled={busyRevoke}
-                        data-testid="mm-alias-revoke-final"
-                        onClick={doRevokeAlias}
-                      >
-                        {localize('com_ui_mm_review_detail_alias_revoke_yes')}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyRevoke}
-                        data-testid="mm-alias-revoke-cancel"
-                        onClick={() => setConfirmingRevoke(false)}
-                      >
-                        {localize('com_ui_mm_review_detail_alias_revoke_no')}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                {revokeError && (
-                  <p
-                    data-testid="mm-alias-revoke-error"
-                    role="alert"
-                    className="text-text-primary mt-1 text-xs"
-                  >
-                    {localize('com_ui_mm_review_detail_alias_revoke_failed', { error: revokeError })}
-                  </p>
-                )}
+      {aliases?.isAlias && (
+        <div className="border-border-medium border-t pt-2">
+          <h4 className="text-text-secondary text-xs font-medium">
+            {localize('com_ui_mm_review_detail_alias_title')}
+          </h4>
+          <p data-testid="mm-alias-statement" className="text-text-primary mt-1 text-xs">
+            {localize('com_ui_mm_review_detail_alias_statement', {
+              canonical: aliases.aliasOf ?? aliases.canonical,
+            })}
+          </p>
+          {aliases.aliasOf &&
+            (onNavigateToSlug ? (
+              <button
+                type="button"
+                className="text-text-primary font-mono underline"
+                aria-label={localize('com_ui_mm_review_detail_alias_open_aria', {
+                  slug: aliases.aliasOf,
+                })}
+                onClick={() => onNavigateToSlug(aliases.aliasOf as string)}
+              >
+                {aliases.aliasOf}
+              </button>
+            ) : (
+              <span className="text-text-primary font-mono">{aliases.aliasOf}</span>
+            ))}
+          {(aliasVerdictRow?.why || aliasVerdictRow?.date) && (
+            <p data-testid="mm-alias-why" className="text-text-secondary mt-0.5 text-xs">
+              {[
+                aliasVerdictRow?.date,
+                aliasVerdictRow?.why
+                  ? localize('com_ui_mm_review_detail_alias_why', { why: aliasVerdictRow.why })
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
+          <div className="mt-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              className=""
+              disabled={busyRevoke}
+              data-testid="mm-alias-revoke"
+              onClick={() => setConfirmingRevoke((v) => !v)}
+            >
+              {localize('com_ui_mm_review_detail_alias_revoke')}
+            </Button>
+          </div>
+          {confirmingRevoke && (
+            <div
+              data-testid="mm-alias-revoke-confirm"
+              className="border-border-medium bg-surface-secondary mt-1 rounded-md border p-2"
+            >
+              <p className="text-text-primary text-xs">
+                {localize('com_ui_mm_review_detail_alias_revoke_confirm')}
+              </p>
+              <div className="mt-1 flex gap-1.5">
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={busyRevoke}
+                  data-testid="mm-alias-revoke-final"
+                  onClick={doRevokeAlias}
+                >
+                  {localize('com_ui_mm_review_detail_alias_revoke_yes')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busyRevoke}
+                  data-testid="mm-alias-revoke-cancel"
+                  onClick={() => setConfirmingRevoke(false)}
+                >
+                  {localize('com_ui_mm_review_detail_alias_revoke_no')}
+                </Button>
               </div>
-            )}
+            </div>
+          )}
+          {revokeError && (
+            <p
+              data-testid="mm-alias-revoke-error"
+              role="alert"
+              className="text-text-primary mt-1 text-xs"
+            >
+              {localize('com_ui_mm_review_detail_alias_revoke_failed', { error: revokeError })}
+            </p>
+          )}
+        </div>
+      )}
     </>
   );
 }

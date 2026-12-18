@@ -193,8 +193,16 @@ test('baseUrl normalization: base form gets /embeddings appended, full form kept
   // handle at construction, but embed() never touches it.
   const dbStub = { collection: () => ({}) };
   const fromBase = createEmbeddingStore({ db: dbStub, enabled: true, baseUrl: 'http://x:9000/v1' });
-  const fromFull = createEmbeddingStore({ db: dbStub, enabled: true, baseUrl: 'http://x:9000/v1/embeddings' });
-  const fromBaseSlash = createEmbeddingStore({ db: dbStub, enabled: true, baseUrl: 'http://x:9000/v1/' });
+  const fromFull = createEmbeddingStore({
+    db: dbStub,
+    enabled: true,
+    baseUrl: 'http://x:9000/v1/embeddings',
+  });
+  const fromBaseSlash = createEmbeddingStore({
+    db: dbStub,
+    enabled: true,
+    baseUrl: 'http://x:9000/v1/',
+  });
   const captured = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -217,7 +225,9 @@ test('baseUrl normalization: base form gets /embeddings appended, full form kept
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
 
-let client, s, dbsBefore = [];
+let client,
+  s,
+  dbsBefore = [];
 
 test('connect to live Mongo, record db list BEFORE, drop and seed mm_mm114_eval', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -270,7 +280,7 @@ test('case 2: embedder.upsertPage throws -> republish returns normally, result i
   let r = null;
   try {
     r = await republishMod.republishPageSeeAlso(s, USER, 'beta-project', allRows, stub);
-  } catch (e) {
+  } catch (_e) {
     threw = true;
   }
   ok(!threw, 'republishPageSeeAlso must NOT throw on an embedder failure');
@@ -286,7 +296,7 @@ test('case 2: embedder.upsertPage throws -> republish returns normally, result i
 // ── case 3: no embedder argument — stub never called ────────────────────────
 
 test('case 3: no embedder argument -> byte-identical old behaviour, stub never called', async () => {
-  const { stub, rec } = stubEmbedder();
+  const { stub: _stub, rec } = stubEmbedder();
   const allRows = await s.listRows(USER, {});
   const before = await s.getPage(USER, { slug: 'zeta-team' });
   const beforeJson = JSON.stringify(before);
@@ -349,7 +359,7 @@ test('case 5b: real embedding store + canned fetch -> exactly one doc per page a
   globalThis.fetch = async (url, init) => {
     fetchCalls++;
     const body = JSON.parse(init.body);
-    const text = String(body.input && body.input[0] || '');
+    const text = String((body.input && body.input[0]) || '');
     // Canned deterministic vector derived from the text: same text in, same
     // vector out (that is what makes the upsert a REPLACE).
     let h = 0;
@@ -418,7 +428,11 @@ test('case 6b: embed core with enabled config embeds the user pages (store-injec
     eq(out.pages, 3, 'three pages listed');
     eq(out.embedded, 3, 'three embedded');
     eq(out.failed, [], 'no failures');
-    const docs = await s.db().collection(embeddingsMod.EMBED_COLLECTION).find({ userId: USER }).toArray();
+    const docs = await s
+      .db()
+      .collection(embeddingsMod.EMBED_COLLECTION)
+      .find({ userId: USER })
+      .toArray();
     eq(docs.length, 3, 'still exactly one doc per page (idempotent replace)');
   } finally {
     globalThis.fetch = origFetch;

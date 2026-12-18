@@ -98,8 +98,8 @@ const mockMmPromptSave = mmPromptSave as jest.Mock;
 const mockMmConfig = mmConfig as jest.Mock;
 const mockMmPassPrefs = mmPassPrefs as jest.Mock;
 const mockMmPutPassPrefs = mmPutPassPrefs as jest.Mock;
-const mockMmRebuildEstimate = mmRebuildEstimate as jest.Mock;
-const mockMmRebuildRun = mmRebuildRun as jest.Mock;
+const _mockMmRebuildEstimate = mmRebuildEstimate as jest.Mock;
+const _mockMmRebuildRun = mmRebuildRun as jest.Mock;
 
 const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning'];
 
@@ -164,10 +164,7 @@ describe('ConfigRegion behavior (MM-134 refactor)', () => {
         'true',
       ),
     );
-    expect(screen.getByTestId('mm-config-pass-extraction')).toHaveAttribute(
-      'data-enabled',
-      'true',
-    );
+    expect(screen.getByTestId('mm-config-pass-extraction')).toHaveAttribute('data-enabled', 'true');
     expect(screen.getByTestId('mm-config-pass-toggle-extraction')).toHaveAttribute(
       'aria-checked',
       'true',
@@ -181,10 +178,7 @@ describe('ConfigRegion behavior (MM-134 refactor)', () => {
         'false',
       ),
     );
-    expect(screen.getByTestId('mm-config-pass-linkJudge')).toHaveAttribute(
-      'data-enabled',
-      'true',
-    );
+    expect(screen.getByTestId('mm-config-pass-linkJudge')).toHaveAttribute('data-enabled', 'true');
     expect(screen.getByTestId('mm-config-pass-toggle-linkJudge')).toHaveAttribute(
       'aria-checked',
       'true',
@@ -212,7 +206,12 @@ describe('ConfigRegion behavior (MM-134 refactor)', () => {
   it('MM-134: ceiling-disabled pass is locked with the admin badge; enabled toggle PUTs all four pass keys', async () => {
     mockMmPutPassPrefs.mockResolvedValue({
       ceiling: passPrefsResponse().ceiling,
-      user: { extraction: true, agentImprovement: false, personalLearning: false, linkJudge: false },
+      user: {
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: false,
+        linkJudge: false,
+      },
       clamped: [],
     });
     render(<ConfigRegion />);
@@ -265,7 +264,12 @@ describe('ConfigRegion behavior (MM-134 refactor)', () => {
     // The server clamps personalLearning back OFF: the response IS truth.
     resolvePut({
       ceiling: passPrefsResponse().ceiling,
-      user: { extraction: true, agentImprovement: false, personalLearning: false, linkJudge: false },
+      user: {
+        extraction: true,
+        agentImprovement: false,
+        personalLearning: false,
+        linkJudge: false,
+      },
       clamped: ['personalLearning'],
     });
     await waitFor(() =>
@@ -317,9 +321,7 @@ describe('ConfigRegion behavior (MM-134 refactor)', () => {
       expect(
         within(li).getByText('com_ui_mm_review_config_passes_unavailable'),
       ).toBeInTheDocument();
-      expect(
-        within(li).queryByTestId(`mm-config-pass-toggle-${passKey}`),
-      ).not.toBeInTheDocument();
+      expect(within(li).queryByTestId(`mm-config-pass-toggle-${passKey}`)).not.toBeInTheDocument();
     }
     // The standalone link-judge card is honest too, not just the slots.
     expect(screen.getByTestId('mm-config-pass-linkJudge')).toHaveTextContent(

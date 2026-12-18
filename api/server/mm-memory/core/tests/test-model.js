@@ -124,7 +124,12 @@ const SYNTH_B = 'Synthetic conversation beta: a different discussion about deplo
         async call() {
           // The transport itself disables the call (degrade-not-throw shape).
           return {
-            verdict: { verdict: 'disabled', disabled: true, reason: 'endpoint disabled', proposals: [] },
+            verdict: {
+              verdict: 'disabled',
+              disabled: true,
+              reason: 'endpoint disabled',
+              proposals: [],
+            },
           };
         },
       };

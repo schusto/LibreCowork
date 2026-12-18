@@ -30,7 +30,7 @@ const { hybridSearch } = require(path.resolve(__dirname, '..', 'core', 'search.j
 // derived see_also computation moved with republishPage into
 // product-b/republish.js (core/see-also.js remains the shared merge home,
 // MM-65/BE-12, MM-81).
-const { resolveSlug, aliasMap } = require(path.resolve(__dirname, '..', 'core', 'alias.js')); // MM-67 (BE-13)
+const { aliasMap } = require(path.resolve(__dirname, '..', 'core', 'alias.js')); // MM-67 (BE-13)
 const republishMod = require(path.resolve(__dirname, 'republish.js')); // MM-87 (BE-15): shared full-page projection
 // MM-88 (M10-B): the resolve_assumption lifecycle path lives in
 // product-b/resolve.js (createResolveRunner). Lazy-required inside

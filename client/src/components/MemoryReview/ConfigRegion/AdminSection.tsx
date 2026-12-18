@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@librechat/client';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useLocalize } from '~/hooks';
 import type { TranslationKeys } from '~/hooks/useLocalize';
 import { mmIngestRun, mmCostOverview, MMIngestRunSummary, MMCostOverviewResponse } from '../api';
+import { useLocalize } from '~/hooks';
 
 type IngestPhase = 'idle' | 'running' | 'done';
 
@@ -14,10 +14,18 @@ type IngestPhase = 'idle' | 'running' | 'done';
 const KNOWN_PHASES = ['extraction', 'moment', 'baseline', 'distill', 'personal'];
 
 /** The phase label key family: com_ui_mm_review_config_admin_phase_<tier>.
- *  Typed via the plural-base escape so localize() keeps its strict key
- *  check without editing useLocalize. */
-const phaseKey = (tier: string): TranslationKeys =>
-  `com_ui_mm_review_config_admin_phase_${tier}` as unknown as TranslationKeys;
+ *  Explicit per-tier keys (not a template string) so every key is a literal
+ *  in the source: the unused-i18n gate scans for literal keys and would
+ *  otherwise report the family as unused. Typed via the plural-base escape
+ *  so localize() keeps its strict key check without editing useLocalize. */
+const PHASE_KEYS: Record<string, TranslationKeys> = {
+  extraction: 'com_ui_mm_review_config_admin_phase_extraction' as TranslationKeys,
+  moment: 'com_ui_mm_review_config_admin_phase_moment' as TranslationKeys,
+  baseline: 'com_ui_mm_review_config_admin_phase_baseline' as TranslationKeys,
+  distill: 'com_ui_mm_review_config_admin_phase_distill' as TranslationKeys,
+  personal: 'com_ui_mm_review_config_admin_phase_personal' as TranslationKeys,
+};
+const phaseKey = (tier: string): TranslationKeys => PHASE_KEYS[tier] ?? (tier as TranslationKeys);
 
 /** MM-139: one deterministic number format for every headline/drill-down
  *  figure: en-US grouping, no decimals (token counts and call counts are
@@ -354,6 +362,7 @@ export default function AdminSection() {
 
             {/* Rebuild line: absent => not reported; error => the error text
                 (existing behavior). */}
+            {/* eslint-disable-next-line no-nested-ternary -- pre-existing MM-139 shape */}
             {!cost.projection.rebuild ? (
               <p className="text-text-secondary text-xs">
                 {localize('com_ui_mm_review_config_admin_cost_rebuild_cadence_generic')}
@@ -367,9 +376,7 @@ export default function AdminSection() {
                 {localize('com_ui_mm_review_config_admin_cost_rebuild_cadence_generic')}
                 {': '}
                 {localize('com_ui_mm_review_config_admin_cost_headline_rebuild', {
-                  calls: fmt(
-                    (cost.projection.rebuild.totals?.estimated_new_calls as number) ?? 0,
-                  ),
+                  calls: fmt((cost.projection.rebuild.totals?.estimated_new_calls as number) ?? 0),
                   input: fmt(
                     (cost.projection.rebuild.totals?.estimated_input_tokens as number) ?? 0,
                   ),

@@ -104,7 +104,16 @@ stubModule('@librechat/data-schemas', {
   SystemCapabilities: { ACCESS_ADMIN: 'access:admin' },
 });
 
-const ROUTE_FILE = path.resolve(MM_DIR, '..', '..', '..', 'api', 'server', 'routes', 'mm-memory.js');
+const ROUTE_FILE = path.resolve(
+  MM_DIR,
+  '..',
+  '..',
+  '..',
+  'api',
+  'server',
+  'routes',
+  'mm-memory.js',
+);
 if (!require('fs').existsSync(ROUTE_FILE)) {
   console.log('SKIP: routes/mm-memory.js not present in this tree.');
   process.exit(0);
@@ -228,7 +237,11 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
   await s.appendRow(USER_A, assumptionRow({ id: 'aaaaaa0000b1' }));
   await s.appendRow(
     USER_A,
-    assumptionRow({ id: 'aaaaaa0000b2', lesson: 'Example Person owns a blue bicycle.', conv: 'conv-mm116-0002' }),
+    assumptionRow({
+      id: 'aaaaaa0000b2',
+      lesson: 'Example Person owns a blue bicycle.',
+      conv: 'conv-mm116-0002',
+    }),
   );
 });
 
@@ -272,7 +285,11 @@ test('case 3: AGENT-channel single-source confirm WITHOUT a quote stays gated (p
   // an agent-supplied confirm on a single-source row does not promote.
   await s.appendRow(
     USER_A,
-    assumptionRow({ id: 'aaaaaa0000b3', lesson: 'Example Person likes green tea.', conv: 'conv-mm116-0003' }),
+    assumptionRow({
+      id: 'aaaaaa0000b3',
+      lesson: 'Example Person likes green tea.',
+      conv: 'conv-mm116-0003',
+    }),
   );
   const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
   const tools = createResolveTools({ store: s });
@@ -290,7 +307,7 @@ test('case 3: AGENT-channel single-source confirm WITHOUT a quote stays gated (p
   eq(row.lifecycle, 'assumption', 'row stays an assumption');
 });
 
-test('case 3b: list_assumptions slug filter returns only that page\'s statements', async () => {
+test("case 3b: list_assumptions slug filter returns only that page's statements", async () => {
   // MM-117: the detail view fetches by slug; the filter applies BEFORE
   // grouping so the total is the page's real count.
   const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
@@ -476,7 +493,10 @@ test('case 9: MM-120 domain stamping — proposalToRow stamps the producing doma
   // the loop produces carries it, and that list_assumptions surfaces it.
   const { proposalToRow } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
   const batch = { source: { conversation_id: 'conv-dom', date: '2026-12-17' }, batch_id: 'b1' };
-  const proposal = { lesson: 'Example Person domains this fact.', entity_hint: { name: 'example-person', slug: 'example-person' } };
+  const proposal = {
+    lesson: 'Example Person domains this fact.',
+    entity_hint: { name: 'example-person', slug: 'example-person' },
+  };
   const worldRow = proposalToRow(proposal, batch, 'world');
   const reflectionRow = proposalToRow(proposal, batch, 'reflection');
   const legacyRow = proposalToRow(proposal, batch); // no domain: legacy shape
@@ -491,22 +511,42 @@ test('case 9: MM-120 domain stamping — proposalToRow stamps the producing doma
 test('case 10: MM-120 list_assumptions domain filter (personal | reflection | world | unsegmented)', async () => {
   await s.appendRow(
     USER_A,
-    assumptionRow({ id: 'aaaaaa0000f1', lesson: 'Example Person world fact.', conv: 'conv-dom-w', domain: 'world' }),
+    assumptionRow({
+      id: 'aaaaaa0000f1',
+      lesson: 'Example Person world fact.',
+      conv: 'conv-dom-w',
+      domain: 'world',
+    }),
   );
   await s.appendRow(
     USER_A,
-    assumptionRow({ id: 'aaaaaa0000f2', lesson: 'Example Person personal fact.', conv: 'conv-dom-p', domain: 'personal' }),
+    assumptionRow({
+      id: 'aaaaaa0000f2',
+      lesson: 'Example Person personal fact.',
+      conv: 'conv-dom-p',
+      domain: 'personal',
+    }),
   );
   await s.appendRow(
     USER_A,
-    assumptionRow({ id: 'aaaaaa0000f3', lesson: 'Example Person legacy fact.', conv: 'conv-dom-l' }), // no domain
+    assumptionRow({
+      id: 'aaaaaa0000f3',
+      lesson: 'Example Person legacy fact.',
+      conv: 'conv-dom-l',
+    }), // no domain
   );
   const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
   const tools = createResolveTools({ store: s, libDb: () => db });
   const world = await tools.list_assumptions({ userId: USER_A, limit: 200, domain: 'world' });
-  ok(world.assumptions.every((a) => a.domain === 'world'), 'the world filter returns only world rows');
+  ok(
+    world.assumptions.every((a) => a.domain === 'world'),
+    'the world filter returns only world rows',
+  );
   const personal = await tools.list_assumptions({ userId: USER_A, limit: 200, domain: 'personal' });
-  ok(personal.assumptions.every((a) => a.domain === 'personal'), 'the personal filter returns only personal rows');
+  ok(
+    personal.assumptions.every((a) => a.domain === 'personal'),
+    'the personal filter returns only personal rows',
+  );
   const unseg = await tools.list_assumptions({ userId: USER_A, limit: 200, domain: 'unsegmented' });
   ok(
     unseg.assumptions.every((a) => a.domain === undefined),
@@ -596,9 +636,14 @@ test('case 12: MM-124 the page lifecycle stamp is derived, never stale', async (
   // now derived from the live rows on BOTH projection paths.
   const { republishPageSeeAlso } = require(path.join(PRODUCT_B_DIR, 'republish.js'));
   const mkPage = (slug, name) => ({
-    slug, name, scope: 'person', status: 'active',
+    slug,
+    name,
+    scope: 'person',
+    status: 'active',
     facts: [{ text: 'fact for ' + name }],
-    see_also: [], sources: 1, fact_count: 1,
+    see_also: [],
+    sources: 1,
+    fact_count: 1,
     front_matter: { title: name, scope: 'person', links: [] },
   });
 
@@ -615,11 +660,18 @@ test('case 12: MM-124 the page lifecycle stamp is derived, never stale', async (
       context: 'Derived stamp: unconfirmed row.',
     }),
   );
-  await s.upsertPage(USER_A, Object.assign(mkPage('derived-a', 'derived-a'), { lifecycle: 'confirmed' }));
+  await s.upsertPage(
+    USER_A,
+    Object.assign(mkPage('derived-a', 'derived-a'), { lifecycle: 'confirmed' }),
+  );
   let allRows = await s.listRows(USER_A, {});
   await republishPageSeeAlso(s, USER_A, 'derived-a', allRows);
   let page = await s.getPage(USER_A, { slug: 'derived-a' });
-  eq(page.lifecycle, 'assumption', 'a stale confirmed stamp is corrected when an unconfirmed row exists');
+  eq(
+    page.lifecycle,
+    'assumption',
+    'a stale confirmed stamp is corrected when an unconfirmed row exists',
+  );
 
   // (b) Confirm the row through the UI channel (the route passes
   // channel:'ui': the owner attestation promotes a single-source row; the
@@ -634,7 +686,10 @@ test('case 12: MM-124 the page lifecycle stamp is derived, never stale', async (
   eq(page.lifecycle, 'confirmed', 'all rows confirmed -> the stamp derives confirmed');
 
   // (c) A page with NO live rows keeps no stamp.
-  await s.upsertPage(USER_A, Object.assign(mkPage('derived-c', 'derived-c'), { lifecycle: 'confirmed' }));
+  await s.upsertPage(
+    USER_A,
+    Object.assign(mkPage('derived-c', 'derived-c'), { lifecycle: 'confirmed' }),
+  );
   allRows = await s.listRows(USER_A, {});
   await republishPageSeeAlso(s, USER_A, 'derived-c', allRows);
   page = await s.getPage(USER_A, { slug: 'derived-c' });

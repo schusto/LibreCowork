@@ -27,7 +27,7 @@
  *     chunk-split along sorted order remains the hard guarantee, so the
  *     propagation quality only affects grouping coherence, never the size cap.
  */
-import type { MMGroupInput, _MMRelatedEdge } from './api';
+import type { MMGroupInput } from './api';
 
 // ── constants (wg-browser app.js: clamped 4..60, default 12) ────────────────
 
@@ -318,8 +318,8 @@ function commonToken(pages: MMGroupInput[]): string | null {
   const freq = new Map<string, number>();
   const bump = (t: string, w: number) => freq.set(t, (freq.get(t) ?? 0) + w);
   for (const p of pages) {
-    for (const t of tokenize(p.name)) bump(t, 2);
-    for (const t of tokenize(p.subject)) bump(t, 1);
+    for (const t of tokenize(typeof p.name === 'string' ? p.name : undefined)) bump(t, 2);
+    for (const t of tokenize(typeof p.subject === 'string' ? p.subject : undefined)) bump(t, 1);
   }
   let best: string | null = null;
   let bestN = 0;

@@ -465,7 +465,9 @@ async function suggestRefileTargets(store, textOrSlug, opts = {}) {
   // and matching is PREFIX matching via tokenMatches, the same rule the
   // keyword scorer uses. 'syst' now surfaces pages containing 'system'.
   const cfg = loadConfig();
-  const term = String(textOrSlug || '').toLowerCase().trim();
+  const term = String(textOrSlug || '')
+    .toLowerCase()
+    .trim();
   if (term.length < 2) return [];
   const tokens = tokenize(term, cfg);
   if (!tokens.length) return [];

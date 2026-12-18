@@ -126,9 +126,7 @@ function richMessages(convId, baseMin) {
 // only), so the fake transport identifies the conversation by its unique
 // content: each conversation's third user turn carries a unique tag token.
 function convTag(body) {
-  const text = ((body && body.messages) || [])
-    .map((m) => String(m.content || ''))
-    .join('\n');
+  const text = ((body && body.messages) || []).map((m) => String(m.content || '')).join('\n');
   for (const cid of CONVS) if (text.includes(TAG[cid])) return cid;
   return null;
 }
@@ -146,7 +144,6 @@ const TIERS = {
 // Mode 'ok': extraction envelope for the extraction tier, combined sections
 // envelope for the combined tier. (The kill is simulated at the PROPOSE
 // level by killAdapterFor, not here: the fetch never sees the throw.)
-let fetchMode = 'ok';
 const fetchCalls = [];
 function chatBody(content) {
   return {
@@ -320,7 +317,6 @@ async function wipeRows() {
   // ══ 1. KILL SIMULATION ═══════════════════════════════════════════════════
 
   await test('kill simulation: conv 1+2 persisted and advanced, conv 3+4 neither', async () => {
-    fetchMode = 'throw-on-3';
     fetchCalls.length = 0;
     await resetPointers();
     await wipeRows();
@@ -341,9 +337,7 @@ async function wipeRows() {
     const summary = await loop.runPass({ userId: USER });
 
     ok(
-      summary.errors.some(
-        (e) => e.userId === USER && /synthetic kill/.test(String(e.error)),
-      ),
+      summary.errors.some((e) => e.userId === USER && /synthetic kill/.test(String(e.error))),
       `the synthetic kill is recorded in summary.errors, got ${JSON.stringify(summary.errors)}`,
     );
     eq(
@@ -378,7 +372,6 @@ async function wipeRows() {
   // ══ 2. RESUME ════════════════════════════════════════════════════════════
 
   await test('resume: after the kill, conv 3+4 are processed; 1+2 pointers do not regress', async () => {
-    fetchMode = 'ok';
     fetchCalls.length = 0;
     const pBefore = await pointers();
     const rowsBefore = await rowsFor();
@@ -431,7 +424,6 @@ async function wipeRows() {
     await resetPointers();
     await wipeRows();
 
-    fetchMode = 'ok';
     fetchCalls.length = 0;
     const layer = createModelLayer({ transport: buildTransport(), tiers: TIERS });
     // budgetMs via the runPass option: the run stops AFTER conv 2 completes.
@@ -526,7 +518,6 @@ async function wipeRows() {
 
     // Garbage on CONV 3 only: the combined call fails twice (D8 retry), the
     // verdict degrades to combined-call-failed. CONV 1+2+4 succeed.
-    fetchMode = 'ok';
     fetchCalls.length = 0;
     const origFetch = fakeFetch;
     const garbageFetch = async (url, opts) => {

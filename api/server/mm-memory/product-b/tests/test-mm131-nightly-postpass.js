@@ -33,7 +33,6 @@ const fs = require('fs');
 const crypto = require('crypto');
 const assert = require('assert');
 
-const MM_DIR = path.resolve(__dirname, '..', '..');
 const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const { createIngestionLoop } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
@@ -133,7 +132,7 @@ function stubPromptStore() {
       ok(slot === 'skill-promotion', `unexpected slot ${slot}`);
       return REAL_PROMPT;
     },
-    async promptHash(userId, slot) {
+    async promptHash(_userId, _slot) {
       return crypto.createHash('sha256').update(REAL_PROMPT).digest('hex');
     },
   };
@@ -222,7 +221,9 @@ test('enabled: the post-pass drafts at the end of the nightly run', async () => 
   eq(entry.errors, 0);
   eq(entry.outDir, outDir);
   eq(entry.degraded, null);
-  eq(entry.drafts, [{ slug: 'nightly-method', draftPath: path.join(outDir, 'nightly-method', 'SKILL.md') }]);
+  eq(entry.drafts, [
+    { slug: 'nightly-method', draftPath: path.join(outDir, 'nightly-method', 'SKILL.md') },
+  ]);
   // The draft file exists with the DRAFT header.
   const filePath = path.join(outDir, 'nightly-method', 'SKILL.md');
   ok(fs.existsSync(filePath), 'SKILL.md exists');

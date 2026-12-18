@@ -305,9 +305,7 @@ describe('DetailRegion', () => {
       'System Events correlation',
     );
     fireEvent.change(subjectInput, { target: { value: 'sy' } }); // -> 'sy'
-    expect(
-      screen.queryByTestId('mm-refile-suggestion-a1-1'),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mm-refile-suggestion-a1-1')).not.toBeInTheDocument();
     expect(screen.getByTestId('mm-refile-suggestion-a1-0')).toHaveTextContent(
       'com_ui_mm_review_detail_refile_create_new',
     );

@@ -450,7 +450,6 @@ test('store_learning: the page projection follows immediately (MM-123 follow-up)
     ctx,
   );
   ok(!res.isError, `store_learning errored: ${JSON.stringify(res.content)}`);
-  const parsed = JSON.parse(res.content[0].text);
   const page = await store.getPage(U1, { slug: 'projection-follows' });
   ok(page, 'the target page exists after the store');
   const factTexts = (page.facts || []).map((f) => f.text);

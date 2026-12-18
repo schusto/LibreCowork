@@ -159,7 +159,7 @@ function linkKnowledge(rows) {
   const isLink = (r) => r && r.kind === 'link';
   const isReject = (r) => r && r.kind === 'link_reject';
   const isInval = (r) => r && r.kind === 'link_invalidate';
-  const rank = (r) => (isLink(r) ? 2 : isReject(r) ? 1 : 0);
+  const rank = (r) => (isLink(r) ? 2 : isReject(r) ? 1 : 0); // eslint-disable-line no-nested-ternary
   const stamp = (r) => `${String(r.date || '')}|${rank(r)}`;
   for (const r of rows || []) {
     const key = r && typeof r.a === 'string' && typeof r.b === 'string' ? pairKey(r.a, r.b) : '';
@@ -168,7 +168,7 @@ function linkKnowledge(rows) {
     // >= : a later row wins; an equal-date row wins only on the higher rank
     // (tie-break favors accept, exactly the reference semantics).
     if (!prev || stamp(r) >= prev.stamp) {
-      const verdict = isLink(r) ? 'accept' : isReject(r) ? 'reject' : 'invalidate';
+      const verdict = isLink(r) ? 'accept' : isReject(r) ? 'reject' : 'invalidate'; // eslint-disable-line no-nested-ternary
       k.set(key, { verdict, stamp: stamp(r) });
     }
   }
@@ -215,7 +215,15 @@ function pageBrief(page) {
  * whitespace-normalized and trimmed to the first 18 tokens (the reference
  * caps the stored why at 120 chars; MM keeps the same 120-char ceiling).
  */
-async function pairCheck({ pageA, pageB, proposedWhy, promptText, promptHash, modelLayer, userId }) {
+async function pairCheck({
+  pageA,
+  pageB,
+  proposedWhy,
+  promptText,
+  promptHash,
+  modelLayer,
+  userId,
+}) {
   const input = `${promptText}\n\nPAGE A\n${pageBrief(pageA)}\n\nPAGE B\n${pageBrief(pageB)}\n\nPROPOSED REASON: ${proposedWhy || '(none)'}`;
   const { verdict } = await modelLayer.call('link', { input, userId, promptHash });
   if (verdict && verdict.disabled) return { disabled: true, reason: verdict.reason || null };
@@ -229,7 +237,9 @@ async function pairCheck({ pageA, pageB, proposedWhy, promptText, promptHash, mo
     d = null; // unusable answer: the reference parseJsonObject returns null too
   }
   if (!d || typeof d.follow !== 'boolean') return null;
-  const why = String(d.why || '').replace(/\s+/g, ' ').trim();
+  const why = String(d.why || '')
+    .replace(/\s+/g, ' ')
+    .trim();
   return {
     follow: d.follow && why.length >= 8,
     why: why.split(/\s+/).slice(0, 18).join(' ').slice(0, 120),
@@ -241,7 +251,7 @@ function createLinkGrowth({
   modelLayer,
   promptStore,
   appConfig,
-  overlapMin,
+  overlapMin: _overlapMin,
   overlapMinRatio,
   perSlugCap,
   runBudget,
@@ -259,7 +269,7 @@ function createLinkGrowth({
   // wins over the construction option (which carries the yaml ceiling); the
   // ingest loop resolves it from the per-user pass prefs. undefined/absent
   // keeps the construction value (ceiling), same explicit-boolean discipline.
-  runJudgeEnabled,
+  runJudgeEnabled: _runJudgeEnabled,
   // Test-injection override: a semantic leg shaped like
   // createSemanticLeg()'s { vectorSearch, embedder }, or null to force the
   // degraded path. An injected leg WINS over the config-driven leg; when the
@@ -291,13 +301,14 @@ function createLinkGrowth({
     if (typeof judgeEnabled === 'boolean') return judgeEnabled;
     return JUDGE_ENABLED_DEFAULT;
   };
-  const judgeOn = judgeOnRun(undefined);
-  const minRare =
-    Number.isFinite(preFilterMinRareTokens) ? preFilterMinRareTokens : PREFILTER_MIN_RARE_TOKENS;
+  const minRare = Number.isFinite(preFilterMinRareTokens)
+    ? preFilterMinRareTokens
+    : PREFILTER_MIN_RARE_TOKENS;
   // MM-138: the pass-local wall-clock budget. Positive finite number wins;
   // anything else keeps the PLACEHOLDER default (documented as such until
   // the first run records wall-clock).
-  const budgetMsDefault = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : BUDGET_MS_PLACEHOLDER_MS;
+  const budgetMsDefault =
+    Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : BUDGET_MS_PLACEHOLDER_MS;
   // MM-90: the judge's prompt comes from the prompt-store slot 'link-judge'
   // (the same per-user discipline as the ingestion passes). Without a store
   // the judge is not constructed: the pass records a visible degradation
@@ -323,7 +334,7 @@ function createLinkGrowth({
       const { createSemanticLeg } = require('./embeddings.js');
       const db = typeof store.db === 'function' ? store.db() : null;
       legCache = createSemanticLeg({ db, appConfig });
-    } catch (e) {
+    } catch (_e) {
       legCache = null;
     }
     injectedLeg = legCache;
@@ -424,13 +435,20 @@ function createLinkGrowth({
     // superseded away is exactly the dead-statement page the old scan skipped.
     const liveSlugSet = new Set(
       allRows
-        .filter((r) => r && r.kind === undefined && r.lifecycle !== 'superseded' && r.entity && r.entity.slug)
+        .filter(
+          (r) =>
+            r && r.kind === undefined && r.lifecycle !== 'superseded' && r.entity && r.entity.slug,
+        )
         .map((r) => r.entity.slug),
     );
     const supersededSlugs = new Set(
-      [...new Set(allRows.filter((r) => r && r.kind === undefined && r.entity && r.entity.slug).map((r) => r.entity.slug))].filter(
-        (s) => !liveSlugSet.has(s),
-      ),
+      [
+        ...new Set(
+          allRows
+            .filter((r) => r && r.kind === undefined && r.entity && r.entity.slug)
+            .map((r) => r.entity.slug),
+        ),
+      ].filter((s) => !liveSlugSet.has(s)),
     );
     const existingIds = new Set(allRows.map((r) => r && r.id).filter(Boolean));
     // MM-112: verdict memory (linkKnowledge port). Decided pairs are NEVER
@@ -521,7 +539,9 @@ function createLinkGrowth({
     // leave the universe (the old scan's page skip, work-graph.js:2023);
     // the count is reported, never silent.
     const slugs = [...sigBySlug.keys()].filter((s) => !supersededSlugs.has(s)).sort();
-    summary.link.supersededSkipped = [...sigBySlug.keys()].filter((s) => supersededSlugs.has(s)).length;
+    summary.link.supersededSkipped = [...sigBySlug.keys()].filter((s) =>
+      supersededSlugs.has(s),
+    ).length;
     // MM-108: document frequency per token over the signature corpus. A
     // token is NOISY when it occurs in more than noiseT * slugCount slugs:
     // boilerplate vocabulary that survives in nearly every signature. The
@@ -713,12 +733,14 @@ function createLinkGrowth({
         summary.link.llm = true;
       }
       // PER-PAIR judgment (the reference pairCheck shape).
-      const pageA =
-        pageBySlug.get(cand.x) ||
-        { slug: cand.x, name: (sigBySlug.get(cand.x) || {}).name };
-      const pageB =
-        pageBySlug.get(cand.y) ||
-        { slug: cand.y, name: (sigBySlug.get(cand.y) || {}).name };
+      const pageA = pageBySlug.get(cand.x) || {
+        slug: cand.x,
+        name: (sigBySlug.get(cand.x) || {}).name,
+      };
+      const pageB = pageBySlug.get(cand.y) || {
+        slug: cand.y,
+        name: (sigBySlug.get(cand.y) || {}).name,
+      };
       let result = null;
       try {
         result = await pairCheck({

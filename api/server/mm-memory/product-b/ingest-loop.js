@@ -78,6 +78,13 @@ const hygiene = require('./hygiene.js');
 // MM-104: the combined extraction+personal call (MM-103 design).
 const { buildCombinedMessages, combinedPromptHash } = require('./combined-prompt.js');
 const { _userQuoteOk } = require('./ingest-passes.js');
+// MM-140 Layer 1: the ingest-time similarity gate reuses the Layer-2
+// similarity math (republish.js) — one tokenizer, one metric, no duplicate.
+const {
+  lessonTokenSet: mm140TokenSet,
+  lessonSimilarity: mm140Similarity,
+  MM_140_SIMILARITY_THRESHOLD: MM140_DEFAULT_THRESHOLD,
+} = require('./republish.js');
 
 const KIND_TO_ENTITY_TYPE = {
   fact: 'fact',
@@ -192,6 +199,88 @@ function personalSectionProposals(section, cleanedTurns) {
   return { proposals, reasons };
 }
 
+// ── MM-140 Layer 1: the ingest-time similarity gate ─────────────────────────
+// PREVENTION layer: a reworded restatement of an existing fact must not
+// accumulate as a new row. Before a proposed row is appended, it is checked
+// against the user's existing live lesson rows with the MM-99 token-overlap
+// SET ratio (shared tokens / min(|A|,|B|), the same math as link-growth's
+// pair pre-filter, via republish.js' lessonSimilarity — the Layer-2 collapse
+// reuses the identical function). Conservative: only a hit at ratio >=
+// threshold collapses; below it the row appends exactly as before MM-140
+// (zero behavior change). Exact-text duplicates never reach the gate:
+// rowId(convId, lesson) idempotency already dedupes them; this gate handles
+// the REWORDED case only.
+//
+// MERGE-VS-SUPERSEDE (documented decision, option (b) from the MM-140 card):
+// a near-duplicate hit runs the EXISTING MM-130-era lifecycle path —
+// resolve.js' `correct` action (core/lifecycle.js doCorrect): the old wording
+// is TOMBSTONED (link_invalidate audit row + in-place replacement, the
+// established retire/replace pattern) and the NEW wording is stored as a
+// fresh row carrying the newest attestation's conv. This is the card's
+// option (b) "supersede the old wording with the new": wording replacement
+// through the existing lifecycle semantics, never a new state machine.
+//
+// WHY NOT OPTION (a) (recurrence merge): the recurrence pattern (resolve.js
+// ledgerState) only fans out across rows with IDENTICAL statement text —
+// siblings share the lesson exactly. A reworded restatement is not a
+// recurrence sibling, so (a) would require inventing a new merge semantic
+// (append a sibling with different text + in-place wording update without a
+// lifecycle transition), which the provenance rules forbid ("never invent
+// new state semantics"). `correct` is the established wording-replacement
+// path: tombstone + fresh row, both auditable, no fabricated owner ruling
+// (the action carries no attestation: provenance stays 'inferred', the
+// merge NEVER auto-promotes — two-source promotion stays an owner decision).
+//
+// WHY NOT MM-130 SUPEREDE: supersede is typed PAGE-replacement semantics
+// (the loser page gains lifecycle superseded + a typed edge; both pages
+// survive). A reworded fact on the SAME page is not a page replacement;
+// using supersede here would fabricate page-level edges the owner never
+// decided.
+//
+// EVIDENCE: the tombstoned old row keeps its conv; the fresh row carries the
+// incoming conv. The two-source rule counts DISTINCT conversations across
+// recurrence siblings sharing the statement text — a rewording does not
+// fabricate a second source for the OLD text, and the new text starts its
+// own evidence trail. That is the honest accounting.
+//
+// TARGET GROUPING: proposalToRow derives the entity slug from the lesson
+// text (slugify(lesson)-hash6), so a reworded restatement lands on a
+// DIFFERENT slug than the original. The gate therefore groups candidate
+// rows by the stable subject key: entity.subject when present, else
+// entity.name. A candidate WITHOUT a subject key never merges (conservative:
+// never fuzzy-match subjectless rows).
+
+/** The stable grouping key for the gate; null when the row has none. */
+function mm140SubjectKey(row) {
+  const e = (row && row.entity) || {};
+  const subject = String(e.subject || '').trim();
+  if (subject) return subject.toLowerCase();
+  const name = String(e.name || '').trim();
+  return name ? name.toLowerCase() : null;
+}
+
+/**
+ * mm140FindMergeTarget({ rows, candidate, threshold }) -> { row, ratio } | null
+ * Pure: the best (highest-ratio) live lesson row of the candidate's subject
+ * group whose token-overlap ratio with the candidate is >= threshold.
+ * rows: the user's existing live lesson rows (store.listRows).
+ * candidate: the proposed row (proposalToRow output).
+ */
+function mm140FindMergeTarget({ rows, candidate, threshold }) {
+  const key = mm140SubjectKey(candidate);
+  if (!key) return null;
+  const candTokens = mm140TokenSet(candidate.lesson);
+  if (!candTokens.size) return null;
+  let best = null;
+  for (const r of rows || []) {
+    if (!r || r.lesson === undefined) continue;
+    if (mm140SubjectKey(r) !== key) continue;
+    const ratio = mm140Similarity(candTokens, mm140TokenSet(r.lesson));
+    if (ratio >= threshold && (!best || ratio > best.ratio)) best = { row: r, ratio };
+  }
+  return best;
+}
+
 /** Map one contract proposal (post-mapProposal) to a ledger lessonRow. */
 // MM-120: the producing prompt's DOMAIN. The ingestion loop knows which pass
 // produced each row, so the domain is stamped at append time (same discipline
@@ -249,6 +338,8 @@ function createIngestionLoop({
   passes,
   passPrefs,
   embedder: embedderOption,
+  mm140Threshold: mm140ThresholdOption,
+  mm140ResolveRunner: mm140ResolveRunnerOption,
 } = {}) {
   if (!store || typeof store.appendRow !== 'function')
     throw new Error('ingest-loop: store with appendRow is required');
@@ -263,6 +354,153 @@ function createIngestionLoop({
   const toggle = (key) => {
     if (passes && typeof passes[key] === 'boolean') return passes[key];
     return passesCfg[key] !== false;
+  };
+
+  // MM-140 Layer 1: the ingest-time similarity gate threshold. Default the
+  // MM-136 measurement (0.5, republish.js' MM_140_SIMILARITY_THRESHOLD);
+  // override via options.mm140Threshold or config
+  // memory.mm.ingest.mm140Threshold (number in (0, 1]). A non-number or an
+  // out-of-range value falls back to the default (never silently disables).
+  const mm140ThresholdRaw = (() => {
+    if (typeof mm140ThresholdOption === 'number') return mm140ThresholdOption;
+    if (mmCfg.ingest && typeof mmCfg.ingest.mm140Threshold === 'number')
+      return mmCfg.ingest.mm140Threshold;
+    return MM140_DEFAULT_THRESHOLD;
+  })();
+  const mm140Threshold =
+    typeof mm140ThresholdRaw === 'number' && mm140ThresholdRaw > 0 && mm140ThresholdRaw <= 1
+      ? mm140ThresholdRaw
+      : MM140_DEFAULT_THRESHOLD;
+
+  // MM-140 Layer 1: the resolve runner the gate uses for the `correct`
+  // replacement. Injected via the `mm140ResolveRunner` option (the route and
+  // the admin CLI construct it with the same store the loop uses); when
+  // absent the gate degrades to plain append (never blocks ingestion, never
+  // throws). Lazy-required to keep the module graph acyclic.
+  let mm140ResolveRunner = mm140ResolveRunnerOption || null;
+  const ensureMm140Resolve = () => {
+    if (mm140ResolveRunner) return mm140ResolveRunner;
+    try {
+      const { createResolveRunner } = require('./resolve.js');
+      mm140ResolveRunner = createResolveRunner({ store });
+      return mm140ResolveRunner;
+    } catch (e) {
+      console.error(`[mm140-gate] resolve runner unavailable: ${e.message}`);
+      return null;
+    }
+  };
+
+  // MM-140 Layer 1: the ONE persistence path every proposed row goes
+  // through. Appends via store.appendRow exactly as before MM-140, UNLESS
+  // the row hits the similarity gate against the user's existing live rows
+  // (same subject key, token-overlap ratio >= mm140Threshold), in which case
+  // the old wording is REPLACED through the existing lifecycle path
+  // (resolve.js `correct`: tombstone + fresh row — see the Layer-1 block
+  // doc above). Returns { outcome: 'appended' | 'replaced', ... }.
+  const persistRow = async (uid, row) => {
+    const subjectKey = mm140SubjectKey(row);
+    if (subjectKey && typeof store.listRows === 'function') {
+      // The gate needs the existing rows of the row's subject group. The
+      // entitySlug index filter does not fit (the slug is lesson-derived and
+      // differs per rewording), so the query is userId-scoped and the JS
+      // filter is the subject key. Only lesson rows, only live.
+      const existing = await store.listRows(uid, {});
+      const live = existing.filter(
+        (r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined,
+      );
+      // Replay rule: a conversation that already has a row in this subject
+      // group is a REPLAY, not a new attestation. Falling through to
+      // appendRow makes the replay an idempotent no-op (deterministic rowId
+      // for the exact wording; the tombstoned old wording keeps its id and
+      // stays retired). Without this, a replay re-proposes BOTH wordings and
+      // the gate corrects each against the other in an endless ping-pong.
+      const convSeen = existing.some(
+        (r) => r.kind === undefined && r.conv === row.conv && mm140SubjectKey(r) === subjectKey,
+      );
+      if (convSeen) {
+        // The wording already live in this subject group? Skip: the fresh row
+        // from a previous correct has a salted id, so appendRow would create a
+        // second live copy. Otherwise appendRow is the deterministic-id no-op
+        // (the tombstoned row keeps its id and stays retired).
+        const replayLive = live.some(
+          (r) => String(r.lesson || '').toLowerCase() === String(row.lesson || '').toLowerCase(),
+        );
+        if (replayLive) return { outcome: 'skipped', reason: 'replay-live' };
+        await store.appendRow(uid, row);
+        return { outcome: 'appended', replay: true };
+      }
+      const candKey = String(row.lesson || '').toLowerCase();
+      const dead = existing.filter(
+        (r) => r.lesson !== undefined && r.lifecycle === 'tombstone' && r.kind === undefined,
+      );
+      const exactLive = live.some((r) => String(r.lesson || '').toLowerCase() === candKey);
+      // Similarity against TOMBSTONES is the replay guard: a wording the gate
+      // already retired must not resurrect. Exact live matches fall through to
+      // appendRow idempotency (same conv => deterministic-id no-op; different
+      // conv => the recurrence sibling append, the pre-MM-140 behavior).
+      // A live similar match REPLACES; a tombstoned-wording match SKIPS
+      // (the gate already retired that wording; re-appending would resurrect
+      // it). Exact live matches fall through to appendRow idempotency.
+      const deadHit = mm140FindMergeTarget({
+        rows: dead,
+        candidate: row,
+        threshold: mm140Threshold,
+      });
+      // The candidate is NEVER its own replacement: doCorrect tombstones the
+      // target and appends a fresh row, so a replay re-proposing the same
+      // wording must fall through to appendRow idempotency (same conv =>
+      // deterministic-id no-op), not re-tombstone the fresh row.
+      const liveHit = mm140FindMergeTarget({
+        rows: live,
+        candidate: row,
+        threshold: mm140Threshold,
+      });
+      const selfHit = liveHit && String(liveHit.row.lesson || '').toLowerCase() === candKey;
+      const hit = exactLive || selfHit ? null : liveHit;
+      if (!exactLive && !selfHit && deadHit && !liveHit)
+        return { outcome: 'skipped', reason: 'tombstoned' };
+
+      if (process.env.MM140_GATE_DEBUG) {
+        console.error(
+          `[mm140-gate] candidate="${String(row.lesson).slice(0, 40)}" key=${subjectKey} ` +
+            `live=${live.length} hit=${hit ? hit.row.id.slice(0, 6) + '@' + hit.ratio.toFixed(2) : 'none'}`,
+        );
+      }
+      const runner = hit ? ensureMm140Resolve() : null;
+      if (hit && runner) {
+        // Option (b): wording replacement through the EXISTING lifecycle
+        // path — resolve.js `correct` (tombstone the old row with a
+        // link_invalidate audit row, store the new wording as a fresh row).
+        // No attestation is supplied: provenance stays inferred, nothing is
+        // auto-promoted. The runner is injected (see ensureMm140Resolve);
+        // without it the gate degrades to append (never blocks ingestion).
+        try {
+          const res = await runner.resolveAssumption({
+            userId: uid,
+            id: hit.row.id,
+            decision: 'correct',
+            new_text: row.lesson,
+            // The incoming conversation travels as the action's conv: the
+            // fresh row carries it (doCorrect: fresh.conv = action.conv ||
+            // row.conv), so the new wording's evidence trail starts at the
+            // conversation that attested it.
+            conv: row.conv,
+          });
+          return {
+            outcome: 'replaced',
+            targetId: hit.row.id,
+            newRowId: res.outcome && res.outcome.newRow,
+          };
+        } catch (e) {
+          // A failed replacement must never fail the ingestion run: log and
+          // fall through to the plain append (the redundancy regrows for this
+          // one row; the ledger stays honest).
+          console.error(`[mm140-gate] correct failed for ${hit.row.id}: ${e.message}; appending`);
+        }
+      }
+    }
+    await store.appendRow(uid, row);
+    return { outcome: 'appended' };
   };
 
   // MM-114: lazily constructed embedder cache (constructed once per loop,
@@ -311,8 +549,7 @@ function createIngestionLoop({
   const ensureLinkGrowth = () => {
     if (linkGrowthPass) return linkGrowthPass;
     const lgCfg = linkGrowthCfg();
-    const tunables =
-      lgCfg && typeof lgCfg === 'object' && !Array.isArray(lgCfg) ? lgCfg : {};
+    const tunables = lgCfg && typeof lgCfg === 'object' && !Array.isArray(lgCfg) ? lgCfg : {};
     return createLinkGrowth({
       store,
       modelLayer,
@@ -321,7 +558,9 @@ function createIngestionLoop({
       // the semantic leg itself (resolveEmbeddingsConfig reads
       // config.memory.mm.embeddings; embeddings off => visible degradation).
       appConfig: config,
-      ...(Number.isFinite(tunables.noiseThreshold) ? { noiseThreshold: tunables.noiseThreshold } : {}),
+      ...(Number.isFinite(tunables.noiseThreshold)
+        ? { noiseThreshold: tunables.noiseThreshold }
+        : {}),
       ...(Number.isFinite(tunables.overlapMin) ? { overlapMin: tunables.overlapMin } : {}),
       ...(Number.isFinite(tunables.overlapMinRatio)
         ? { overlapMinRatio: tunables.overlapMinRatio }
@@ -379,9 +618,8 @@ function createIngestionLoop({
   const ensureSkillPromotion = () => {
     if (skillPromotionPass) return skillPromotionPass;
     const { createSkillPromotion } = require('./skill-promotion.js');
-    const sp = (mmCfg.skillPromotion && typeof mmCfg.skillPromotion === 'object')
-      ? mmCfg.skillPromotion
-      : {};
+    const sp =
+      mmCfg.skillPromotion && typeof mmCfg.skillPromotion === 'object' ? mmCfg.skillPromotion : {};
     return createSkillPromotion({
       store,
       modelLayer,
@@ -428,7 +666,7 @@ function createIngestionLoop({
             const leg = createSemanticLeg({ db: store.db(), appConfig: config });
             _embedderCache.embedder = leg ? leg.embedder : null;
           }
-        } catch (e) {
+        } catch (_e) {
           _embedderCache.embedder = null; // degrade: no vectors, never fatal
         }
       }
@@ -512,12 +750,12 @@ function createIngestionLoop({
     // the config (memory.mm.ingest.budgetMs). When exceeded, the run stops
     // cleanly AFTER the current conversation finishes (never mid-conversation)
     // and returns normally with budgetExhausted: true.
-    const budgetMs =
-      Number.isFinite(opts.budgetMs) && opts.budgetMs > 0
-        ? opts.budgetMs
-        : Number.isFinite(mmCfg.ingest && mmCfg.ingest.budgetMs) && mmCfg.ingest.budgetMs > 0
-          ? mmCfg.ingest.budgetMs
-          : null;
+    const budgetMs = (() => {
+      if (Number.isFinite(opts.budgetMs) && opts.budgetMs > 0) return opts.budgetMs;
+      if (Number.isFinite(mmCfg.ingest && mmCfg.ingest.budgetMs) && mmCfg.ingest.budgetMs > 0)
+        return mmCfg.ingest.budgetMs;
+      return null;
+    })();
     const runStart = Date.now();
     const budgetExceeded = () => budgetMs != null && Date.now() - runStart >= budgetMs;
 
@@ -668,8 +906,7 @@ function createIngestionLoop({
           if (!processedConvs.has(cid)) return;
           // MM-109: the extraction driver finalizes BEFORE byConv is built,
           // so fall back to the raw turns for this conversation's pointer.
-          const convTurns =
-            byConv.get(cid) || turns.filter((t) => t.conversationId === cid);
+          const convTurns = byConv.get(cid) || turns.filter((t) => t.conversationId === cid);
           // MM-109 (MM-104 D8): the pointer advances only when the
           // conversation is FULLY processed. A block that is not the last
           // one over the conversation (e.g. the combined block, after which
@@ -742,7 +979,7 @@ function createIngestionLoop({
                 userResult.proposals++;
                 summary.proposals++;
                 try {
-                  await store.appendRow(uid, row);
+                  await persistRow(uid, row); // MM-140 Layer 1: similarity gate
                   userResult.persisted++;
                   summary.persisted++;
                 } catch (e) {
@@ -901,7 +1138,7 @@ function createIngestionLoop({
               userResult.proposals++;
               summary.proposals++;
               try {
-                await store.appendRow(uid, row);
+                await persistRow(uid, row); // MM-140 Layer 1: similarity gate
                 userResult.persisted++;
                 summary.persisted++;
               } catch (e) {
@@ -935,7 +1172,7 @@ function createIngestionLoop({
               userResult.proposals++;
               summary.proposals++;
               try {
-                await store.appendRow(uid, row);
+                await persistRow(uid, row); // MM-140 Layer 1: similarity gate
                 userResult.persisted++;
                 summary.persisted++;
               } catch (e) {
@@ -1073,15 +1310,19 @@ function createIngestionLoop({
                 const passDomain = passName === 'agentImprovement' ? 'reflection' : 'personal';
                 for (const p of (res && res.proposals) || []) {
                   if (!kept.has(p.lesson)) continue; // folded away: not persisted
-                  const row = proposalToRow(p, {
-                    source: { conversation_id: cid, date },
-                    batch_id: `${passName}-${cid}`,
-                  }, passDomain);
+                  const row = proposalToRow(
+                    p,
+                    {
+                      source: { conversation_id: cid, date },
+                      batch_id: `${passName}-${cid}`,
+                    },
+                    passDomain,
+                  );
                   if (!row) continue;
                   userResult.proposals++;
                   summary.proposals++;
                   try {
-                    await store.appendRow(uid, row);
+                    await persistRow(uid, row); // MM-140 Layer 1: similarity gate
                     userResult.persisted++;
                     summary.persisted++;
                   } catch (e) {
@@ -1280,9 +1521,10 @@ function createIngestionLoop({
       for (const uid of [...new Set(users)]) {
         try {
           const sp = await ensureSkillPromotion();
-          const spCfg = (mmCfg.skillPromotion && typeof mmCfg.skillPromotion === 'object')
-            ? mmCfg.skillPromotion
-            : {};
+          const spCfg =
+            mmCfg.skillPromotion && typeof mmCfg.skillPromotion === 'object'
+              ? mmCfg.skillPromotion
+              : {};
           const r = await sp.runPass({
             userId: uid,
             ...(typeof spCfg.outDir === 'string' && spCfg.outDir ? { outDir: spCfg.outDir } : {}),
@@ -1414,7 +1656,9 @@ function createIngestionLoop({
           userId: uid,
           judgeEnabled: judgeEnabledForUser,
           ...(opts.force === true ? { force: true } : {}),
-          ...(Number.isFinite(opts.budgetMs) && opts.budgetMs > 0 ? { budgetMs: opts.budgetMs } : {}),
+          ...(Number.isFinite(opts.budgetMs) && opts.budgetMs > 0
+            ? { budgetMs: opts.budgetMs }
+            : {}),
           ...(opts.dryRun === true ? { dryRun: true } : {}),
         });
         summary.linkGrowth.push({

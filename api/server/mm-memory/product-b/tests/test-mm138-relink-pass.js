@@ -42,7 +42,9 @@ const MM_DIR = path.resolve(__dirname, '..', '..');
 const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const { createIngestionLoop } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
-const { startRelinkScheduler, stopIngestionScheduler } = require(path.join(PRODUCT_B_DIR, 'scheduler.js'));
+const { startRelinkScheduler, stopIngestionScheduler } = require(
+  path.join(PRODUCT_B_DIR, 'scheduler.js'),
+);
 const admin = require(path.join(MM_DIR, 'scripts', 'mm-admin.js'));
 
 const DB_NAME = 'mm_mm138_eval';
@@ -112,7 +114,11 @@ function stubAdapter(userIds) {
 const crypto = require('crypto');
 function lessonRow(id, slug, name, tokens) {
   const rowId = crypto.createHash('md5').update(String(id)).digest('hex').slice(0, 12);
-  const convId = crypto.createHash('md5').update(id + '|' + slug).digest('hex').slice(0, 12);
+  const convId = crypto
+    .createHash('md5')
+    .update(id + '|' + slug)
+    .digest('hex')
+    .slice(0, 12);
   return {
     id: rowId,
     conv: `conv-${convId}`,
@@ -145,9 +151,7 @@ function chainFixture(label, n) {
     // slug signature = 18 tokens, neighbour pair shares 6 -> 6/18 = 0.33;
     // non-neighbour shares 4 -> 4/18 = 0.22 < 0.3.
     for (let f = 0; f < 10; f++) tokens.push(`zz${label}${i}f${f}`);
-    rows.push(
-      lessonRow(`${label}-row-${i}`, `mm138-${label}-${i}`, `Page ${label} ${i}`, tokens),
-    );
+    rows.push(lessonRow(`${label}-row-${i}`, `mm138-${label}-${i}`, `Page ${label} ${i}`, tokens));
   }
   return rows;
 }
@@ -165,7 +169,10 @@ function page(slug, name) {
   };
 }
 
-let client, store, promptStore, dbsBefore = [];
+let client,
+  store,
+  promptStore,
+  dbsBefore = [];
 
 async function freshUser(rows) {
   const userId = `mm138-${Math.random().toString(36).slice(2, 10)}`;
@@ -229,7 +236,10 @@ async function main() {
     ok(out.wallClockMs >= 0, 'wall-clock recorded');
     // The projection carries the new edges.
     const p0 = await store.getPage(userId, { slug: 'mm138-alpha-0' });
-    ok(p0.see_also.some((e) => e.type === 'related' && e.to === 'mm138-alpha-1'), 'edge projected');
+    ok(
+      p0.see_also.some((e) => e.type === 'related' && e.to === 'mm138-alpha-1'),
+      'edge projected',
+    );
     // Ingest untouched: the stub adapter throws on readConversations, and
     // no conversation collections were read (the throw would surface as an
     // error entry otherwise).
@@ -401,9 +411,18 @@ async function main() {
 
   test('7: mm-admin HELP documents link-run; parseFlags accepts --force/--budget-ms', () => {
     const help = adminHelpText();
-    ok(/link-run \[--user <userId>\] \[--force\] \[--dry-run\] \[--budget-ms <ms>\]/.test(help),
-      'HELP documents link-run with its flags');
-    const flags = admin.parseFlags(['--user', 'u1', '--force', '--budget-ms', '90000', '--dry-run']);
+    ok(
+      /link-run \[--user <userId>\] \[--force\] \[--dry-run\] \[--budget-ms <ms>\]/.test(help),
+      'HELP documents link-run with its flags',
+    );
+    const flags = admin.parseFlags([
+      '--user',
+      'u1',
+      '--force',
+      '--budget-ms',
+      '90000',
+      '--dry-run',
+    ]);
     eq(flags.user, 'u1', '--user parsed');
     eq(flags.force, true, '--force parsed');
     eq(flags.budgetMs, 90000, '--budget-ms parsed');
@@ -415,7 +434,9 @@ async function main() {
 
   test('teardown: drop mm_mm138_eval, assert the db list is unchanged', async () => {
     await client.db(DB_NAME).dropDatabase();
-    const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
+    const dbsAfter = (await client.db().admin().listDatabases()).databases
+      .map((d) => d.name)
+      .sort();
     console.log(`DBS AFTER:  ${JSON.stringify(dbsAfter)}`);
     assert.deepStrictEqual(dbsAfter, dbsBefore, 'live Mongo untouched: db list identical');
     await client.close();

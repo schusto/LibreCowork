@@ -370,7 +370,10 @@ atest('MM-119 batch-1 fix: prefix token matching (syst -> system) in both scorer
   };
   const out = await search.hybridSearch({ query: 'syst', limit: 5 }, { documents: docs });
   const slugs = out.hits.map((h) => h.slug);
-  assert(slugs.includes('sys-events'), "'syst' surfaces the 'system' page, got: " + JSON.stringify(slugs));
+  assert(
+    slugs.includes('sys-events'),
+    "'syst' surfaces the 'system' page, got: " + JSON.stringify(slugs),
+  );
   assert(!slugs.includes('unrelated-page'), 'unrelated page stays out');
 
   // Negative: a 2-char query tokenizes to nothing and matches nothing.

@@ -197,7 +197,6 @@ async function main() {
     const links = await store.listRows(USER, { kind: 'link' });
     const CAP = linkGrowth.LINKS_PER_SLUG_CAP; // total per-slug degree cap (MM-99)
     const MAX_NEW = linkGrowth.RELINK_MAX_NEW; // new accepted links/page/run (MM-112)
-    const BUDGET = linkGrowth.LINK_CHECK_BUDGET; // judge calls per run (MM-112)
     const RUN_CAP = linkGrowth.LINK_RUN_BUDGET; // legacy append budget (MM-99)
 
     // Bounded: under the old >= 2 rule this corpus yields C(50,2)=1225 links.
@@ -252,7 +251,11 @@ async function main() {
     const again = await g.runPass({ userId: USER });
     eq(again.link.rejected, 0, 'replay: zero new rejects (verdict memory holds)');
     const links2 = await store.listRows(USER, { kind: 'link' });
-    eq(links2.length, links.length + again.link.appended, 'no duplicate rows: ledger = run1 + run2 appends');
+    eq(
+      links2.length,
+      links.length + again.link.appended,
+      'no duplicate rows: ledger = run1 + run2 appends',
+    );
     ok(
       again.link.appended <= links.length,
       `run 2 appends (${again.link.appended}) stay bounded by the run-1 ledger (${links.length})`,

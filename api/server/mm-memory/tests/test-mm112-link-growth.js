@@ -52,7 +52,7 @@ const MM_DIR = path.resolve(__dirname, '..');
 const PRODUCT_B_DIR = path.resolve(MM_DIR, 'product-b');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const linkGrowth = require(path.join(PRODUCT_B_DIR, 'link-growth.js'));
-const promptStoreMod = require(path.join(PRODUCT_B_DIR, 'prompt-store.js'));
+const _promptStoreMod = require(path.join(PRODUCT_B_DIR, 'prompt-store.js'));
 
 const DB_NAME = 'mm_mm112_eval'; // isolated test db, never anything else
 const DB_GUARD = /^mm_mm112_eval/;
@@ -83,7 +83,9 @@ function stubModelLayer(respond) {
     calls: [],
     async call(tier, req) {
       this.calls.push({ tier, input: String(req.input || ''), promptHash: req.promptHash });
-      const raw = respond ? respond(String(req.input || '')) : '{"follow": true, "why": "same root cause seen in another situation"}';
+      const raw = respond
+        ? respond(String(req.input || ''))
+        : '{"follow": true, "why": "same root cause seen in another situation"}';
       return { verdict: { verdict: 'ok', proposals: [raw] }, usage: {} };
     },
   };
@@ -100,18 +102,12 @@ function stubModelLayer(respond) {
 function stubSemanticLeg(pairMap) {
   return {
     vectorSearch: {
-      async query(text, limit, ctx) {
+      async query(text, limit, _ctx) {
         // The pass queries with pageBrief(page) (Name: line + facts) when a
         // page exists, or the signature tokens when it does not. Fixtures
         // register by slug: a registered key matches when the slug OR its
         // name-derived slug (slugify the same way ingest-loop.slugify) appears
         // as a word in the query text.
-        const slugify = (s) =>
-          String(s)
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/^-+|-+$/g, '')
-            .slice(0, 40);
         // A registered slug matches the query when the slug itself OR its
         // space-form (vec alpha) appears as a word (the signature-token query
         // form when no page exists).
@@ -122,7 +118,8 @@ function stubSemanticLeg(pairMap) {
           ),
         );
         const out = [];
-        for (const slug of hits) for (const h of pairMap[slug]) out.push({ id: h.id, score: h.score });
+        for (const slug of hits)
+          for (const h of pairMap[slug]) out.push({ id: h.id, score: h.score });
         // The pass applies topK (limit) and the candidateThreshold itself;
         // the stub returns the full registered list.
         return out.slice(0, limit);
@@ -163,7 +160,11 @@ function lessonRow(id, slug, name, tokens, lessonText) {
   // vocabulary (a shared "synthetic note about" would leak into every pair's
   // rare-token intersection).
   const rowId = crypto.createHash('md5').update(String(id)).digest('hex').slice(0, 12);
-  const convId = crypto.createHash('md5').update(id + '|' + slug).digest('hex').slice(0, 12);
+  const convId = crypto
+    .createHash('md5')
+    .update(id + '|' + slug)
+    .digest('hex')
+    .slice(0, 12);
   return {
     id: rowId,
     conv: `conv-${convId}`,
@@ -233,27 +234,34 @@ async function main() {
 
   test('1a: an ACCEPTED pair is never re-asked on a second run', async () => {
     const userId = await freshUser(hubSpokeFixture('alpha-hub', ['beta-spoke']));
-    const layer = stubModelLayer(() => '{"follow": true, "why": "same root cause in another situation"}');
+    const layer = stubModelLayer(
+      () => '{"follow": true, "why": "same root cause in another situation"}',
+    );
     const g = linkGrowth.createLinkGrowth({
       store,
       modelLayer: layer,
       promptStore,
       semanticLeg: null,
       noiseThreshold: 1.0, // deterministic pre-filter only
-      noiseThreshold: 1.0,
     });
     const first = await g.runPass({ userId });
     eq(first.link.judged, 1, 'first run: one judge call for the undecided pair');
     eq(first.link.appended, 1, 'first run: one link row appended');
     const second = await g.runPass({ userId });
-    eq(layer.calls.length, 1, 'second run: the decided pair is NOT re-asked (call count unchanged)');
+    eq(
+      layer.calls.length,
+      1,
+      'second run: the decided pair is NOT re-asked (call count unchanged)',
+    );
     eq(second.link.judged, 0, 'second run: zero judged pairs');
     eq(second.link.appended, 0, 'second run: zero new rows');
   });
 
   test('1b: a REJECTED pair is never re-asked on a second run', async () => {
     const userId = await freshUser(hubSpokeFixture('gamma-hub', ['delta-spoke']));
-    const layer = stubModelLayer(() => '{"follow": false, "why": "different problem family entirely"}');
+    const layer = stubModelLayer(
+      () => '{"follow": false, "why": "different problem family entirely"}',
+    );
     const g = linkGrowth.createLinkGrowth({
       store,
       modelLayer: layer,
@@ -300,7 +308,11 @@ async function main() {
     const userId = await freshUser([
       lessonRow('row-a', 'slug-alpha', 'Alpha Zargle', ['zarglebarg', 'plonkfritz', 'alphaunique']),
       lessonRow('row-b', 'slug-beta', 'Beta Whargle', ['wharglenix', 'blatzemeyer', 'betaunique']),
-      lessonRow('row-c', 'slug-gamma', 'Gamma Grimmel', ['zarglebarg', 'plonkfritz', 'gammaunique']),
+      lessonRow('row-c', 'slug-gamma', 'Gamma Grimmel', [
+        'zarglebarg',
+        'plonkfritz',
+        'gammaunique',
+      ]),
     ]);
     const layer = stubModelLayer();
     const g = linkGrowth.createLinkGrowth({
@@ -310,16 +322,13 @@ async function main() {
       semanticLeg: null,
       noiseThreshold: 1.0,
     });
-    const out = await g.runPass({ userId });
+    await g.runPass({ userId });
     eq(layer.calls.length, 1, 'exactly one judge call: only the 2-rare-token pair qualifies');
     ok(
       /Alpha Zargle/.test(layer.calls[0].input) && /Gamma Grimmel/.test(layer.calls[0].input),
       `the judged pair is alpha/gamma: ${layer.calls[0].input.slice(0, 300)}`,
     );
-    ok(
-      !/Beta Whargle/.test(layer.calls[0].input),
-      'the 0-rare-token pair never reaches the judge',
-    );
+    ok(!/Beta Whargle/.test(layer.calls[0].input), 'the 0-rare-token pair never reaches the judge');
     // The judge input mirrors the reference pairCheck format.
     ok(/PAGE A\n/.test(layer.calls[0].input), 'input carries the PAGE A block');
     ok(/PAGE B\n/.test(layer.calls[0].input), 'input carries the PAGE B block');
@@ -357,7 +366,9 @@ async function main() {
     const rows = hubSpokeFixture('iotahub', ['iotaspoke']);
     for (const r of rows) if (r.entity.slug === 'iotahub') r.lifecycle = 'superseded';
     const userId = await freshUser(rows);
-    const layer = stubModelLayer(() => '{"follow": true, "why": "same root cause in another situation"}');
+    const layer = stubModelLayer(
+      () => '{"follow": true, "why": "same root cause in another situation"}',
+    );
     const g = linkGrowth.createLinkGrowth({
       store,
       modelLayer: layer,
@@ -385,7 +396,9 @@ async function main() {
       lessonRow('iotamix-second-row', 'iotamix', 'Hub Page', ['quokka', 'mangosteen', 'hubonly2']),
     );
     const userId = await freshUser(rows);
-    const layer = stubModelLayer(() => '{"follow": true, "why": "same root cause in another situation"}');
+    const layer = stubModelLayer(
+      () => '{"follow": true, "why": "same root cause in another situation"}',
+    );
     const g = linkGrowth.createLinkGrowth({
       store,
       modelLayer: layer,
@@ -403,7 +416,9 @@ async function main() {
 
   test('3a: judgeEnabled default true => undecided candidate pair produces a call and a verdict row', async () => {
     const userId = await freshUser(hubSpokeFixture('eta-hub', ['theta-spoke']));
-    const layer = stubModelLayer(() => '{"follow": true, "why": "next step of the same problem family"}');
+    const layer = stubModelLayer(
+      () => '{"follow": true, "why": "next step of the same problem family"}',
+    );
     const g = linkGrowth.createLinkGrowth({
       store,
       modelLayer: layer,
@@ -533,7 +548,7 @@ async function main() {
       noiseThreshold: 1.0,
       judgeEnabled: true,
     });
-    const out2 = await g2.runPass({ userId: userId2, judgeEnabled: true });
+    await g2.runPass({ userId: userId2, judgeEnabled: true });
     eq(layer2.calls.length, 1, 'override true: the judge runs');
     // No override at all: the construction option (ceiling) stands.
     const userId3 = await freshUser(hubSpokeFixture('mm70c-hub', ['mm70c-spoke']));
@@ -575,7 +590,11 @@ async function main() {
     // binding assertions are the identity and the hub's degree.
     ok(out.link.proposed >= 10, `at least ten candidate pairs proposed: ${out.link.proposed}`);
     eq(
-      out.link.appended + out.link.rejected + out.link.capped + out.link.budgetSkipped + out.link.judgeSkipped,
+      out.link.appended +
+        out.link.rejected +
+        out.link.capped +
+        out.link.budgetSkipped +
+        out.link.judgeSkipped,
       out.link.proposed,
       'honest accounting: every proposed pair is accounted for',
     );
@@ -593,7 +612,9 @@ async function main() {
 
     // Now the CAP binds: default maxNewPerPage (3), budget high.
     const userId2 = await freshUser(hubSpokeFixture('cap2-hub', spokes));
-    const layer2 = stubModelLayer(() => '{"follow": true, "why": "same root cause seen elsewhere"}');
+    const layer2 = stubModelLayer(
+      () => '{"follow": true, "why": "same root cause seen elsewhere"}',
+    );
     const g2 = linkGrowth.createLinkGrowth({
       store,
       modelLayer: layer2,
@@ -604,7 +625,10 @@ async function main() {
     });
     const out2 = await g2.runPass({ userId: userId2 });
     console.log(`TEST4 RUN2: ${JSON.stringify(out2.link)}`);
-    ok(out2.link.proposed >= 10, `at least ten candidate pairs proposed (cap run): ${out2.link.proposed}`);
+    ok(
+      out2.link.proposed >= 10,
+      `at least ten candidate pairs proposed (cap run): ${out2.link.proposed}`,
+    );
     ok(out2.link.capped > 0, 'the drops are counted as capped, never silent');
     const links2 = await store.listRows(userId2, { kind: 'link' });
     const degree2 = new Map();
@@ -612,7 +636,11 @@ async function main() {
       degree2.set(r.a, (degree2.get(r.a) || 0) + 1);
       degree2.set(r.b, (degree2.get(r.b) || 0) + 1);
     }
-    eq(degree2.get('cap2-hub'), 3, 'the hub carries exactly 3 new edges (maxNewPerPage, the proven default)');
+    eq(
+      degree2.get('cap2-hub'),
+      3,
+      'the hub carries exactly 3 new edges (maxNewPerPage, the proven default)',
+    );
     eq(links2.length, out2.link.appended, 'summary.appended matches the ledger');
   });
 
@@ -649,7 +677,9 @@ async function main() {
 
   test('6a: semantic leg off => visible reason in the summary, deterministic path still works', async () => {
     const userId = await freshUser(hubSpokeFixture('sem-hub', ['sem-spoke']));
-    const layer = stubModelLayer(() => '{"follow": true, "why": "precondition for the same failure"}');
+    const layer = stubModelLayer(
+      () => '{"follow": true, "why": "precondition for the same failure"}',
+    );
     // semanticLeg: null forces the degraded path (embeddings off equivalent:
     // createSemanticLeg returns null when memory.mm.embeddings.enabled is not
     // true, and the pass records the same visible reason).
@@ -674,7 +704,9 @@ async function main() {
 
   test('6b: no appConfig (embeddings config absent) => same visible degradation, no throw', async () => {
     const userId = await freshUser(hubSpokeFixture('cfg-hub', ['cfg-spoke']));
-    const layer = stubModelLayer(() => '{"follow": true, "why": "different failure mode, same family"}');
+    const layer = stubModelLayer(
+      () => '{"follow": true, "why": "different failure mode, same family"}',
+    );
     // No semanticLeg injection and no appConfig: createSemanticLeg({appConfig:
     // undefined}) returns null => the pass degrades visibly.
     const g = linkGrowth.createLinkGrowth({
@@ -693,10 +725,20 @@ async function main() {
     // Two slugs sharing 0 rare tokens (every token unique), so the
     // pre-filter yields NOTHING; only the semantic leg can pair them.
     const userId = await freshUser([
-      lessonRow('row-vec-a', 'vec-alpha', 'Vec Alpha Zargle', ['zarglebarg', 'plonkfritz', 'vecuniquea']),
-      lessonRow('row-vec-b', 'vec-beta', 'Vec Beta Whargle', ['wharglenix', 'blatzemeyer', 'vecuniqueb']),
+      lessonRow('row-vec-a', 'vec-alpha', 'Vec Alpha Zargle', [
+        'zarglebarg',
+        'plonkfritz',
+        'vecuniquea',
+      ]),
+      lessonRow('row-vec-b', 'vec-beta', 'Vec Beta Whargle', [
+        'wharglenix',
+        'blatzemeyer',
+        'vecuniqueb',
+      ]),
     ]);
-    const layer = stubModelLayer(() => '{"follow": true, "why": "same root cause, different situation"}');
+    const layer = stubModelLayer(
+      () => '{"follow": true, "why": "same root cause, different situation"}',
+    );
     // No pages in this fixture: the pass queries with the signature tokens,
     // which contain the slug ("vec-alpha"). The stub matches the registered
     // slug as a word in the query text.
@@ -722,8 +764,16 @@ async function main() {
     // Same unique-token fixture: the pre-filter yields nothing, so ANY judge
     // call would prove the threshold filter leaked.
     const userId = await freshUser([
-      lessonRow('row-thr-a', 'thr-alpha', 'Thr Alpha Zargle', ['zarglebarg', 'plonkfritz', 'thruniquea']),
-      lessonRow('row-thr-b', 'thr-beta', 'Thr Beta Whargle', ['wharglenix', 'blatzemeyer', 'thruniqueb']),
+      lessonRow('row-thr-a', 'thr-alpha', 'Thr Alpha Zargle', [
+        'zarglebarg',
+        'plonkfritz',
+        'thruniquea',
+      ]),
+      lessonRow('row-thr-b', 'thr-beta', 'Thr Beta Whargle', [
+        'wharglenix',
+        'blatzemeyer',
+        'thruniqueb',
+      ]),
     ]);
     const layer = stubModelLayer();
     // Only below-threshold hits are registered: 0.59 and 0.58, both under

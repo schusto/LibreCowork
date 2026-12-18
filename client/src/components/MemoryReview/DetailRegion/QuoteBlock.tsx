@@ -1,5 +1,5 @@
-import { useLocalize } from '~/hooks';
 import type { MMRow } from '../api';
+import { useLocalize } from '~/hooks';
 
 /**
  * MM-88 (M10-B): the source-quote block, extracted verbatim from
@@ -12,18 +12,18 @@ export default function QuoteBlock({ row }: { row?: MMRow }) {
   const quote = row?.quote;
   return (
     <>
-                    {quote ? (
-                      <blockquote
-                        data-testid="mm-source-quote"
-                        className="border-border-medium mt-2 border-s-2 ps-2 text-xs italic"
-                      >
-                        {quote}
-                      </blockquote>
-                    ) : (
-                      <p data-testid="mm-quote-missing" className="text-text-secondary mt-2 text-xs">
-                        {localize('com_ui_mm_review_detail_quote_missing')}
-                      </p>
-                    )}
+      {quote ? (
+        <blockquote
+          data-testid="mm-source-quote"
+          className="border-border-medium mt-2 border-s-2 ps-2 text-xs italic"
+        >
+          {quote}
+        </blockquote>
+      ) : (
+        <p data-testid="mm-quote-missing" className="text-text-secondary mt-2 text-xs">
+          {localize('com_ui_mm_review_detail_quote_missing')}
+        </p>
+      )}
     </>
   );
 }

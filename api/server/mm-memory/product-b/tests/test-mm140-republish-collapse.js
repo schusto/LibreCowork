@@ -52,8 +52,7 @@ const L1 =
 const L2 =
   'When attempting the deployment pipeline, run the automated tests first, because a failed build wastes the release window.';
 const L3 = 'The quarterly budget review happens every October and is chaired by the finance team.';
-const L4 =
-  'The quarterly budget review deck was circulated before the meeting.';
+const L4 = 'The quarterly budget review deck was circulated before the meeting.';
 const L5 = 'Team retro meetings are scheduled for Friday afternoons in the collaboration room.';
 
 function lessonRow(id, lesson, over) {
@@ -89,7 +88,9 @@ function ok(cond, msg) {
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
 
-let client, s, dbsBefore = [];
+let client,
+  s,
+  dbsBefore = [];
 
 test('connect to live Mongo, record db list BEFORE, drop and seed mm_b140_collapse', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -107,7 +108,11 @@ test('1: module surface — MM-140 exports added, original exports intact', asyn
   assert.strictEqual(typeof republishMod.republishPageSeeAlso, 'function');
   assert.strictEqual(typeof republishMod.republishAllPages, 'function');
   assert.strictEqual(typeof republishMod.projectSeeAlso, 'function');
-  assert.strictEqual(typeof republishMod.collapseSimilarFacts, 'function', 'collapseSimilarFacts exported');
+  assert.strictEqual(
+    typeof republishMod.collapseSimilarFacts,
+    'function',
+    'collapseSimilarFacts exported',
+  );
   assert.strictEqual(typeof republishMod.lessonSimilarity, 'function', 'lessonSimilarity exported');
   assert.strictEqual(republishMod.MM_140_SIMILARITY_THRESHOLD, 0.5, 'threshold is 0.5 (MM-136)');
 });
@@ -115,12 +120,21 @@ test('1: module surface — MM-140 exports added, original exports intact', asyn
 test('2: seed the fixture ledger (near-dup pair, distinct, exact-dup, sub-threshold)', async () => {
   // Near-dup pair: L2 (assumption, older) appended FIRST so the winner test
   // exercises the tie-break, not list order. L1 is confirmed.
-  await s.appendRow(USER, lessonRow('b140a0000001', L2, { lifecycle: 'assumption', date: '2026-12-10' }));
-  await s.appendRow(USER, lessonRow('b140a0000002', L1, { lifecycle: 'confirmed', date: '2026-12-18' }));
+  await s.appendRow(
+    USER,
+    lessonRow('b140a0000001', L2, { lifecycle: 'assumption', date: '2026-12-10' }),
+  );
+  await s.appendRow(
+    USER,
+    lessonRow('b140a0000002', L1, { lifecycle: 'confirmed', date: '2026-12-18' }),
+  );
   // Distinct fact.
   await s.appendRow(USER, lessonRow('b140a0000003', L3, { lifecycle: 'confirmed' }));
   // Exact-text floor: identical lowercased lesson text (recurrence rows).
-  await s.appendRow(USER, lessonRow('b140a0000004', L3, { lifecycle: 'confirmed', conv: 'conv-b140-0002' }));
+  await s.appendRow(
+    USER,
+    lessonRow('b140a0000004', L3, { lifecycle: 'confirmed', conv: 'conv-b140-0002' }),
+  );
   // Sub-threshold pair: both lessons share tokens but ratio 0.429 < 0.5.
   await s.appendRow(USER, lessonRow('b140a0000005', L4, { lifecycle: 'confirmed' }));
   await s.appendRow(USER, lessonRow('b140a0000006', L5, { lifecycle: 'assumption' }));
@@ -140,7 +154,10 @@ test('3: republish collapses the near-dup pair; strongest-state winner shown', a
   ok(!texts.includes(L2), 'the weaker (assumption) restatement is not displayed');
   // The distinct fact survives exactly once (exact-text floor dedups L3's
   // recurrence row).
-  ok(texts.filter((t) => t === L3).length === 1, `distinct fact shown once: ${JSON.stringify(texts)}`);
+  ok(
+    texts.filter((t) => t === L3).length === 1,
+    `distinct fact shown once: ${JSON.stringify(texts)}`,
+  );
   // Sub-threshold pair does NOT collapse: both L4 and L5 displayed.
   ok(texts.includes(L4), `sub-threshold L4 kept: ${JSON.stringify(texts)}`);
   ok(texts.includes(L5), `sub-threshold L5 kept: ${JSON.stringify(texts)}`);

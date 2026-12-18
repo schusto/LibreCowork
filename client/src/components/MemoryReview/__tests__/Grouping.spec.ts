@@ -281,7 +281,9 @@ describe('groupPages hard max-size guarantee (adversarial)', () => {
     // Unique trailing word per member: no shared token can tie across
     // parts and win the deterministic tie-break everywhere.
     const names = slugs.map((_, i) =>
-      i < 8 ? `Quokka Zz${String(i).padStart(2, '0')}` : `Mangosteen Zz${String(i).padStart(2, '0')}`,
+      i < 8
+        ? `Quokka Zz${String(i).padStart(2, '0')}`
+        : `Mangosteen Zz${String(i).padStart(2, '0')}`,
     );
     const pages: MMGroupInput[] = slugs.map((slug, i) => ({
       slug,
@@ -300,8 +302,8 @@ describe('groupPages hard max-size guarantee (adversarial)', () => {
     // ordered by label-propagation bucket, not by token frequency, so
     // assert presence, not position.
     const labels = groups.map((g) => g.label);
-    expect(labels.some((l) => l.startsWith('quokka:'))).toBe(true);
-    expect(labels.some((l) => l.startsWith('mangosteen:'))).toBe(true);
+    expect(labels.some((l) => (l ?? '').startsWith('quokka:'))).toBe(true);
+    expect(labels.some((l) => (l ?? '').startsWith('mangosteen:'))).toBe(true);
     // Determinism: same input twice -> byte-identical partition.
     const a = JSON.stringify(groupPages(pages, { mode: 'graph', maxMembers: 4 }));
     const b = JSON.stringify(groupPages(pages, { mode: 'graph', maxMembers: 4 }));

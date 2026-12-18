@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { SystemRoles } from 'librechat-data-provider';
-import { Button, Spinner } from '@librechat/client';
 import { AlertCircle } from 'lucide-react';
+import { Button, Spinner } from '@librechat/client';
+import { SystemRoles } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks/useLocalize';
 import {
   mmPrompts,
@@ -20,13 +20,13 @@ import {
   MMRebuildEstimate,
   MMRebuildSummary,
 } from './api';
-import { useLocalize, useAuthContext } from '~/hooks';
+import RevisionHistory from './ConfigRegion/RevisionHistory';
 import RebuildSection from './ConfigRegion/RebuildSection';
 import PassToggleCard from './ConfigRegion/PassToggleCard';
 import PromptEditor from './ConfigRegion/PromptEditor';
 import DefaultBlock from './ConfigRegion/DefaultBlock';
-import RevisionHistory from './ConfigRegion/RevisionHistory';
 import AdminSection from './ConfigRegion/AdminSection';
+import { useLocalize, useAuthContext } from '~/hooks';
 
 /**
  * Left-hand prompts / configuration region (card MM-40 / UI-4).
@@ -83,14 +83,6 @@ const SLOT_LABEL_KEY: Record<string, TranslationKeys> = {
   'memory-extraction': 'com_ui_mm_review_config_slot_memory_extraction',
   'agent-improvement': 'com_ui_mm_review_config_slot_agent_improvement',
   'personal-learning': 'com_ui_mm_review_config_slot_personal_learning',
-};
-
-/** Pass key -> i18n label key. */
-const PASS_LABEL_KEY: Record<string, TranslationKeys> = {
-  extraction: 'com_ui_mm_review_config_pass_extraction',
-  agentImprovement: 'com_ui_mm_review_config_pass_agent_improvement',
-  personalLearning: 'com_ui_mm_review_config_pass_personal_learning',
-  linkJudge: 'com_ui_mm_review_config_pass_link_judge',
 };
 
 /** Slot -> ingestion pass key (MM-58). Verified against MMPassFlags in

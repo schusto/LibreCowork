@@ -1,8 +1,8 @@
-import { Button, TooltipAnchor } from '@librechat/client';
 import { CircleHelp } from 'lucide-react';
-import { useLocalize } from '~/hooks';
+import { Button, TooltipAnchor } from '@librechat/client';
 import type { TranslationKeys } from '~/hooks/useLocalize';
 import type { MMPromptEntry } from '../api';
+import { useLocalize } from '~/hooks';
 
 /** Pass key -> i18n label key (same table as PassToggleCard's, used here
  *  ONLY for the editor-help button's aria-label target, matching the

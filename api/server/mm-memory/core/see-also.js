@@ -82,13 +82,13 @@ const isLinkInvalRow = (r) => !!(r && r.kind === 'link_invalidate');
  */
 function linkKnowledge(rows) {
   const k = new Map();
-  const stamp = (r) => `${String(r.date || '')}|${isLinkRow(r) ? 2 : isLinkRejectRow(r) ? 1 : 0}`;
+  const stamp = (r) => `${String(r.date || '')}|${isLinkRow(r) ? 2 : isLinkRejectRow(r) ? 1 : 0}`; // eslint-disable-line no-nested-ternary
   for (const r of rows || []) {
     const key = r && typeof r.a === 'string' && typeof r.b === 'string' ? pairKey(r.a, r.b) : '';
     if (!key || !(isLinkRow(r) || isLinkRejectRow(r) || isLinkInvalRow(r))) continue;
     const prev = k.get(key);
     if (!prev || stamp(r) >= prev.stamp) {
-      const verdict = isLinkRow(r) ? 'accept' : isLinkRejectRow(r) ? 'reject' : 'invalidate';
+      const verdict = isLinkRow(r) ? 'accept' : isLinkRejectRow(r) ? 'reject' : 'invalidate'; // eslint-disable-line no-nested-ternary
       k.set(key, { verdict, stamp: stamp(r) });
     }
   }

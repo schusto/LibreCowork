@@ -51,7 +51,9 @@
 // for Layer 1/Layer 3 reuse.
 
 const path = require('path');
-const { buildSeeAlso, mergeSeeAlso } = require(path.resolve(__dirname, '..', 'core', 'see-also.js'));
+const { buildSeeAlso, mergeSeeAlso } = require(
+  path.resolve(__dirname, '..', 'core', 'see-also.js'),
+);
 const { resolveSlug } = require(path.resolve(__dirname, '..', 'core', 'alias.js')); // MM-67 (BE-13)
 const { tokenize } = require(path.resolve(__dirname, '..', 'core', 'search.js')); // MM-140 Layer 2: the SAME tokenizer link-growth uses
 
@@ -275,6 +277,18 @@ async function republishPage(store, userId, slug, embedder) {
   const links = mergeSeeAlso(existing, derived, slug, derivedKeys);
   // One stamp per republish: top-level and front_matter mirror agree.
   const page_updated = new Date().toISOString();
+  // MM-124 stamp derivation (spread into the page below): any unconfirmed
+  // live row -> 'assumption'; every live row confirmed -> 'confirmed';
+  // no live rows -> no stamp.
+  const hasUnconfirmedLive = live.some(
+    (r) =>
+      r.kind === undefined &&
+      r.lesson &&
+      (r.lifecycle === 'assumption' || r.lifecycle === undefined),
+  );
+  let lifecycleStamp = {};
+  if (hasUnconfirmedLive) lifecycleStamp = { lifecycle: 'assumption' };
+  else if (live.length) lifecycleStamp = { lifecycle: 'confirmed' };
   const page = {
     slug,
     name,
@@ -295,26 +309,15 @@ async function republishPage(store, userId, slug, embedder) {
     // the table said confirmed, the detail view said assumption). One rule:
     // any unconfirmed live row -> 'assumption'; every live row confirmed ->
     // 'confirmed'; no live rows -> no stamp.
-    ...(live.some(
-      (r) =>
-        r.kind === undefined &&
-        r.lesson &&
-        (r.lifecycle === 'assumption' || r.lifecycle === undefined),
-    )
-      ? { lifecycle: 'assumption' }
-      : live.length
-        ? { lifecycle: 'confirmed' }
-        : {}),
+    ...lifecycleStamp,
     ...(live.some((r) => r.attested === true) ? { attested: true } : {}),
     // MM-120: the SET of domains the page's live facts carry (a page can
     // hold facts from several domains). Absent when no live row is stamped
     // (legacy): the review UI's 'unsegmented' bucket. Derived, never
     // accumulated (the projection is rebuilt from the ledger each republish).
-    ...(
-      [...new Set(live.map((r) => r.domain).filter(Boolean))].length
-        ? { domains: [...new Set(live.map((r) => r.domain).filter(Boolean))].sort() }
-        : {}
-    ),
+    ...([...new Set(live.map((r) => r.domain).filter(Boolean))].length
+      ? { domains: [...new Set(live.map((r) => r.domain).filter(Boolean))].sort() }
+      : {}),
     facts,
     see_also: links,
     // MM-67 (BE-13): additive projection field - present only when the page
@@ -457,5 +460,8 @@ module.exports = {
   // MM-140 Layer 2: the collapse rule, reusable by Layer 1/Layer 3.
   collapseSimilarFacts,
   lessonSimilarity,
+  // MM-140 Layer 1: the tokenizer-backed token-set builder, so the ingest
+  // gate uses the EXACT same tokenization as the collapse (no duplicate).
+  lessonTokenSet,
   MM_140_SIMILARITY_THRESHOLD,
 };

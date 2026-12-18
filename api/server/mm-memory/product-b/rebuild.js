@@ -416,18 +416,24 @@ function createRebuild(deps = {}) {
               store,
               modelLayer,
               promptStore,
-              ...(Number.isFinite(lgTun.noiseThreshold) ? { noiseThreshold: lgTun.noiseThreshold } : {}),
+              ...(Number.isFinite(lgTun.noiseThreshold)
+                ? { noiseThreshold: lgTun.noiseThreshold }
+                : {}),
               ...(Number.isFinite(lgTun.overlapMin) ? { overlapMin: lgTun.overlapMin } : {}),
               ...(Number.isFinite(lgTun.overlapMinRatio)
                 ? { overlapMinRatio: lgTun.overlapMinRatio }
                 : {}),
               ...(Number.isFinite(lgTun.perSlugCap) ? { perSlugCap: lgTun.perSlugCap } : {}),
               ...(Number.isFinite(lgTun.runBudget) ? { runBudget: lgTun.runBudget } : {}),
-              ...(Number.isFinite(lgTun.candidateTopK) ? { candidateTopK: lgTun.candidateTopK } : {}),
+              ...(Number.isFinite(lgTun.candidateTopK)
+                ? { candidateTopK: lgTun.candidateTopK }
+                : {}),
               ...(Number.isFinite(lgTun.candidateThreshold)
                 ? { candidateThreshold: lgTun.candidateThreshold }
                 : {}),
-              ...(Number.isFinite(lgTun.maxNewPerPage) ? { maxNewPerPage: lgTun.maxNewPerPage } : {}),
+              ...(Number.isFinite(lgTun.maxNewPerPage)
+                ? { maxNewPerPage: lgTun.maxNewPerPage }
+                : {}),
               ...(Number.isFinite(lgTun.preFilterMinRareTokens)
                 ? { preFilterMinRareTokens: lgTun.preFilterMinRareTokens }
                 : {}),

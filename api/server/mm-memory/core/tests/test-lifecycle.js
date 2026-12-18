@@ -662,11 +662,21 @@ test('forget: carries NO veto — tombstoneNeverResurrects does not block a re-s
   // The defining property of forget vs reject: a forgotten fact must not veto
   // a similar future finding. The gate only knows tombstones.
   const forgotten = assumptionRow({ id: 'forg0ten0001', lifecycle: 'forgotten' });
-  const gate = lc.tombstoneNeverResurrects([forgotten], 'the exampleville transit board opens at 06:00');
+  const gate = lc.tombstoneNeverResurrects(
+    [forgotten],
+    'the exampleville transit board opens at 06:00',
+  );
   assertEq(gate.blocked, false, 'a forgotten row never blocks a re-statement');
   // Contrast: a tombstone DOES block.
-  const tomb = assumptionRow({ id: 'tom0stone0001', lifecycle: 'tombstone', invalid_at: '2026-12-05T10:00:00Z' });
-  const gate2 = lc.tombstoneNeverResurrects([tomb], 'the exampleville transit board opens at 06:00');
+  const tomb = assumptionRow({
+    id: 'tom0stone0001',
+    lifecycle: 'tombstone',
+    invalid_at: '2026-12-05T10:00:00Z',
+  });
+  const gate2 = lc.tombstoneNeverResurrects(
+    [tomb],
+    'the exampleville transit board opens at 06:00',
+  );
   assertEq(gate2.blocked, true, 'a tombstone still blocks (reject keeps its veto)');
 });
 
@@ -685,9 +695,16 @@ test('resurrect: lifts the tombstone, restores lifecycle, emits fact_resurrect a
     invalid_at: '2026-12-05T10:00:00Z',
     reason: 'wrong line',
   });
-  const out = lc.applyAction({ id: 'deadbeef0001', action: 'resurrect', date: '2026-12-17' }, { rows: [dead] });
+  const out = lc.applyAction(
+    { id: 'deadbeef0001', action: 'resurrect', date: '2026-12-17' },
+    { rows: [dead] },
+  );
   const row = out.rows.find((r) => r.id === 'deadbeef0001');
-  assertEq(row.lifecycle, 'assumption', 'an unattested tombstone resurrects to assumption (re-enters review)');
+  assertEq(
+    row.lifecycle,
+    'assumption',
+    'an unattested tombstone resurrects to assumption (re-enters review)',
+  );
   assert(row.invalid_at === undefined, 'invalid_at cleared');
   assert(row.reason === undefined, 'the rejection reason is no longer a live veto');
   assert(RFC3339.test(row.valid_from), 'a fresh valid_from is stamped');
@@ -715,7 +732,7 @@ test('resurrect: a non-tombstoned row is refused (nothing to resurrect)', () => 
   let threw = false;
   try {
     lc.applyAction({ id: 'aabbccddeeff', action: 'resurrect' }, { rows: [live] });
-  } catch (e) {
+  } catch (_e) {
     threw = true;
   }
   assert(threw, 'resurrect on a live row throws');

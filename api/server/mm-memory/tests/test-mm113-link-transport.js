@@ -221,7 +221,11 @@ async function main() {
     });
     ok(result !== null, 'the REAL pairCheck must NOT return null (defect 2 fixed)');
     eq(result.follow, true, 'pairCheck must follow the judge verdict');
-    eq(result.why, 'shared review workflow between the two pages', 'pairCheck must carry the judge why');
+    eq(
+      result.why,
+      'shared review workflow between the two pages',
+      'pairCheck must carry the judge why',
+    );
   });
 
   test('case 4: NON-link regression — extraction tier keeps envelope + proposals path', async () => {

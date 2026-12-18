@@ -318,7 +318,7 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
       ['distill', 'distill — 2 calls · 1600 input tokens · 400 output tokens'],
       ['personal', 'personal — 1 calls · 800 input tokens · 200 output tokens'],
     ];
-    for (const [phase, row] of phaseRows) {
+    for (const [_phase, row] of phaseRows) {
       expect(within(summary).getByText(row)).toBeInTheDocument();
     }
     // Meter counters: the llmCalls / disabledCalls rows with their values.
@@ -351,9 +351,7 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     render(<ConfigRegion />);
     const cost = await screen.findByTestId('mm-config-admin-cost');
     await waitFor(() =>
-      expect(
-        within(cost).queryByText('Loading cost overview…'),
-      ).not.toBeInTheDocument(),
+      expect(within(cost).queryByText('Loading cost overview…')).not.toBeInTheDocument(),
     );
     const headline = within(cost).getByTestId('mm-config-admin-cost-headline');
 
@@ -369,7 +367,9 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     // the operator statement is NOT shown.
     expect(headline).toHaveTextContent('projected 0.5000 per night · 15.00 per 30 days');
     // Rebuild line: one-time cadence folded in + projected calls + money.
-    expect(headline).toHaveTextContent('one-time, per full rebuild: ~20 projected model calls · ~16,000 input + ~4,000 output tokens');
+    expect(headline).toHaveTextContent(
+      'one-time, per full rebuild: ~20 projected model calls · ~16,000 input + ~4,000 output tokens',
+    );
     expect(headline).toHaveTextContent('projected rebuild spend: 2.5000');
     expect(
       within(headline).queryByTestId('mm-config-admin-cost-tokens-note'),
@@ -381,40 +381,33 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     render(<ConfigRegion />);
     const cost = await screen.findByTestId('mm-config-admin-cost');
     await waitFor(() =>
-      expect(
-        within(cost).queryByText('Loading cost overview…'),
-      ).not.toBeInTheDocument(),
+      expect(within(cost).queryByText('Loading cost overview…')).not.toBeInTheDocument(),
     );
 
     // Both sections render their toggles, collapsed: the bucket internals
     // (pass keys, month bucket, runs line, money total) are NOT in the DOM.
     const perUser = within(cost).getByTestId('mm-config-admin-cost-per-user');
     const details = within(cost).getByTestId('mm-config-admin-cost-details');
-    expect(
-      within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle'),
-    ).toHaveAttribute('aria-expanded', 'false');
-    expect(
-      within(details).getByTestId('mm-config-admin-cost-details-toggle'),
-    ).toHaveAttribute('aria-expanded', 'false');
+    expect(within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(within(details).getByTestId('mm-config-admin-cost-details-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
     expect(within(cost).queryByText('extraction')).not.toBeInTheDocument();
     expect(within(cost).queryByText('2026-12')).not.toBeInTheDocument();
-    expect(
-      within(cost).queryByText('Persisted run snapshots: 4'),
-    ).not.toBeInTheDocument();
-    expect(
-      within(cost).queryByText(/Actual spend \(priced tiers\)/),
-    ).not.toBeInTheDocument();
-    expect(
-      within(details).getByText('Show meter details'),
-    ).toBeInTheDocument();
+    expect(within(cost).queryByText('Persisted run snapshots: 4')).not.toBeInTheDocument();
+    expect(within(cost).queryByText(/Actual spend \(priced tiers\)/)).not.toBeInTheDocument();
+    expect(within(details).getByText('Show meter details')).toBeInTheDocument();
 
     // Per-user toggle reveals the user row with its numbers (fmt: 11,200).
-    await userEvent.click(
-      within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle'),
+    await userEvent.click(within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle'));
+    expect(within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
     );
-    expect(
-      within(perUser).getByTestId('mm-config-admin-cost-per-user-toggle'),
-    ).toHaveAttribute('aria-expanded', 'true');
     // The mock interpolates against the raw en values, so the row renders
     // with real numbers (fmt: 11,200 / 2,800).
     expect(perUser).toHaveTextContent('u1 — 14 calls · 11,200 input · 2,800 output tokens');
@@ -425,24 +418,19 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     render(<ConfigRegion />);
     const cost = await screen.findByTestId('mm-config-admin-cost');
     await waitFor(() =>
-      expect(
-        within(cost).queryByText('Loading cost overview…'),
-      ).not.toBeInTheDocument(),
+      expect(within(cost).queryByText('Loading cost overview…')).not.toBeInTheDocument(),
     );
     const details = within(cost).getByTestId('mm-config-admin-cost-details');
 
-    await userEvent.click(
-      within(details).getByTestId('mm-config-admin-cost-details-toggle'),
+    await userEvent.click(within(details).getByTestId('mm-config-admin-cost-details-toggle'));
+    expect(within(details).getByTestId('mm-config-admin-cost-details-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
     );
-    expect(
-      within(details).getByTestId('mm-config-admin-cost-details-toggle'),
-    ).toHaveAttribute('aria-expanded', 'true');
     // The label flips to Hide.
     expect(within(details).getByText('Hide meter details')).toBeInTheDocument();
     // The moved internals render: runs line, pass + month buckets, money.
-    expect(
-      within(details).getByText('Persisted run snapshots: 4'),
-    ).toBeInTheDocument();
+    expect(within(details).getByText('Persisted run snapshots: 4')).toBeInTheDocument();
     expect(within(details).getByText('extraction')).toBeInTheDocument();
     expect(within(details).getByText('distill')).toBeInTheDocument();
     expect(within(details).getByText('2026-12')).toBeInTheDocument();
@@ -463,17 +451,15 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     render(<ConfigRegion />);
     const cost = await screen.findByTestId('mm-config-admin-cost');
     await waitFor(() =>
-      expect(
-        within(cost).queryByText('Loading cost overview…'),
-      ).not.toBeInTheDocument(),
+      expect(within(cost).queryByText('Loading cost overview…')).not.toBeInTheDocument(),
     );
     // The operator statement renders in the headline (tokens-only honesty:
     // no price was computed, so none is shown). The money total lives in the
     // collapsed meter details; absent from the DOM entirely.
     const headline = within(cost).getByTestId('mm-config-admin-cost-headline');
-    expect(
-      within(headline).getByTestId('mm-config-admin-cost-tokens-note'),
-    ).toHaveTextContent("Tokens shown; multiply by your provider's rates for the price.");
+    expect(within(headline).getByTestId('mm-config-admin-cost-tokens-note')).toHaveTextContent(
+      "Tokens shown; multiply by your provider's rates for the price.",
+    );
     expect(cost).not.toHaveTextContent('Actual spend (priced tiers)');
   });
 
@@ -488,9 +474,7 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     render(<ConfigRegion />);
     const cost = await screen.findByTestId('mm-config-admin-cost');
     await waitFor(() =>
-      expect(
-        within(cost).queryByText('Loading cost overview…'),
-      ).not.toBeInTheDocument(),
+      expect(within(cost).queryByText('Loading cost overview…')).not.toBeInTheDocument(),
     );
     expect(cost).toHaveTextContent('no persisted nightly run snapshots yet');
   });

@@ -91,10 +91,7 @@ export type {
   FormattedMessageContentPart,
   FormattedMessageWithContent,
 } from './formatted-message-types';
-import type {
-  FormattedMessageContentPart,
-  FormattedMessageWithContent,
-} from './formatted-message-types';
+import type { FormattedMessageWithContent } from './formatted-message-types';
 
 /**
  * Substitutes stand-in text for a user turn that carries attachments but has

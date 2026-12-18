@@ -98,7 +98,9 @@ function ok(cond, msg) {
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
 
-let client, s, dbsBefore = [];
+let client,
+  s,
+  dbsBefore = [];
 
 test('connect to live Mongo, record db list BEFORE, drop and seed mm_b87_golden', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -113,7 +115,11 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b87_golden'
 
 test('1: the shared module exports republishPage with the MM-87 signature', async () => {
   assert.strictEqual(typeof republishMod.republishPage, 'function', 'republishPage exported');
-  assert.strictEqual(republishMod.republishPage.length, 4, 'republishPage(store, userId, slug, embedder)');
+  assert.strictEqual(
+    republishMod.republishPage.length,
+    4,
+    'republishPage(store, userId, slug, embedder)',
+  );
   // The surgical siblings are unchanged (MM-110/114 surface intact).
   assert.strictEqual(typeof republishMod.republishPageSeeAlso, 'function');
   assert.strictEqual(typeof republishMod.republishAllPages, 'function');
@@ -254,7 +260,8 @@ test('5: golden output — full projection matches the pre-extraction capture', 
     const c = JSON.parse(JSON.stringify(p));
     const stamp = (v) => (/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(v)) ? '<TS>' : v);
     if (c.updated) c.updated = stamp(c.updated);
-    if (c.front_matter && c.front_matter.updated) c.front_matter.updated = stamp(c.front_matter.updated);
+    if (c.front_matter && c.front_matter.updated)
+      c.front_matter.updated = stamp(c.front_matter.updated);
     return c;
   };
   assert.deepStrictEqual(
@@ -271,7 +278,11 @@ test('5: golden output — full projection matches the pre-extraction capture', 
   const golden = JSON.parse(fs.readFileSync(goldenPath, 'utf8'));
   const afterRepublish = await s.getPage(USER, { slug: 'alpha-team' });
   const afterBeta = await s.getPage(USER, { slug: 'beta-project' });
-  assert.deepStrictEqual(stripTs(afterRepublish), golden.afterRepublish, 'golden: alpha-team projection');
+  assert.deepStrictEqual(
+    stripTs(afterRepublish),
+    golden.afterRepublish,
+    'golden: alpha-team projection',
+  );
   assert.deepStrictEqual(stripTs(afterBeta), golden.afterBeta, 'golden: beta-project projection');
 });
 
@@ -296,7 +307,8 @@ test('6: the rebuild republish loop calls the same projection (parity holds)', a
     const c = JSON.parse(JSON.stringify(p));
     const stamp = (v) => (/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(v)) ? '<TS>' : v);
     if (c.updated) c.updated = stamp(c.updated);
-    if (c.front_matter && c.front_matter.updated) c.front_matter.updated = stamp(c.front_matter.updated);
+    if (c.front_matter && c.front_matter.updated)
+      c.front_matter.updated = stamp(c.front_matter.updated);
     return c;
   };
   const goldenPath = path.join(MM_DIR, 'tests', 'fixtures', 'mm87-golden-before.json');

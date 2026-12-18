@@ -31,7 +31,10 @@ const { createCoexistenceSwitch } = require('../mm-memory/product-b/coexistence'
 const { createModelLayer } = require('../mm-memory/core/model');
 const { createExtractionTransport } = require('../mm-memory/product-b/transport');
 const { createIngestionLoop } = require('../mm-memory/product-b/ingest-loop');
-const { startIngestionScheduler } = require('../mm-memory/product-b/scheduler');
+const {
+  startIngestionScheduler,
+  startRelinkScheduler,
+} = require('../mm-memory/product-b/scheduler');
 const { createPromptStore } = require('../mm-memory/product-b/prompt-store');
 
 // MM-96: ONE admin gate for every MM admin route. The old predicate read
@@ -50,7 +53,7 @@ async function isAdminUser(user) {
       { id: user.id ?? user._id, role: user.role ?? '', tenantId: user.tenantId },
       SystemCapabilities.ACCESS_ADMIN,
     );
-  } catch (e) {
+  } catch (_e) {
     return false;
   }
 }
@@ -59,7 +62,10 @@ const {
   createPersonalLearningPass,
   runDistillSubPass,
 } = require('../mm-memory/product-b/ingest-passes');
-const { createPassPrefsStore, PASS_KEYS, ceilingFromConfig } = require('../mm-memory/product-b/user-pass-prefs');
+const {
+  createPassPrefsStore,
+  ceilingFromConfig,
+} = require('../mm-memory/product-b/user-pass-prefs');
 
 // MM memory module (opt-in). Enabled via memory.mm.enabled (see
 // packages/data-provider/src/config.ts memorySchema).
@@ -73,6 +79,10 @@ let modelLayer = null;
 let _ingestAdapter = null;
 let ingestLoop = null;
 let schedulerState = null;
+// MM-138: the relink timer state + the in-process overlap guard shared by
+// the ingestion and relink ticks (design doc §3 Option A risk note).
+let relinkSchedulerState = null;
+const mmRunGuard = { current: false };
 
 // MM-94: shared builder so the admin CLI (scripts/mm-admin.js) constructs the
 // same model layer as the route (one implementation, reachable — MM-87 lesson).
@@ -375,8 +385,7 @@ router.get('/pages', ...authed, async (req, res) => {
       filter.lifecycle = req.query.lifecycle;
     // MM-120: domain filter (personal | reflection | world | unsegmented).
     // 'unsegmented' matches pages whose facts carry no domain (legacy).
-    if (typeof req.query.domain === 'string' && req.query.domain)
-      filter.domain = req.query.domain;
+    if (typeof req.query.domain === 'string' && req.query.domain) filter.domain = req.query.domain;
     const { limit, offset } = parsePaging(req.query);
     const all = await store.listPages(req.user.id, filter);
     const page = all.slice(offset, offset + limit);
@@ -394,9 +403,7 @@ router.get('/pages', ...authed, async (req, res) => {
       // MM-121: full-corpus facet counts for the review pills. Computed over
       // the UNFILTERED set; a counting failure degrades to no facets (the
       // client falls back to its own capped counts), never a failed request.
-      facets: await store
-        .facetCounts(req.user.id)
-        .catch(() => undefined),
+      facets: await store.facetCounts(req.user.id).catch(() => undefined),
     });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -684,12 +691,49 @@ function ensureIngestion(mmCfg) {
   if (!schedulerState) {
     schedulerState = startIngestionScheduler({
       appConfig: { memory: { mm: Object.assign({}, mmCfg, { enabled: true }) } },
-      runPass: (opts) => ingestLoop.runPass(opts),
+      // MM-138: the shared running guard (no ingest/relink overlap).
+      runPass: async (opts) => {
+        if (mmRunGuard.current) {
+          console.log('[mm-memory] scheduled ingestion skipped: another MM run is in flight');
+          return {
+            users: [],
+            proposals: 0,
+            persisted: 0,
+            failedRows: 0,
+            conversationsProcessed: 0,
+            skipped: 'relink-in-flight',
+          };
+        }
+        mmRunGuard.current = true;
+        try {
+          return await ingestLoop.runPass(opts);
+        } finally {
+          mmRunGuard.current = false;
+        }
+      },
       log: (m) => console.log(m),
+      running: mmRunGuard,
     });
     if (schedulerState.started) {
       console.log(
         `[mm-memory] nightly ingestion scheduled every ${schedulerState.intervalHours}h (in-container)`,
+      );
+    }
+    // MM-138: the relink timer (Option A, design doc §3): a SECOND
+    // in-process timer driven by memory.mm.relinkIntervalHours (SEPARATE
+    // knob, Erik ruling 2026-12-18). INERT unless the knob is present and
+    // positive, so shipping this code changes no behaviour until Erik's
+    // yaml sets it. The two ticks share an in-process running guard (no
+    // overlap).
+    relinkSchedulerState = startRelinkScheduler({
+      appConfig: { memory: { mm: Object.assign({}, mmCfg, { enabled: true }) } },
+      runPass: (opts) => ingestLoop.runLinkPassOnly(opts),
+      log: (m) => console.log(m),
+      running: mmRunGuard,
+    });
+    if (relinkSchedulerState.started) {
+      console.log(
+        `[mm-memory] nightly relink scheduled every ${relinkSchedulerState.intervalHours}h (in-container)`,
       );
     }
   }
@@ -1079,7 +1123,12 @@ router.get('/config', ...authed, async (req, res) => {
     // MM-70: link-judge joins the provenance surface (the slot exists in
     // the prompt store; the client renders the three slot cards, the judge
     // toggle card carries no provenance label).
-    for (const slot of ['memory-extraction', 'agent-improvement', 'personal-learning', 'link-judge']) {
+    for (const slot of [
+      'memory-extraction',
+      'agent-improvement',
+      'personal-learning',
+      'link-judge',
+    ]) {
       const override = defaultsCfg[slot];
       defaultsProvenance[slot] =
         typeof override === 'string' && override.trim().length > 0 ? 'yaml' : 'file';

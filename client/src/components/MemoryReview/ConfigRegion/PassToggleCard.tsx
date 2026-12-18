@@ -1,8 +1,8 @@
-import { Switch, TooltipAnchor } from '@librechat/client';
 import { CircleHelp } from 'lucide-react';
-import { useLocalize } from '~/hooks';
-import type { TranslationKeys } from '~/hooks/useLocalize';
+import { Switch, TooltipAnchor } from '@librechat/client';
 import type { MMPassFlags, MMPassPrefsResponse } from '../api';
+import type { TranslationKeys } from '~/hooks/useLocalize';
+import { useLocalize } from '~/hooks';
 
 /** Pass key -> i18n label key (same table as ConfigRegion's PASS_LABEL_KEY). */
 const PASS_LABEL_KEY: Record<string, TranslationKeys> = {

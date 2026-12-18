@@ -1,4 +1,4 @@
-import type { MMAliasRow, MMAssumption, MMRow } from '../api';
+import type { MMAssumption, MMRow } from '../api';
 
 /**
  * MM-88 (M10-B): shared types + constants for the DetailRegion

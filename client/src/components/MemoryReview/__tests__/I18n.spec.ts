@@ -26,7 +26,16 @@ const DYNAMIC_FAMILIES: Array<{ prefix: string; suffixes: string[] }> = [
   // lifecycle key family).
   {
     prefix: 'com_ui_mm_review_lifecycle_',
-    suffixes: ['assumption', 'confirmed', 'tombstone', 'superseded', 'personal', 'reflection', 'world', 'unsegmented'],
+    suffixes: [
+      'assumption',
+      'confirmed',
+      'tombstone',
+      'superseded',
+      'personal',
+      'reflection',
+      'world',
+      'unsegmented',
+    ],
   },
   // Staleness pills ('fresh'|'stale') + stalenessOf output ('unknown').
   { prefix: 'com_ui_mm_review_staleness_', suffixes: ['fresh', 'stale', 'unknown'] },
@@ -61,8 +70,8 @@ describe('MMReviewPanel dynamic i18n keys (MM-111 defect 1)', () => {
       const value = translations[key];
       expect(typeof value).toBe('string');
       expect(value).not.toBe(key);
-      expect((value as string)).toContain('{{count}}');
-      expect((value as string)).toContain('{{convs}}');
+      expect(value as string).toContain('{{count}}');
+      expect(value as string).toContain('{{convs}}');
     }
   });
 });

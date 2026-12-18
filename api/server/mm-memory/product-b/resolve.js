@@ -254,6 +254,7 @@ function createResolveRunner(opts) {
       ...(a.title ? { title: a.title } : {}),
       ...(a.quote ? { quote: a.quote } : {}),
       ...(a.reason ? { reason: a.reason } : {}),
+      ...(typeof a.conv === 'string' && a.conv ? { conv: a.conv } : {}),
     };
     // The core decides for the TARGET row; recurrence rows sharing the
     // statement ride the same decision (the user answered about the fact,
@@ -361,7 +362,9 @@ function createResolveRunner(opts) {
         forgottenPersisted.appended.push(auditRow.id);
       }
       // Republish the page(s) so the projection loses the fact immediately.
-      const slugs = [...new Set(siblings.map((r) => (r.entity && r.entity.slug) || null).filter(Boolean))];
+      const slugs = [
+        ...new Set(siblings.map((r) => (r.entity && r.entity.slug) || null).filter(Boolean)),
+      ];
       for (const slug of slugs) await republishPage(a.userId, slug);
       return { outcome, persisted: forgottenPersisted };
     }
@@ -581,7 +584,16 @@ function createResolveRunner(opts) {
     const forgotten = await persistForget(a, decision, target, outcome, result, siblings);
     if (forgotten) return forgotten;
 
-    promoteSiblings(decision, target, action, outcome, siblings, rowsAfterFirst, seenIn, verification);
+    promoteSiblings(
+      decision,
+      target,
+      action,
+      outcome,
+      siblings,
+      rowsAfterFirst,
+      seenIn,
+      verification,
+    );
     const persisted = await persistLedgerDiff(a, decision, stateRows, rowsAfterFirst, result);
     // MM-135: the refutation writer. Runs AFTER the diff loop so the
     // decision's own rows are already persisted; reads the PRE-DECISION

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X, AlertCircle, CircleHelp } from 'lucide-react';
 import { Button, Spinner, TooltipAnchor, useToastContext } from '@librechat/client';
+import type { CardUi, LoadPhase, DetailData, ResolveDecision } from './DetailRegion/types';
 import {
   mmAssumptions,
   mmPages,
@@ -13,16 +14,12 @@ import {
   MMRelatedEdge,
   MMRow,
 } from './api';
-import { useLocalize } from '~/hooks';
-import AssumptionCard from './DetailRegion/AssumptionCard';
-import LedgerRowsSection from './DetailRegion/LedgerRowsSection';
-import RelatedSection from './DetailRegion/RelatedSection';
+import './DetailRegion/refileSuggestions';
 import AliasSection, { AliasState } from './DetailRegion/AliasSection';
-import {
-  refileSearchFor as rankRefileSearch,
-  refileSuggestionsFor as rankRefileSuggestions,
-} from './DetailRegion/refileSuggestions';
-import type { CardUi, LoadPhase, DetailData, ResolveDecision } from './DetailRegion/types';
+import LedgerRowsSection from './DetailRegion/LedgerRowsSection';
+import AssumptionCard from './DetailRegion/AssumptionCard';
+import RelatedSection from './DetailRegion/RelatedSection';
+import { useLocalize } from '~/hooks';
 
 /**
  * Right-hand detail / lifecycle region (MM-37 / UI-3).
@@ -70,7 +67,6 @@ import type { CardUi, LoadPhase, DetailData, ResolveDecision } from './DetailReg
  * subject; free text remains the backup path and the submit path is
  * unchanged.
  */
-
 
 export default function DetailRegion({
   page,
@@ -253,16 +249,6 @@ export default function DetailRegion({
   /** MM-88: the ranked-suggestion closures now delegate to the extracted
    *  pure functions (DetailRegion/refileSuggestions.ts); the closure read
    *  distinctSubjects and page.subject, which are passed explicitly. */
-  const refileSearchFor = useCallback(
-    (typed: string) => rankRefileSearch(typed, distinctSubjects, (page?.subject as string) ?? ''),
-    [distinctSubjects, page],
-  );
-
-  const refileSuggestionsFor = useCallback(
-    (a: { text?: string; statement?: string; subject?: string }) =>
-      rankRefileSuggestions(a, distinctSubjects, (page?.subject as string) ?? ''),
-    [distinctSubjects, page],
-  );
 
   /** Best-effort ledger row for an assumption: match on row id first, then
    *  on ids[], so bi-temporal fields and the quote can be attached. */
@@ -328,7 +314,6 @@ export default function DetailRegion({
       .finally(() => setBusyKey(null));
   };
 
-
   const act = (
     a: MMAssumption,
     decision: 'confirm' | 'reject' | 'correct' | 'refile' | 'forget',
@@ -338,7 +323,6 @@ export default function DetailRegion({
   /** MM-54: resolve for a ledger row, addressed by its row id. */
   const actRow = (r: MMRow, decision: ResolveDecision, extra?: Record<string, string>) =>
     runResolve(r.id, rowKey(r), decision, extra);
-
 
   /** The verdict row that created THIS page's alias: the newest `kind=alias`
    *  row naming the canonical as `new` (the absorbed side is this slug).

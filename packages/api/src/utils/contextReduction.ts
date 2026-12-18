@@ -1,6 +1,9 @@
 import crypto from 'crypto';
 import { ContentTypes } from 'librechat-data-provider';
-import type { FormattedMessageContentPart, FormattedMessageWithContent } from '~/agents/formatted-message-types';
+import type {
+  FormattedMessageContentPart,
+  FormattedMessageWithContent,
+} from '~/agents/formatted-message-types';
 
 /**
  * contextReduction.ts — shared core of LibreCowork's deterministic context

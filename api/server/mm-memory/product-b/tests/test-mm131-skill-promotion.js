@@ -38,11 +38,9 @@ const assert = require('assert');
 const MM_DIR = path.resolve(__dirname, '..', '..');
 const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
-const {
-  createSkillPromotion,
-  looksLikeValidSkill,
-  STATE_COLLECTION,
-} = require(path.join(PRODUCT_B_DIR, 'skill-promotion.js'));
+const { createSkillPromotion, looksLikeValidSkill, STATE_COLLECTION } = require(
+  path.join(PRODUCT_B_DIR, 'skill-promotion.js'),
+);
 const admin = require(path.join(MM_DIR, 'scripts', 'mm-admin.js'));
 
 const DB_NAME = 'mm_mm131_skillpromo';
@@ -141,7 +139,7 @@ function stubPromptStore() {
       ok(slot === 'skill-promotion', `unexpected slot ${slot}`);
       return REAL_PROMPT;
     },
-    async promptHash(userId, slot) {
+    async promptHash(_userId, _slot) {
       return crypto.createHash('sha256').update(REAL_PROMPT).digest('hex');
     },
   };
@@ -206,10 +204,7 @@ test('mature page is drafted; below-bar page is not', async () => {
   eq(c.text, text);
   eq(c.draftPath, filePath);
   // The below-bar page was never even a candidate.
-  ok(
-    !fs.existsSync(path.join(outDir, 'young-method', 'SKILL.md')),
-    'below-bar page not drafted',
-  );
+  ok(!fs.existsSync(path.join(outDir, 'young-method', 'SKILL.md')), 'below-bar page not drafted');
   ok(
     summary.candidates.every((x) => x.slug !== 'young-method'),
     'below-bar page not a candidate',
@@ -332,10 +327,7 @@ test('looksLikeValidSkill: true/false cases', () => {
     !looksLikeValidSkill('---\nname: x\ndescription: y\nversion: 1'),
     'unclosed frontmatter false',
   );
-  ok(
-    !looksLikeValidSkill('---\nname: x\ndescription: y\n---\nbody'),
-    'missing version false',
-  );
+  ok(!looksLikeValidSkill('---\nname: x\ndescription: y\n---\nbody'), 'missing version false');
   ok(!looksLikeValidSkill(''), 'empty false');
   ok(!looksLikeValidSkill(null), 'null false');
 });
