@@ -12,7 +12,7 @@
  *   STATUS_VALUES    = ['active', 'confirmed', 'draft', 'archived']
  *   STALENESS_VALUES = ['fresh', 'stale'] (pills) + 'unknown' (stalenessOf output)
  *   DOMAIN_VALUES    = ['personal', 'reflection', 'world', 'unsegmented']
- *   GROUP_MODES      = ['none', 'graph', 'subject']
+ *   GROUP_MODES      = ['none', 'graph'] (MM-133: subject removed, toggle UI)
  * MM-121: the filter dropdowns are gone; the '*_any' and '*_filter' keys were
  * removed with them.
  */
@@ -35,8 +35,9 @@ const DYNAMIC_FAMILIES: Array<{ prefix: string; suffixes: string[] }> = [
     prefix: 'com_ui_mm_review_status_',
     suffixes: ['active', 'tombstone'],
   },
-  // Group-by select options.
-  { prefix: 'com_ui_mm_review_group_mode_', suffixes: ['none', 'graph', 'subject'] },
+  // (no dynamic group-mode keys remain after MM-133)
+  // MM-133: the group-by drop-down became a toggle; the dynamic
+  // 'com_ui_mm_review_group_mode_*' key family is gone with it.
 ];
 
 describe('MMReviewPanel dynamic i18n keys (MM-111 defect 1)', () => {

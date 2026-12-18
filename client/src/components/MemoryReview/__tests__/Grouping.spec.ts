@@ -11,11 +11,9 @@ import {
   MAX_MEMBERS_MIN,
   clampMaxMembers,
   defaultMaxMembersFor,
-  clusterBySubject,
   componentKey,
   groupPages,
   overlapSimilarity,
-  subjectKey,
   tokenize,
 } from '../grouping';
 
@@ -83,31 +81,10 @@ describe('groupPages mode=none', () => {
   });
 });
 
-describe('groupPages mode=subject', () => {
-  it('buckets by the deterministic subject key and sorts groups deterministically', () => {
-    const pages = input([
-      { slug: 'zeta', subject: 'Zeta Thing' },
-      { slug: 'alpha', subject: 'Alpha Thing' },
-      { slug: 'beta', subject: 'Alpha Thing' },
-      { slug: 'lonely' },
-    ]);
-    const groups = groupPages(pages, { mode: 'subject' });
-    // Group order: size desc, then label asc (code-unit order: uppercase
-    // before lowercase). "Alpha Thing" (2) first, then "Zeta Thing", "lonely".
-    expect(groups.map((g) => g.label)).toEqual(['Alpha Thing', 'Zeta Thing', 'lonely']);
-    const alphaGroup = groups.find((g) => g.label === 'Alpha Thing')!;
-    expect(alphaGroup.members.map((m) => m.slug)).toEqual(['alpha', 'beta']);
-  });
-
-  it('subjectKey is stable regardless of casing', () => {
-    // subjectKey takes a page (MMGroupInput), not a bare string: casing
-    // stability is about the subject field, with the slug as fallback key.
-    expect(subjectKey({ slug: 'a1', subject: 'Alpha Thing' })).toBe(
-      subjectKey({ slug: 'a1', subject: 'alpha thing' }),
-    );
-    expect(subjectKey({ slug: 'a1' })).toBe('a1');
-  });
-});
+// MM-133: the 'subject' grouping mode was removed per Erik's ruling
+// 2026-12-18 (every non-graph grouping yields ~290 singletons on this
+// corpus). The subject-mode tests (clusterBySubject / subjectKey /
+// groupPages mode=subject) were deleted with the feature.
 
 describe('groupPages mode=graph (cluster.js component port)', () => {
   it('unions see_also related/supersedes/superseded_by edges into components (cooccur excluded, MM-115)', () => {
@@ -159,9 +136,6 @@ describe('groupPages mode=graph (cluster.js component port)', () => {
     // component-name order: alpha, beta, delta, gamma).
     const all = groups.flatMap((g) => g.members.map((m) => m.slug)).sort();
     expect(all).toEqual(['alpha', 'beta', 'delta', 'gamma']);
-    // Subject mode still groups them (the cooccur edges are irrelevant there).
-    const bySubject = groupPages(pages, { mode: 'subject' });
-    expect(bySubject[0].members.map((m) => m.slug)).toEqual(['alpha', 'beta']);
   });
 
   it('ignores edges to slugs outside the displayed set', () => {
@@ -332,19 +306,6 @@ describe('groupPages hard max-size guarantee (adversarial)', () => {
     const a = JSON.stringify(groupPages(pages, { mode: 'graph', maxMembers: 4 }));
     const b = JSON.stringify(groupPages(pages, { mode: 'graph', maxMembers: 4 }));
     expect(b).toBe(a);
-  });
-});
-
-describe('clusterBySubject / componentKey are exported pure helpers', () => {
-  it('clusterBySubject groups by subject key with size-desc ordering', () => {
-    const pages = input([
-      { slug: 'b1', subject: 'Shared' },
-      { slug: 'b2', subject: 'shared' },
-      { slug: 'c1', subject: 'Other' },
-    ]);
-    const groups = clusterBySubject(pages);
-    expect(groups[0].label).toBe('Shared'); // size 2 beats "Other" (size 1)
-    expect(groups[0].members.map((m) => m.slug)).toEqual(['b1', 'b2']);
   });
 });
 

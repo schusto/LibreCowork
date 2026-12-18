@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, useId, useCallback, useRef } from 'react';
-import { Button, FilterInput, TooltipAnchor, useToastContext } from '@librechat/client';
+import { Button, FilterInput, Switch, TooltipAnchor, useToastContext } from '@librechat/client';
 import {
   Search,
   RefreshCw,
@@ -58,9 +58,11 @@ const STALE_AFTER_DAYS = 90;
 
 /** MM-64 (UI-14): grouping modes for the learnings table. 'none' is the flat
  *  default (the table renders exactly as before); 'graph' ports wg-browser
- *  cluster.js component mode over the MM-65 projected see_also edges;
- *  'subject' is the trivial slug/subject fallback. */
-const GROUP_MODES = ['none', 'graph', 'subject'] as const;
+ *  cluster.js component mode over the MM-65 projected see_also edges.
+ *  MM-133: 'subject' removed per Erik's ruling 2026-12-18 - every non-graph
+ *  grouping yields ~290 singletons on this corpus, so graph is the sole
+ *  meaningful mode and the control is a toggle, not a drop-down. */
+const GROUP_MODES = ['none', 'graph'] as const;
 type GroupByMode = (typeof GROUP_MODES)[number];
 
 /** Clamp a user-typed max group size into the wg-browser window (4..60). */
@@ -497,7 +499,7 @@ export default function MMReviewPanel({
       });
       return groupPages(withEdges, { mode: 'graph', maxMembers: groupMax });
     }
-    return groupPages(displayed, { mode: 'subject' });
+    return null;
   }, [groupByMode, displayed, graphEdges, graphFailed, groupMax]);
 
   const legendCounts = useMemo(() => {
@@ -762,34 +764,22 @@ export default function MMReviewPanel({
             ))}
           </div>
         </div>
-        {/* MM-64 (UI-14): grouping controls (wg-browser app.js pattern:
-            groupBy select + maxMembers input clamped 4..60, default 12). */}
+        {/* MM-64 (UI-14) / MM-133: grouping control. Erik's ruling 2026-12-18:
+            graph is the sole meaningful grouping mode, so the drop-down became
+            a toggle: "Group according to graph" (app-standard Switch,
+            PassToggleCard pattern). maxMembers input clamped 4..60. */}
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <div className="relative inline-flex items-center gap-1">
-            {/* MM-115 follow-up: Erik 2026-12-16 — the select had only an
-                aria-label (screen-reader only, invisible on screen). A
-                visible text label now names the control. */}
-            <span className="text-text-secondary text-xs">
-              {localize('com_ui_mm_review_group_mode_label')}
-            </span>
-            <select
-              className="border-border-medium bg-surface-secondary text-text-primary h-8 w-auto max-w-full min-w-0 rounded-md border [background-image:none] ps-2 pe-7 text-xs"
-              value={groupByMode}
+          {/* MM-115 follow-up: the control carries a VISIBLE text label (not
+              just aria-label), kept from the drop-down era. */}
+          <label className="text-text-secondary flex items-center gap-1.5 text-xs">
+            {localize('com_ui_mm_review_group_toggle_label')}
+            <Switch
+              checked={groupByMode === 'graph'}
+              onCheckedChange={(checked) => setGroupByMode(checked ? 'graph' : 'none')}
+              aria-label={localize('com_ui_mm_review_group_toggle_label')}
               data-testid="mm-group-mode"
-              onChange={(e) => setGroupByMode(e.target.value as GroupByMode)}
-              aria-label={localize('com_ui_mm_review_group_mode_label')}
-            >
-              {GROUP_MODES.map((m) => (
-                <option key={m} value={m}>
-                  {localize(`com_ui_mm_review_group_mode_${m}` as TranslationKeys)}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="text-text-secondary pointer-events-none absolute end-2 size-3.5"
-              aria-hidden="true"
             />
-          </div>
+          </label>
           {groupByMode === 'graph' && (
             <label className="text-text-secondary flex items-center gap-1 text-xs">
               {localize('com_ui_mm_review_group_max_label')}

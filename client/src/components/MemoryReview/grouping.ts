@@ -175,41 +175,6 @@ export interface MMGroup {
   members: MMGroupInput[];
 }
 
-// ── subject mode (trivial fallback grouping) ────────────────────────────────
-
-/** Case-insensitive subject key; pages without a subject key on their slug. */
-export function subjectKey(page: MMGroupInput): string {
-  const subject = typeof page.subject === 'string' ? page.subject.trim().toLowerCase() : '';
-  return subject || page.slug;
-}
-
-/** Group by subject key: groups ordered size-desc then label-asc, members
- *  sorted by slug. Deterministic. */
-export function clusterBySubject(pages: MMGroupInput[]): MMGroup[] {
-  const byKey = new Map<string, MMGroupInput[]>();
-  for (const p of pages) {
-    const key = subjectKey(p);
-    if (!byKey.has(key)) byKey.set(key, []);
-    byKey.get(key)!.push(p);
-  }
-  const groups: MMGroup[] = [...byKey.entries()]
-    .map(([key, members]) => {
-      const sorted = [...members].sort((a, b) => (a.slug < b.slug ? -1 : 1));
-      return {
-        // Display label: the lexicographically smallest member's raw subject
-        // (slug-sorted first member -> byte-identical for any input order),
-        // falling back to the slug, then the key.
-        label:
-          (typeof sorted[0].subject === 'string' && sorted[0].subject.trim()) ||
-          sorted[0].slug ||
-          key,
-        members: sorted,
-      };
-    })
-    .sort((a, b) => b.members.length - a.members.length || (a.label! < b.label! ? -1 : 1));
-  return groups;
-}
-
 // ── graph mode (cluster.js component port) ──────────────────────────────────
 
 /** Edge kinds that carry the component relation. Reference rule (wg-browser
@@ -458,11 +423,14 @@ export function groupByGraph(pages: MMGroupInput[], maxMembersRaw: number): MMGr
 
 // ── top-level entry ──────────────────────────────────────────────────────────
 
-export type GroupMode = 'none' | 'graph' | 'subject';
+/** MM-133: 'subject' removed per Erik's ruling 2026-12-18 (every non-graph
+ *  grouping yields ~290 singletons on this corpus; graph is the sole
+ *  meaningful mode). The UI exposes graph as a toggle, not a drop-down. */
+export type GroupMode = 'none' | 'graph';
 
 /** Partition the displayed pages. `none` returns one flat group in input
- *  order (the table renders as today); `graph` and `subject` return
- *  deterministically ordered groups. The caller re-applies its own filter to
+ *  order (the table renders as today); `graph` returns deterministically
+ *  ordered groups. The caller re-applies its own filter to
  *  each group's members (wg-browser U12/R3: fully filtered-out groups vanish
  *  at render time, the partition itself is computed over the displayed set). */
 export function groupPages(
@@ -471,9 +439,6 @@ export function groupPages(
 ): MMGroup[] {
   if (opts.mode === 'none') {
     return [{ label: null, members: [...pages] }];
-  }
-  if (opts.mode === 'subject') {
-    return clusterBySubject(pages);
   }
   return groupByGraph(pages, opts.maxMembers ?? MAX_MEMBERS_DEFAULT);
 }
