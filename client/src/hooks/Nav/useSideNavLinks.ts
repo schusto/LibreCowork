@@ -3,7 +3,7 @@ import { MCPIcon, OpenAIMinimalIcon } from '@librechat/client';
 import {
   Bot,
   Brain,
-  Network,
+  LibraryBig,
   Bookmark,
   NotebookPen,
   ScrollText,
@@ -203,12 +203,14 @@ export default function useSideNavLinks({
     // permissions as the built-in memories entry. MM-30: a distinct icon —
     // both entries are visible at once (built-in is read-only under the MM
     // freeze guard), and the same Brain icon made them indistinguishable.
-    // Network reads as the linked graph, which is what the MM module is.
+    // MM-71: LibraryBig, settled by Erik 2026-12-18. Network said 'graph',
+    // not memory; the book shelf reads as curated knowledge, which is what
+    // the MM module is, and collides with no other rail icon.
     if (hasAccessToMemories && hasAccessToReadMemories) {
       links.push({
         title: 'com_ui_mm_review',
         label: '',
-        icon: Network,
+        icon: LibraryBig,
         id: 'mm-review',
         Component: MMSidePanel,
       });
