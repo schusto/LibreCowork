@@ -39,10 +39,24 @@
 // (tests/test-mm87-republish-extraction.js).
 //
 // Pure of model layers; store I/O only. stdlib + core discipline.
+//
+// MM-140 Layer 2: republish-time similarity collapse. The projection's
+// "one fact per distinct statement" rule was EXACT-text dedup; it now ALSO
+// collapses near-duplicate lessons (token-overlap ratio >= 0.5, the MM-99
+// pre-filter math) into ONE displayed fact per similarity cluster, strongest
+// state winning (tie-break documented at collapseSimilarFacts). Additive
+// behavior: exact-text grouping is the unchanged floor; similarity only
+// collapses MORE, never splits or reorders distinct facts. The LEDGER keeps
+// every row — this is display cleanup only. collapseSimilarFacts is exported
+// for Layer 1/Layer 3 reuse.
 
 const path = require('path');
 const { buildSeeAlso, mergeSeeAlso } = require(path.resolve(__dirname, '..', 'core', 'see-also.js'));
 const { resolveSlug } = require(path.resolve(__dirname, '..', 'core', 'alias.js')); // MM-67 (BE-13)
+const { tokenize } = require(path.resolve(__dirname, '..', 'core', 'search.js')); // MM-140 Layer 2: the SAME tokenizer link-growth uses
+
+// MM-140 Layer 2: the MM-136 measurement threshold for "near-duplicate".
+const MM_140_SIMILARITY_THRESHOLD = 0.5;
 
 /**
  * projectSeeAlso(page, slug, allRows) -> links[]
@@ -61,6 +75,102 @@ function projectSeeAlso(page, slug, allRows) {
   // token-overlap-era edges (the reference REPLACED, never accumulated).
   const derivedKeys = new Set(derived.map((e) => `${e.type}|${e.to}`));
   return mergeSeeAlso(page, derived, slug, derivedKeys);
+}
+
+// ── MM-140 Layer 2: republish-time similarity collapse ──────────────────────
+// Near-duplicate facts on a page collapse into ONE displayed fact. The LEDGER
+// keeps every row (auditable); only the projection collapses. Additive: the
+// exact-text floor below is unchanged, similarity only collapses MORE.
+
+// MM-99 pre-filter shape (same math as link-growth.js' pair pre-filter):
+// token-overlap SET ratio = shared tokens / min(|A|, |B|), tokens via the
+// core/search.js tokenizer (stopwords + min length stripped, language-neutral).
+// link-growth's corpus-wide NOISE filter (doc-frequency over the slug corpus)
+// is NOT ported: it needs a corpus to compute frequencies from, and a single
+// page's live rows are not that corpus. The tokenizer's stopword list already
+// removes the boilerplate vocabulary the noise filter exists for.
+function lessonTokenSet(lesson) {
+  return new Set(tokenize(String(lesson || '')));
+}
+
+function lessonSimilarity(a, b) {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const t of a) if (b.has(t)) shared++;
+  return shared / Math.min(a.size, b.size);
+}
+
+/**
+ * collapseSimilarFacts(liveRows) -> rows[] (winners, in first-occurrence order)
+ * Pure: the projection-side collapse rule, exported so Layer 1/Layer 3 reuse
+ * the same math. Two passes:
+ *   1. EXACT-text floor: rows with identical lowercased lesson text group
+ *      exactly as before MM-140 (zero behavior change for them).
+ *   2. Similarity pass: remaining groups whose lessons are near-duplicates
+ *      (token-overlap ratio >= MM_140_SIMILARITY_THRESHOLD) merge into one.
+ *      GROUPING: simple cluster-by-first-member (NOT transitive
+ *      union-find): a group joins the FIRST cluster whose representative it
+ *      resembles. Documented choice: display cleanup only, and transitive
+ *      chaining (A~B, B~C but A!~C) would merge facts that are not actually
+ *      near-duplicates of each other — over-collapsing is the worse failure
+ *      here, since the ledger still holds every row.
+ * WINNER tie-break (in order):
+ *   (a) confirmed lifecycle beats assumption;
+ *   (b) attested === true beats not attested;
+ *   (c) newest attestation: the row's `date` field (lexicographic on ISO
+ *       dates; live rows carry `date` — listRows sorts by it — and a later
+ *       `valid_from` wins over `date` when present); ties fall through;
+ *   (d) most complete text: longest lesson string.
+ * ORDER: the winner takes the position of the cluster's FIRST member in the
+ * live list, so distinct facts never reorder.
+ */
+function collapseSimilarFacts(rows) {
+  const groups = []; // { key, tokens, rows: [] }
+  const byKey = new Map(); // exact-text key -> group (the floor)
+  for (const r of rows) {
+    const key = String(r.lesson || '').toLowerCase();
+    let g = byKey.get(key);
+    if (!g) {
+      g = { key, tokens: lessonTokenSet(r.lesson), rows: [] };
+      byKey.set(key, g);
+      groups.push(g);
+    }
+    g.rows.push(r);
+  }
+  const merged = [];
+  for (const g of groups) {
+    const target =
+      merged.find((m) => m.key === g.key) ||
+      merged.find((m) => lessonSimilarity(m.tokens, g.tokens) >= MM_140_SIMILARITY_THRESHOLD);
+    if (target) {
+      target.rows.push(...g.rows);
+    } else {
+      merged.push({ key: g.key, tokens: g.tokens, rows: [g.rows[0]] });
+    }
+  }
+  return merged.map(pickWinner);
+}
+
+function pickWinner(group) {
+  let best = group.rows[0];
+  for (const r of group.rows.slice(1)) {
+    if (rowStronger(r, best)) best = r;
+  }
+  return best;
+}
+
+// True when r outranks best under the documented tie-break (a)-(d).
+function rowStronger(r, best) {
+  const rConf = r.lifecycle === 'confirmed';
+  const bConf = best.lifecycle === 'confirmed';
+  if (rConf !== bConf) return rConf; // (a) confirmed beats assumption
+  const rAtt = r.attested === true;
+  const bAtt = best.attested === true;
+  if (rAtt !== bAtt) return rAtt; // (b) attested beats not
+  const rDate = String(r.valid_from || r.date || '');
+  const bDate = String(best.valid_from || best.date || '');
+  if (rDate !== bDate) return rDate > bDate; // (c) newest attestation
+  return String(r.lesson || '').length > String(best.lesson || '').length; // (d) longest
 }
 
 /**
@@ -114,22 +224,14 @@ async function republishPage(store, userId, slug, embedder) {
     }
   }
 
-  // One fact per distinct statement (recurrence rows are the same fact
-  // seen twice; the page shows the fact once, with the strongest state).
-  const byText = new Map();
-  for (const r of live) {
-    const key = String(r.lesson || '').toLowerCase();
-    const prev = byText.get(key);
-    if (
-      !prev ||
-      (r.lifecycle === 'confirmed' && prev.lifecycle !== 'confirmed') ||
-      r.attested === true
-    ) {
-      byText.set(key, r);
-    }
-  }
+  // One fact per distinct statement. MM-140 Layer 2: the exact-text floor
+  // (recurrence rows are the same fact seen twice) PLUS a similarity pass:
+  // near-duplicate lessons (token-overlap ratio >= 0.5) collapse into ONE
+  // displayed fact, strongest state wins. The LEDGER keeps all rows; only
+  // this projection collapses. Order = first occurrence in the live list.
+  const winners = collapseSimilarFacts(live);
   const facts = [];
-  for (const r of byText.values()) {
+  for (const r of winners) {
     const f = { text: r.lesson };
     if (r.provenance) f.provenance = r.provenance;
     if (r.quote) f.quote = r.quote;
@@ -347,4 +449,13 @@ async function republishAllPages(store, userId, embedder) {
   return out;
 }
 
-module.exports = { projectSeeAlso, republishPage, republishPageSeeAlso, republishAllPages };
+module.exports = {
+  projectSeeAlso,
+  republishPage,
+  republishPageSeeAlso,
+  republishAllPages,
+  // MM-140 Layer 2: the collapse rule, reusable by Layer 1/Layer 3.
+  collapseSimilarFacts,
+  lessonSimilarity,
+  MM_140_SIMILARITY_THRESHOLD,
+};
