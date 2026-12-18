@@ -399,6 +399,9 @@ export default function AdminSection() {
           <p className="text-text-primary mt-1.5 text-xs font-medium">
             {localize('com_ui_mm_review_config_admin_cost_projected_nightly')}
           </p>
+          <p className="text-text-secondary text-xs">
+            {localize('com_ui_mm_review_config_admin_cost_nightly_cadence')}
+          </p>
           {cost.projection.nightly.data === 'no-data' ? (
             <p className="text-text-secondary text-xs">{cost.projection.nightly.reason}</p>
           ) : (
@@ -423,6 +426,9 @@ export default function AdminSection() {
           {/* Projected rebuild. */}
           <p className="text-text-primary mt-1.5 text-xs font-medium">
             {localize('com_ui_mm_review_config_admin_cost_projected_rebuild')}
+          </p>
+          <p className="text-text-secondary text-xs">
+            {localize('com_ui_mm_review_config_admin_cost_rebuild_cadence')}
           </p>
           {renderRebuildProjection(cost)}
         </div>

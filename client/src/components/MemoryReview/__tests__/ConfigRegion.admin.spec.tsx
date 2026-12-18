@@ -356,6 +356,14 @@ describe('ConfigRegion admin ops section (MM-95)', () => {
     expect(
       within(cost).getByText('com_ui_mm_review_config_admin_cost_projected_rebuild'),
     ).toBeInTheDocument();
+    // MM-139: both projection blocks carry a cadence header stating WHEN the
+    // cost occurs (nightly = per scheduled run; rebuild = one-time).
+    expect(
+      within(cost).getByText('com_ui_mm_review_config_admin_cost_nightly_cadence'),
+    ).toBeInTheDocument();
+    expect(
+      within(cost).getByText('com_ui_mm_review_config_admin_cost_rebuild_cadence'),
+    ).toBeInTheDocument();
     expect(cost).toHaveTextContent('com_ui_mm_review_config_admin_cost_runs');
   });
 
