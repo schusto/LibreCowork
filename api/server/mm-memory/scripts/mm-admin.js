@@ -365,6 +365,84 @@ async function linkRun(opts = {}) {
   }
 }
 
+// ── subcommand: skill-candidates (MM-131) ────────────────────────────────────
+
+/**
+ * MM-131: draft SKILL.md candidates from mature task-type pages (port of the
+ * old consolidate Phase 6). Runs ONE promotion pass for a single user.
+ *
+ * DESIGN CHOICE (documented): the pass is constructed DIRECTLY from
+ * product-b/skill-promotion.js rather than through the ingestion loop, the
+ * opposite of link-run. Reason: skill promotion is not part of ingestion;
+ * it drafts review artifacts and never writes ledger rows or page
+ * projections, so it does not belong in the ingestion stack. It does reuse
+ * the stack's prompt store (the skill-promotion slot) so the prompt stays
+ * admin-editable through the same mechanism as every other slot.
+ *
+ * flags: { user (REQUIRED), dryRun?, out?, timeout? }
+ *   --user <id>: required. Every MM pass is per-user; there is no
+ *                all-users enumeration here because drafting is a review
+ *                workflow, not a nightly sweep.
+ *   --dry-run:   reports what WOULD be drafted; writes no files, no state.
+ *   --out <dir>: candidates output dir (default <cwd>/skill-candidates).
+ *                The container bakes /app at build time, so drafts land
+ *                under the CLI's cwd and the full text ALSO rides in the
+ *                stdout summary JSON (retrievable without docker cp).
+ * Returns the run summary.
+ */
+async function skillCandidates(opts = {}) {
+  const flags = opts.flags || {};
+  if (typeof flags.user !== 'string' || !flags.user) {
+    throw new Error(
+      'skill-candidates: --user <userId> is required (the pass is per-user; there is no all-users mode)',
+    );
+  }
+  const cfg = resolveConfig({ configPath: opts.configPath });
+  const route = loadRoute();
+  const builtLayer = route.buildModelLayer(cfg.mm, cfg.appConfig);
+  printTierReport(builtLayer, cfg.mm);
+  const { modelLayer, stats } = withProgressLogging(builtLayer);
+  const store = await buildStore(cfg.mm);
+  const startedAt = Date.now();
+  // Heartbeat: same discipline as ingest-run (60s stderr line; unref'd).
+  const heartbeat = setInterval(() => {
+    console.error(
+      `[mm-admin] still running, elapsed=${Math.round((Date.now() - startedAt) / 1000)}s, calls completed=${stats.callCount}`,
+    );
+  }, 60000);
+  heartbeat.unref();
+  try {
+    const stack = route.buildIngestionStack({
+      mmCfg: cfg.mm,
+      store,
+      modelLayer,
+      appConfig: cfg.appConfig,
+    });
+    await stack.promptStore.init(); // fail loud; the builder's own init is fire-and-forget
+    const { createSkillPromotion } = require('../product-b/skill-promotion.js');
+    const promotion = createSkillPromotion({
+      store,
+      modelLayer,
+      promptStore: stack.promptStore,
+      // Knob source: memory.mm.skillPromotion (yaml; snippets live in the
+      // MM-131 evidence comment; the yaml itself is Erik's and not edited
+      // here). Absent knobs fall back to the proven reference defaults.
+      knobs: (cfg.mm && cfg.mm.skillPromotion) || undefined,
+    });
+    const summary = await promotion.runPass({
+      userId: flags.user,
+      ...(flags.dryRun === true ? { dryRun: true } : {}),
+      ...(typeof flags.out === 'string' && flags.out ? { outDir: flags.out } : {}),
+    });
+    console.log(JSON.stringify(summary, null, 2));
+    printVerdict(summary);
+    return summary;
+  } finally {
+    clearInterval(heartbeat);
+    await store.close().catch((e) => console.error('[mm-admin] store close failed:', e.message));
+  }
+}
+
 // ── subcommand: cost-overview ────────────────────────────────────────────────
 
 async function costOverview() {
@@ -979,6 +1057,25 @@ Subcommands:
                                  memory.mm.ingest.passes.linkGrowth.budgetMs).
                                  --timeout <ms>: hard-stop bound (default
                                  300000; use 1800000 for a 30 min run).
+  skill-candidates --user <userId> [--dry-run] [--out <dir>] [--timeout <ms>]
+                                 MM-131: draft SKILL.md candidates from
+                                 mature task-type pages (port of the old
+                                 consolidate Phase 6). --user is REQUIRED
+                                 (per-user pass; no all-users mode). Drafts
+                                 are written to <out>/<slug>/SKILL.md with a
+                                 DRAFT header (default out: ./skill-candidates
+                                 under the cwd) and the full draft text also
+                                 rides in the stdout summary JSON, so an
+                                 admin can retrieve drafts without docker cp.
+                                 Never writes into any skills/ tree; promotion
+                                 into a real skill is a human act. Maturity
+                                 bar and knobs: memory.mm.skillPromotion in
+                                 the yaml (minSources 4, minRetrospective 2,
+                                 minSourcesDelta 2 by default).
+                                 --dry-run: reports what WOULD be drafted;
+                                 writes nothing.
+                                 --timeout <ms>: hard-stop bound (default
+                                 300000).
   republish [--user <userId>]    MM-110: standalone see_also republish. Projects
                                  every page through the alias-aware ledger
                                  projection (buildSeeAlso + mergeSeeAlso, the
@@ -1049,6 +1146,9 @@ function parseFlags(argv) {
       // MM-138: link-run --force: manual full run (re-litigate decided
       // pairs, bypass the wall-clock budget). Manual-only surface.
       flags.force = inlineValue !== undefined ? inlineValue === 'true' : true;
+    } else if (name === '--out') {
+      // MM-131: skill-candidates output dir for the drafted SKILL.md files.
+      flags.out = inlineValue !== undefined ? inlineValue : argv[++i];
     } else if (name === '--budget-ms') {
       // MM-138: override the pass-local wall-clock budget for this run.
       const raw = inlineValue !== undefined ? inlineValue : argv[++i];
@@ -1109,6 +1209,21 @@ async function main(argv = process.argv.slice(2)) {
     await linkRun({ flags });
     return;
   }
+  if (sub === 'skill-candidates') {
+    // MM-131: same hard-stop discipline as ingest-run (the driver's
+    // server-selection wait must never wedge the operator's terminal).
+    const flags = parseFlags(rest);
+    const hardStopMs = resolveHardStopMs(flags);
+    const hardStop = setTimeout(() => {
+      console.error(
+        `[mm-admin] fatal: hard stop after ${Math.round(hardStopMs / 1000)}s — run still in progress? raise --timeout <ms> or check the model endpoint`,
+      );
+      process.exit(1);
+    }, hardStopMs);
+    hardStop.unref();
+    await skillCandidates({ flags });
+    return;
+  }
   if (sub === 'republish') {
     await republishSub(parseFlags(rest));
     return;
@@ -1140,6 +1255,7 @@ module.exports = {
   embed, // MM-114: vector backfill core (store-injectable, config-gated)
   classifyDomains, // MM-122: legacy domain backfill core (store-injectable)
   linkRun, // MM-138: standalone relink pass core
+  skillCandidates, // MM-131: skill-candidate drafting pass core
   classifyVerdict, // MM-122: exported for the unit test
   verdictDomains, // MM-122 fix: the verdict-shape reader (proposals | text)
   main,

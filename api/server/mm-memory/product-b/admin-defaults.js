@@ -18,6 +18,9 @@
 //   personal-learning   — extract statements the user makes about themselves.
 //   link-judge          — approve/reject borderline page pairs (MM-90, the
 //                         link-growth LLM judge; prerequisite for MM-70).
+//   skill-promotion     — draft SKILL.md candidates from mature task-type
+//                         pages (MM-131; port of the old skill-promotion
+//                         Phase 6 prompt).
 //
 // PRECEDENCE (BE-6): a non-empty override string passed as
 // loadDefaults({ overrides }) — the memory.mm.prompts section of
@@ -35,6 +38,7 @@ const SLOTS = Object.freeze([
   'agent-improvement',
   'personal-learning',
   'link-judge',
+  'skill-promotion', // MM-131: the skill-draft writer slot
 ]);
 
 /**

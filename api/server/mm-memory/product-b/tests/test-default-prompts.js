@@ -36,7 +36,7 @@ const DB_GUARD = /^mm_b44_eval/;
 assert(DB_GUARD.test(DB_NAME), 'test db name must match the isolation guard');
 
 const URI = process.env.MM_MONGO_URI || 'mongodb://127.0.0.1:27017';
-const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning', 'link-judge']; // MM-90 adds link-judge
+const SLOTS = ['memory-extraction', 'agent-improvement', 'personal-learning', 'link-judge', 'skill-promotion']; // MM-90 adds link-judge; MM-131 adds skill-promotion
 
 // ── tiny test harness (same shape as product-b/tests) ───────────────────────
 
