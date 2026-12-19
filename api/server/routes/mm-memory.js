@@ -145,6 +145,10 @@ function buildModelLayer(mm, appConfig) {
           personalModel: tierModel(tierCfg.personalModel),
           linkJudgeModel: tierModel(tierCfg.linkJudgeModel),
           combinedModel: tierModel(tierCfg.combinedModel),
+          // MM-142: the topic-naming sub-pass of agent-improvement. Same
+          // tierModel() pattern: unset defaults to extractionModel, so a
+          // deployment with a transport gets topic naming for free.
+          topicModel: tierModel(tierCfg.topicModel),
         },
       });
       // zero-LLM default is untouched: no transport => createModelLayer({})

@@ -61,6 +61,10 @@ const TIER_KEYS = Object.freeze({
   personal: 'personalModel',
   link: 'linkJudgeModel',
   combined: 'combinedModel', // MM-104: the combined extraction+personal call
+  // MM-142: the topic-naming sub-pass of agent-improvement. Same degradation
+  // rule: no configured topicModel => disabled verdict => the pass falls back
+  // to the old 'agent-improvement' bucket name (never a guess, never fatal).
+  topic: 'topicModel',
 });
 
 function loadTierConfig() {

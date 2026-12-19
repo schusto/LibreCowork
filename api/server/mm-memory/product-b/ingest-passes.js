@@ -102,7 +102,29 @@ const PERSONAL_OUTPUT_SHAPE = [
   '- When nothing qualifies, output {"proposals": []}. That is a correct result, not a failure.',
 ].join('\n');
 
-const SUB_PASS_PROMPTS = Object.freeze({ distill: DISTILL_PROMPT, baseline: BASELINE_PROMPT });
+// MM-142: the topic-naming sub-pass. The agent-improvement pass previously
+// hardcoded entity_hint.name='agent-improvement' and rode the concrete/general
+// LABEL in entity_hint.subject, so every lesson from every conversation landed
+// on ONE bucket slug (the 62-fact sink). This sub-pass asks the model for a
+// short durable topic noun phrase per lesson; the pass then derives the slug
+// from it (proposalToRow's MM-141 stable-slug rule takes effect automatically:
+// a real subject slugifies without the batch/lesson hash). The baseline label
+// keeps its own meaning and moves out of the subject slot (entity.baseline).
+const TOPIC_PROMPT = [
+  'You get one lesson written for an AI agent.',
+  '',
+  'Name its TOPIC: the specific situation or tool area the lesson is about, as a short durable noun phrase (2 to 5 words).',
+  '',
+  'Rules:',
+  '- Name the topic, not the lesson. "edit_file exact-match failures", not "verify state before editing".',
+  '- Reuse the same phrase for lessons about the same situation, so they group on one page.',
+  '- Never name the conversation, the user, or a one-off incident. The phrase must stay true for the next lesson on this topic.',
+  '- Lowercase, no trailing punctuation.',
+  '',
+  'Reply with exactly one line: the noun phrase.',
+].join('\n');
+
+const SUB_PASS_PROMPTS = Object.freeze({ distill: DISTILL_PROMPT, baseline: BASELINE_PROMPT, topic: TOPIC_PROMPT });
 
 // ── deterministic helpers (pure; exported for tests) ────────────────────────
 
@@ -312,6 +334,17 @@ function parseBaselineAnswer(raw) {
   return null;
 }
 
+/** MM-142: topic answer -> clean noun phrase, or null when unusable. */
+function parseTopicAnswer(raw) {
+  const t = String(raw == null ? '' : raw)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .slice(0, 60);
+  return t.length >= 3 ? t.toLowerCase() : null;
+}
+
 /** Extract the raw answer text from a verdict (string proposal or text field). */
 function verdictText(verdict) {
   if (!verdict) return null;
@@ -403,6 +436,13 @@ function createAgentImprovementPass({ promptStore } = {}) {
     }
 
     // Phase 2: baseline labelling (concrete/general per candidate).
+    // MM-142: PLUS topic naming (one extra call per candidate). The topic
+    // rides entity_hint.subject so proposalToRow's stable-slug rule files the
+    // lesson under its topic; the baseline label moves to entity.baseline
+    // (the subject slot was carrying it, which made every lesson look like a
+    // 'concrete'/'general' subject and piled them all on one bucket slug).
+    // A missing/unusable topic falls back to the old bucket name (no worse
+    // than pre-MM-142; the row still lands somewhere deterministic).
     for (const c of candidates) {
       // MM-89: the baseline tier's call carries the concrete/general rule
       // (SUB_PASS_PROMPTS.baseline) with the call, not only in the module.
@@ -413,18 +453,35 @@ function createAgentImprovementPass({ promptStore } = {}) {
         result.reasons.push({ phase: 'baseline', reason: 'baseline-unlabelled' });
         label = 'disputed';
       }
-      result.proposals.push({
+      let topic = null;
+      try {
+        const tInput = `${SUB_PASS_PROMPTS.topic}\n\nLESSON: ${c.lesson}`;
+        // modelLayer.call returns { verdict, cached, key }; destructure the
+        // inner verdict exactly like the baseline call above does.
+        const { verdict: tVerdict } = await modelLayer.call('topic', { input: tInput, userId, promptHash });
+        if (tVerdict && !tVerdict.disabled && !tVerdict.skipped) topic = parseTopicAnswer(verdictText(tVerdict));
+      } catch (_) {
+        /* topic naming is best-effort: a failure keeps the bucket fallback */
+      }
+      if (!topic) result.reasons.push({ phase: 'topic', reason: 'topic-unlabelled' });
+      const hint = {
+        name: topic || 'agent-improvement',
+        type: 'task-type',
+        scope: 'collaboration',
+      };
+      if (topic) hint.subject = topic;
+      const proposal = {
         lesson: c.lesson,
         quote: c.quote,
         verification_status: 'unverified',
         provenance: { type: 'inferred' },
-        entity_hint: {
-          name: 'agent-improvement',
-          type: 'task-type',
-          scope: 'collaboration',
-          subject: label,
-        },
-      });
+        entity_hint: hint,
+      };
+      // The baseline label rides additively (contract Proposal entity_hint is
+      // free-form beyond the named fields); proposalToRow copies subject only,
+      // so the label is carried on the proposal for consumers that want it.
+      proposal.baseline_label = label;
+      result.proposals.push(proposal);
     }
     return result;
   }
@@ -589,4 +646,5 @@ module.exports = {
   _parseJsonArray: parseJsonArray,
   _parseFoldAnswer: parseFoldAnswer,
   _parseBaselineAnswer: parseBaselineAnswer,
+  _parseTopicAnswer: parseTopicAnswer,
 };

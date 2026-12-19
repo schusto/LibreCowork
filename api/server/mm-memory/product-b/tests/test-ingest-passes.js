@@ -104,7 +104,7 @@ function momentConvoMessages(convId) {
 
 // ── stub transports (no real LLM) ───────────────────────────────────────────
 
-const _TIERS = ['extraction', 'moment', 'baseline', 'distill', 'personal'];
+const _TIERS = ['extraction', 'moment', 'baseline', 'distill', 'personal', 'topic'];
 // MM-104: combinedModel joins the tier set. With extraction AND
 // personalLearning both effective (the default here), the loop routes to
 // the combined tier (D3) instead of the separate extraction+personal calls.
@@ -112,6 +112,7 @@ const ALL_TIERS = {
   extractionModel: 'stub-model',
   momentModel: 'stub-model',
   baselineModel: 'stub-model',
+  topicModel: 'stub-model',
   distillModel: 'stub-model',
   personalModel: 'stub-model',
   combinedModel: 'stub-model',
@@ -169,6 +170,18 @@ function stubTransport() {
         return {
           verdict: { verdict: 'ok', proposals: ['concrete'] },
           usage: { input_tokens: 120, output_tokens: 4 },
+        };
+      }
+      if (tier === 'topic') {
+        // MM-142: the topic stub names a durable topic per lesson, keyed off
+        // the lesson text so the two moment lessons get distinct topics.
+        const isToolOutputLesson = /runs tool output/.test(String(input || ''));
+        return {
+          verdict: {
+            verdict: 'ok',
+            proposals: [isToolOutputLesson ? 'tool output handling' : 'repeated corrections'],
+          },
+          usage: { input_tokens: 90, output_tokens: 6 },
         };
       }
       if (tier === 'distill') {
@@ -366,10 +379,11 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, _transp
     // MM-104 (D3): extraction AND personalLearning are both effective, so the
     // combined tier replaces the separate extraction+personal calls. Count:
     // combined 1 + moment 2 (two code-detected moments) + baseline 2 + distill 1 = 6.
+    // MM-142: + topic 2 (one topic-naming call per lesson candidate) = 8.
     assert.strictEqual(
       transport.calls.length,
-      6,
-      `expected 6 transport calls, got ${transport.calls.length}`,
+      8,
+      `expected 8 transport calls, got ${transport.calls.length}`,
     );
     assert.strictEqual(transport.countFor('combined'), 1, 'the combined tier fired once (D3)');
     assert.strictEqual(
@@ -410,11 +424,17 @@ function buildLoop({ store, modelLayer, adapter, promptStore, passesCfg, _transp
     assert.ok(res.proposals.length >= 1, 'at least one proposal');
     for (const p of res.proposals) {
       assertProposalShape(p);
-      assert.strictEqual(p.entity_hint.name, 'agent-improvement');
+      // MM-142: the topic names the page; the baseline label moved off the
+      // subject slot onto proposal.baseline_label (additive).
       assert.ok(
-        ['concrete', 'general', 'disputed'].includes(p.entity_hint.subject),
-        `baseline label rides in subject (got ${p.entity_hint.subject})`,
+        ['tool output handling', 'repeated corrections'].includes(p.entity_hint.subject),
+        `topic rides in subject (got ${p.entity_hint.subject})`,
       );
+      assert.ok(
+        ['concrete', 'general', 'disputed'].includes(p.baseline_label),
+        `baseline label rides on baseline_label (got ${p.baseline_label})`,
+      );
+      assert.strictEqual(p.entity_hint.type, 'task-type');
     }
   });
 
