@@ -118,6 +118,13 @@ function createExtractionTransport(opts = {}) {
         { role: 'system', content: system },
         { role: 'user', content: String(req.input == null ? '' : req.input) },
       ];
+    } else if (req.tier === 'topic') {
+      // MM-142: the topic tier answers with ONE LINE of text, not a proposals
+      // JSON envelope. The extraction system prompt (buildMessages) would wrap
+      // it and the proposals parser would reject the plain-text answer
+      // (proposals:[]). Same verbatim-user construction as the link tier, no
+      // system prompt: the topic instruction travels in req.input itself.
+      messages = [{ role: 'user', content: String(req.input == null ? '' : req.input) }];
     } else {
       messages = buildMessages(req.input);
     }
@@ -176,6 +183,13 @@ function createExtractionTransport(opts = {}) {
     // the pair skipped WITHOUT counting against the budget (the 401-call,
     // zero-link defect). The disabled paths above are unchanged for this tier.
     if (req.tier === 'link') {
+      return { verdict: { verdict: 'ok', text: content }, usage };
+    }
+    // MM-142: the topic tier returns the RAW one-line answer as verdict.text;
+    // parseTopicAnswer in ingest-passes.js reads it. The proposals envelope
+    // below would reject a plain-text topic (proposals:[] -> the pass falls
+    // back to the bucket name, silently losing the topic).
+    if (req.tier === 'topic') {
       return { verdict: { verdict: 'ok', text: content }, usage };
     }
 
