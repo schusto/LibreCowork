@@ -73,6 +73,9 @@ function createExtractionTransport(opts = {}) {
         if (typeof p.kind === 'string') out.kind = p.kind;
         if (typeof p.scope === 'string') out.scope = p.scope;
         if (typeof p.statement === 'string') out.statement = p.statement;
+        // MM-146: subject passes through additively for BOTH sections — the
+        // combined envelope's extraction items now carry an optional subject
+        // (same field, same additive rule as the personal section's).
         if (typeof p.subject === 'string') out.subject = p.subject;
         return out;
       });

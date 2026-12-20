@@ -306,9 +306,15 @@ function proposalToRow(proposal, batch, domain) {
   // agent-improvement pass's subject is a concrete/general LABEL, not a page
   // subject; those rows keep the hardcoded name ('agent-improvement') in the
   // slug base and the hash suffix, preserving the existing bucket behavior.
+  // MM-146: a LABELLED_SUBJECT ('concrete'/'general'/'disputed', any case) is
+  // NOT a page subject. It is treated as ABSENT end to end: no entity.subject
+  // and no stable slug, so the row keeps the hash-slug bucket and the
+  // agent-improvement bucket cannot be corrupted by a model emitting a label
+  // as its subject.
   const LABELLED_SUBJECTS = new Set(['concrete', 'general', 'disputed']);
-  const stableSlug =
-    subject && !LABELLED_SUBJECTS.has(subject.toLowerCase()) ? slugify(subject) : null;
+  const realSubject =
+    subject && !LABELLED_SUBJECTS.has(subject.toLowerCase()) ? subject : '';
+  const stableSlug = realSubject ? slugify(realSubject) : null;
   const slugBase = stableSlug || slugify(hint.name || lesson);
   const slug = stableSlug
     ? slugBase.slice(0, 60)
@@ -320,7 +326,7 @@ function proposalToRow(proposal, batch, domain) {
     slug,
     scope: SCOPES.has(scopeRaw) ? scopeRaw : 'collaboration',
   };
-  if (subject) entity.subject = subject;
+  if (realSubject) entity.subject = realSubject;
 
   const row = {
     id: rowId(convId, lesson),
