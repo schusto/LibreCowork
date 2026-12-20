@@ -218,6 +218,69 @@ function rowStronger(r, best) {
   return String(r.lesson || '').length > String(best.lesson || '').length; // (d) longest
 }
 
+// ── MM-146: deterministic subject derivation for subjectless rows ──────────
+// Measured root cause (card MM-146): rows without a subject project onto
+// pages without a subject, and the semantic search leg (keyed on page slug)
+// cannot find them. Erik's ruling: all facts have subjects. When neither the
+// row nor the existing page carries a subject, the projection DERIVES one
+// from the lesson text. The derivation is a pure function of the lesson
+// text: the same row always derives the same subject, so pages never churn
+// on republish. When no honest subject can be derived (no usable content
+// words, or the result would be a LABELLED_SUBJECT), the subject stays
+// ABSENT — never fabricated.
+
+// MM-146: the same labelled-subject guard proposalToRow applies: a derived
+// subject must never be one of the agent-improvement LABEL values.
+const LABELLED_SUBJECTS = new Set(['concrete', 'general', 'disputed']);
+
+/**
+ * deriveSubject(lesson) -> string | null
+ * Deterministic: the same lesson text always yields the same subject (or
+ * the same null). Rule: content words (>= 3 chars, alphabetic, stop words
+ * excluded by the shared tokenizer) in order of first appearance, leading
+ * and trailing function words dropped, joined with single spaces,
+ * lowercased. Fewer than 2 content words -> null (no honest subject; never
+ * fabricate one). A result that is a LABELLED_SUBJECT -> null (the bucket
+ * guard). The content gate is the honesty filter: a token counts only when
+ * it is >= 3 chars AND contains at least one letter (diacritic letters
+ * included). A lesson built only from non-content tokens ('### 123 !!')
+ * derives nothing and the subject stays absent.
+ */
+const CONTENT_TOKEN_RE = /[a-z\u00E0-\u00FF]/i;
+
+function deriveSubject(lesson) {
+  const tokens = tokenize(String(lesson == null ? '' : lesson)).filter(
+    (t) => t.length >= 3 && CONTENT_TOKEN_RE.test(t),
+  );
+  if (tokens.length < 2) return null;
+  // Drop leading/trailing function words: a subject names what the fact is
+  // ABOUT, not how it is framed.
+  const STOP = new Set([
+    'the', 'and', 'for', 'not', 'but', 'with', 'from', 'that', 'this', 'are', 'was',
+    'when', 'why', 'how', 'what', 'all', 'its', 'his', 'her', 'their', 'you', 'your',
+    'can', 'could', 'would', 'should', 'has', 'have', 'had', 'before', 'after',
+    'never', 'always', 'into', 'onto', 'over', 'under', 'than', 'then', 'also',
+    'just', 'only', 'very', 'more', 'most', 'much', 'many', 'some', 'any', 'out',
+    'who', 'whom', 'which', 'while', 'because', 'unless', 'until', 'about', 'against',
+    'between', 'during', 'without', 'within', 'there', 'where', 'does', 'done', 'being',
+    'been', 'will', 'shall', 'may', 'might', 'must', 'ain', 'aren', 'couldn', 'didn',
+    'doesn', 'haven', 'isn', 'weren', 'won',
+  ]);
+  let start = 0;
+  let end = tokens.length;
+  while (start < end && STOP.has(tokens[start])) start++;
+  while (end > start && STOP.has(tokens[end - 1])) end--;
+  if (end - start < 2) return null; // no honest subject left
+  const kept = tokens.slice(start, end);
+  const subject = kept.join(' ');
+  // Labelled-subject guard: reject when the subject IS a label, or is made
+  // entirely of label tokens (a subject of pure labels carries no
+  // information and would read as an agent-improvement bucket value).
+  if (!subject || LABELLED_SUBJECTS.has(subject)) return null;
+  if (kept.every((t) => LABELLED_SUBJECTS.has(t))) return null;
+  return subject;
+}
+
 /**
  * republishPage(store, userId, slug, embedder) -> page | null
  * MM-87 (BE-15): the FULL page projection, extracted verbatim from
@@ -266,6 +329,18 @@ async function republishPage(store, userId, slug, embedder) {
     if (canonPage) {
       if (!entity.name && canonPage.name) name = canonPage.name;
       if (!entity.subject && canonPage.subject) subject = canonPage.subject;
+    }
+  }
+
+  // MM-146: DERIVE a subject when neither the row nor the existing page
+  // carries one (and the alias canonicalisation above found none either).
+  // Deterministic from the lesson text: the same row derives the same
+  // subject on every republish, so pages never churn. No honest derivation
+  // possible -> the subject stays absent (never fabricated).
+  if (!subject) {
+    const derivationSource = live[0] || scoped[0];
+    if (derivationSource && derivationSource.lesson) {
+      subject = deriveSubject(derivationSource.lesson) || undefined;
     }
   }
 
@@ -533,4 +608,6 @@ module.exports = {
   // gate uses the EXACT same tokenization as the collapse (no duplicate).
   lessonTokenSet,
   MM_140_SIMILARITY_THRESHOLD,
+  // MM-146: the deterministic subject derivation (pure; tested directly).
+  deriveSubject,
 };

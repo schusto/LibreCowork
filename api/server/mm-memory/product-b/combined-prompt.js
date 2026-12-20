@@ -40,16 +40,21 @@ const HASH_DELIMITER = '\n----- MM104 COMBINED PROMPT PART -----\n';
 // The two-section envelope, model-facing instructions (same spirit as
 // PERSONAL_OUTPUT_SHAPE): mechanics, not knobs. Field names match what
 // transport.js normalizeItems accepts: extraction items carry
-// lesson/kind/quote/scope; personal items carry statement/quote/subject/
-// scope (statement/subject pass through additively; the transport maps
-// statement -> lesson). An empty section array is a correct result.
+// lesson/kind/quote/scope/subject; personal items carry statement/quote/
+// subject/scope (statement/subject pass through additively; the transport
+// maps statement -> lesson). An empty section array is a correct result.
+// MM-146: the extraction item shape carries an OPTIONAL subject (same spirit
+// as the personal section): a subjectless extraction row lands on the
+// hash-slug fragment bucket and the semantic search leg (keyed on page slug)
+// cannot find it. The field is optional: proposalToRow degrades gracefully
+// when the model omits it.
 const COMBINED_ENVELOPE_SPEC = [
   'Output ONLY a JSON object with exactly two keys, no prose, no code fences:',
   '{"extraction": [...], "personal": [...]}',
   '',
   'The "extraction" array holds durable lessons and facts, governed by the EXTRACTION instructions above. Each item:',
-  '{"lesson": "<one sentence an AI assistant can act on later>", "kind": "fact"|"preference"|"correction"|"project", "quote": "<verbatim transcript words, 15 to 200 characters>", "scope": "collaboration"|"person"|"context"}',
-  'scope is optional.',
+  '{"lesson": "<one sentence an AI assistant can act on later>", "kind": "fact"|"preference"|"correction"|"project", "quote": "<verbatim transcript words, 15 to 200 characters>", "subject": "<short durable noun phrase naming what the fact is about>", "scope": "collaboration"|"person"|"context"}',
+  'scope is optional. subject is optional but strongly preferred: it names what the fact is about so the fact clusters on one page; reuse the same phrase for facts about the same thing.',
   '',
   'The "personal" array holds statements the USER makes about themselves, governed by the PERSONAL instructions above. Each item:',
   '{"statement": "<complete sentence, readable cold>", "quote": "<verbatim fragment of one user turn, 15 to 200 characters>", "subject": "<short durable noun phrase naming what the fact is about>", "scope": "person"|"context"}',

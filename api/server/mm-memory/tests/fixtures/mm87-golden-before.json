@@ -6,6 +6,7 @@
   "afterRepublish": {
     "slug": "alpha-team",
     "name": "Alpha Team",
+    "subject": "synthetic lesson planning cadence",
     "scope": "collaboration",
     "status": "active",
     "lifecycle": "confirmed",
