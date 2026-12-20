@@ -85,6 +85,10 @@ const {
   lessonTokenSet: mm140TokenSet,
   lessonSimilarity: mm140Similarity,
   MM_140_SIMILARITY_THRESHOLD: MM140_DEFAULT_THRESHOLD,
+  // MM-147: publish-on-ingest reuses the EXISTING publish primitive (full
+  // projection: facts, see_also, domains, lifecycle, embeddings). Never
+  // hand-roll a projection.
+  republishPage,
 } = require('./republish.js');
 
 const KIND_TO_ENTITY_TYPE = {
@@ -412,7 +416,7 @@ function createIngestionLoop({
   // the old wording is REPLACED through the existing lifecycle path
   // (resolve.js `correct`: tombstone + fresh row — see the Layer-1 block
   // doc above). Returns { outcome: 'appended' | 'replaced', ... }.
-  const persistRow = async (uid, row) => {
+  const persistRowInner = async (uid, row) => {
     const subjectKey = mm140SubjectKey(row);
     if (subjectKey && typeof store.listRows === 'function') {
       // The gate needs the existing rows of the row's subject group. The
@@ -522,6 +526,71 @@ function createIngestionLoop({
   // reused across runs; null when embeddings are disabled or construction
   // fails). Injection via the `embedder` option overrides this.
   let _embedderCache = null;
+
+  // MM-114/MM-147: the lazily constructed embedder, extracted from
+  // republishTouchedSlugs so the ingest publish and the nightly surgical
+  // republish share ONE construction (injection wins; otherwise built once
+  // per loop and cached; disabled or failing construction degrades to null
+  // = keyword-only, never fatal).
+  const ensureMmEmbedder = () => {
+    const injected = embedderOption || null;
+    if (injected) return injected;
+    if (!_embedderCache) {
+      _embedderCache = { embedder: null };
+      try {
+        if (typeof store.db === 'function') {
+          const { createSemanticLeg } = require('./embeddings.js');
+          const leg = createSemanticLeg({ db: store.db(), appConfig: config });
+          _embedderCache.embedder = leg ? leg.embedder : null;
+        }
+      } catch (_e) {
+        _embedderCache.embedder = null; // degrade: no vectors, never fatal
+      }
+    }
+    return _embedderCache.embedder;
+  };
+
+  // MM-147 (publish-on-ingest): after a row is persisted, republish its page
+  // so the fact is immediately visible to search and UI. Before MM-147 the
+  // only republish triggers were resolve decisions and the nightly link
+  // pass, so a freshly ingested row had NO page projection until something
+  // else touched its slug (measured: the Ella conversation's 14 rows had
+  // zero page projections; correctly ingested facts were invisible).
+  //
+  // CHOICE: per-row republish on ingest. At current scale (hundreds of rows
+  // per conversation) the per-row cost is acceptable, and republishPage is
+  // idempotent, so a replay rewrites the projection, never duplicates it.
+  // OPTIMIZATION PATH: batch per conversation — collect this run's persisted
+  // slugs and republish each unique slug ONCE at the end of the run,
+  // trading immediate visibility for fewer projection rewrites. Not taken
+  // now: the MM-109 per-conversation finalize makes end-of-run batching a
+  // larger resumability change.
+  //
+  // Best-effort: a thrown error (store or projection failure) is logged and
+  // swallowed; an embedding failure already degrades to keyword-only inside
+  // republishPage. Ingestion must never fail because of a publish.
+  const publishOnIngest = async (uid, row) => {
+    const slug = row && row.entity && row.entity.slug;
+    if (!slug) return;
+    try {
+      await republishPage(store, uid, slug, ensureMmEmbedder());
+    } catch (e) {
+      console.error(`[mm147-publish] republish failed for slug "${slug}": ${e.message}`);
+    }
+  };
+
+  // MM-147: persistRow stays the ONE persistence entry point; the publish
+  // wraps it so every PERSISTED outcome ('appended', 'replaced') publishes
+  // the row's slug. 'skipped' outcomes persisted nothing this run: no
+  // publish (backfilling pre-MM-147 rows is MM-148's scope, not a side
+  // effect of ingestion).
+  const persistRow = async (uid, row) => {
+    const result = await persistRowInner(uid, row);
+    if (result && result.outcome !== 'skipped') {
+      await publishOnIngest(uid, row);
+    }
+    return result;
+  };
 
   // MM-39 (BE-2): the two new pass factories, injected for tests; required
   // together with promptStore when a new pass is enabled (the loop cannot
@@ -667,26 +736,11 @@ function createIngestionLoop({
   async function republishTouchedSlugs(summary, users) {
     const { republishPageSeeAlso } = require('./republish.js');
     // MM-114: refresh the touched pages' vectors best-effort while
-    // republishing. Injection wins; otherwise the embedder is constructed
-    // ONCE from the module config (lazy + cached; disabled or failing
-    // construction degrades to null = today's keyword/vector-free
-    // behaviour, and createSemanticLeg never throws).
-    let mmEmbedder = embedderOption || null;
-    if (mmEmbedder === undefined || mmEmbedder === null) {
-      if (!_embedderCache) {
-        _embedderCache = { embedder: null };
-        try {
-          if (typeof store.db === 'function') {
-            const { createSemanticLeg } = require('./embeddings.js');
-            const leg = createSemanticLeg({ db: store.db(), appConfig: config });
-            _embedderCache.embedder = leg ? leg.embedder : null;
-          }
-        } catch (_e) {
-          _embedderCache.embedder = null; // degrade: no vectors, never fatal
-        }
-      }
-      mmEmbedder = _embedderCache.embedder;
-    }
+    // republishing. MM-147: the lazy construction now lives in
+    // ensureMmEmbedder (shared with the ingest publish; same semantics:
+    // injection wins, otherwise constructed ONCE from the module config,
+    // disabled or failing construction degrades to null = keyword-only).
+    const mmEmbedder = ensureMmEmbedder();
     summary.republished = { ok: 0, failed: [] };
     for (const uid of [...new Set(users)]) {
       // Touched slugs: from this run's linkGrowth + aliasMerge entries.
