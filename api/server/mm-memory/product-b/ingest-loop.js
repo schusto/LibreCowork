@@ -104,6 +104,33 @@ function slugify(text) {
   return s || 'lesson';
 }
 
+// MM-146: the combined path's extraction items carry the model's subject as
+// a TOP-LEVEL field (transport normalizeItems passes it through additively),
+// while proposalToRow reads hint.subject. This lifts a top-level subject into
+// the entity_hint so the combined extraction path reaches the SAME stable
+// slug + entity.subject rule as the proposeLessons path (mapProposal builds
+// entity_hint.subject). Additive: an existing entity_hint.subject wins;
+// anything absent degrades to the pre-MM-146 subjectless behavior.
+function normalizeExtractionHint(p) {
+  if (!p || typeof p !== 'object') return p;
+  if (
+    typeof p.subject === 'string' &&
+    p.subject.trim() &&
+    !(p.entity_hint && typeof p.entity_hint === 'object' && typeof p.entity_hint.subject === 'string')
+  ) {
+    return {
+      ...p,
+      entity_hint: {
+        name: p.entity_hint && p.entity_hint.name,
+        type: p.entity_hint && p.entity_hint.type,
+        scope: p.scope || (p.entity_hint && p.entity_hint.scope),
+        subject: p.subject,
+      },
+    };
+  }
+  return p;
+}
+
 function rowId(convId, lesson) {
   return crypto
     .createHash('sha256')
@@ -1151,9 +1178,12 @@ function createIngestionLoop({
             let allOk = true;
             // Extraction section -> the proposalToRow path (same consumer).
             // MM-120: the extraction section produces 'world'.
-            for (const p of (verdict.sections.extraction &&
+            for (const rawP of (verdict.sections.extraction &&
               verdict.sections.extraction.proposals) ||
               []) {
+              // MM-146: lift the item's top-level subject into entity_hint so
+              // proposalToRow applies the stable-slug rule end to end.
+              const p = normalizeExtractionHint(rawP);
               const row = proposalToRow(p, batchRef, 'world');
               if (!row) continue;
               userResult.proposals++;
@@ -1712,6 +1742,7 @@ function createIngestionLoop({
 module.exports = {
   createIngestionLoop,
   proposalToRow,
+  normalizeExtractionHint,
   rowId,
   slugify,
   // MM-141: the shared subject key (core/subject-key.js), re-exported so

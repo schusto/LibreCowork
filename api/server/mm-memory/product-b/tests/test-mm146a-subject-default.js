@@ -41,7 +41,7 @@ const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const MM_DIR = path.resolve(PRODUCT_B_DIR, '..');
 const { createIngestAdapter, resolveDriverPath } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
 const { createModelLayer } = require(path.join(MM_DIR, 'core', 'model.js'));
-const { proposalToRow, slugify } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
+const { proposalToRow, slugify, normalizeExtractionHint } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
 const { COMBINED_ENVELOPE_SPEC } = require(path.join(PRODUCT_B_DIR, 'combined-prompt.js'));
 
 const DB_NAME = 'mm_b146_eval'; // isolated test db, never anything else
@@ -303,6 +303,55 @@ let client, evalDb, adapter, dbsBefore = [];
         `subject '${label}' must not slugify to the label, got ${row.entity.slug}`,
       );
     }
+  });
+
+  // ── 6. combined path: top-level subject reaches entity.subject end to end ──
+
+  await test('6: normalizeExtractionHint — a combined extraction item with a top-level subject yields entity.subject + stable slug', () => {
+    // The combined path feeds transport-normalized section items (subject is
+    // TOP-LEVEL) straight into proposalToRow. Without the lift, the subject
+    // never reaches entity.subject and the row lands on the hash-slug bucket.
+    const batch = { batch_id: 'combined-b146-0002', source: { conversation_id: 'b146-conv-0002', date: '2026-12-20' } };
+    const item = {
+      lesson: EXTRACTION_WITH_SUBJECT.lesson,
+      kind: 'fact',
+      quote: EXTRACTION_WITH_SUBJECT.quote,
+      subject: 'nightly republish order',
+      scope: 'collaboration',
+    };
+    const row = proposalToRow(normalizeExtractionHint(item), batch, 'world');
+    assert.ok(row, 'row produced');
+    assert.strictEqual(row.entity.subject, 'nightly republish order', 'entity.subject is set via the lift');
+    assert.strictEqual(
+      row.entity.slug,
+      slugify('nightly republish order').slice(0, 60),
+      `the slug is the STABLE subject slug, got ${row.entity.slug}`,
+    );
+  });
+
+  await test('6b: normalizeExtractionHint — additive and safe: no subject, existing hint.subject, labelled subject', () => {
+    // (a) no subject anywhere: the item passes through untouched semantics
+    // (subjectless row, hash-slug bucket, never throws).
+    const batch = { batch_id: 'combined-b146-0003', source: { conversation_id: 'b146-conv-0003', date: '2026-12-20' } };
+    const bare = { lesson: EXTRACTION_WITHOUT_SUBJECT.lesson, kind: 'fact', quote: EXTRACTION_WITHOUT_SUBJECT.quote };
+    const bareRow = proposalToRow(normalizeExtractionHint(bare), batch, 'world');
+    assert.ok(bareRow, 'bare item still produces a row');
+    assert.strictEqual(bareRow.entity.subject, undefined, 'no subject fabricated');
+
+    // (b) an existing entity_hint.subject wins: the lift never overwrites.
+    const withHint = {
+      lesson: 'x',
+      subject: 'top level subject',
+      entity_hint: { name: 'n', type: 'fact', scope: 'collaboration', subject: 'hint subject' },
+    };
+    const lifted = normalizeExtractionHint(withHint);
+    assert.strictEqual(lifted.entity_hint.subject, 'hint subject', 'entity_hint.subject is never overwritten');
+
+    // (c) a LABELLED_SUBJECT top-level subject stays out of entity.subject.
+    const labelled = { lesson: 'When the agent runs tool output, wait for a summary before continuing.', subject: 'concrete' };
+    const labelledRow = proposalToRow(normalizeExtractionHint(labelled), batch, 'world');
+    assert.ok(labelledRow, 'row produced');
+    assert.strictEqual(labelledRow.entity.subject, undefined, "a labelled subject never lands on entity.subject");
   });
 
   // ── teardown ───────────────────────────────────────────────────────────────
