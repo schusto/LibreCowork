@@ -180,6 +180,16 @@ function createMcpTools(opts) {
     const aliasCanon = aliasMap(rows);
     const documents = {};
     const recurrence = new Map(); // lesson text -> distinct conv ids
+    // MM-157: subject-group corroboration. The original memory MCP counted
+    // corroboration per SUBJECT GROUP, not per exact lesson text: a fact about
+    // "verify runtime structures" stated in 50 conversations is corroborated 50
+    // times even if each conversation words it differently. The lesson-text map
+    // above captures exact-recurrence (the same wording in multiple conversations);
+    // this map captures subject-group corroboration (different wordings about the
+    // same subject across conversations). The rankWeight curve sees the subject-
+    // group count, so a 50-conversation subject group ranks above a 1-conversation
+    // group even when no single lesson text repeats.
+    const subjectRecurrence = new Map(); // subject key -> distinct conv ids
     for (const row of rows) {
       if (row.kind !== undefined || !row.entity) continue; // bookkeeping only
       // MM-119: a forgotten row is deleted from the live view (no veto, no
@@ -193,6 +203,12 @@ function createMcpTools(opts) {
       const key = String(row.lesson || '').toLowerCase();
       if (!recurrence.has(key)) recurrence.set(key, new Set());
       if (row.conv) recurrence.get(key).add(row.conv);
+      // MM-157: subject-group corroboration.
+      const subjKey = subjectKey(row);
+      if (subjKey) {
+        if (!subjectRecurrence.has(subjKey)) subjectRecurrence.set(subjKey, new Set());
+        if (row.conv) subjectRecurrence.get(subjKey).add(row.conv);
+      }
     }
     // Page projections refine the rows: sources counts, superseded lifecycle,
     // applies_when/keywords fallbacks. A page with no matching row still
@@ -254,11 +270,18 @@ function createMcpTools(opts) {
       if (row.kind !== undefined || !row.lesson) continue;
       const key = String(row.lesson).toLowerCase();
       const convs = recurrence.get(key);
-      if (convs && convs.size >= 2) {
+      // MM-157: subject-group corroboration feeds rowSources alongside the
+      // lesson-text recurrence. The rankWeight curve sees the max of the two,
+      // so a subject group with many distinct-conversation statements ranks
+      // above a single-conversation group even without exact text recurrence.
+      const subjKey = subjectKey(row);
+      const subjConvs = subjKey ? subjectRecurrence.get(subjKey) : null;
+      const corroboration = Math.max(convs ? convs.size : 1, subjConvs ? subjConvs.size : 1);
+      if (corroboration >= 2) {
         const doc = documents[(row.entity || {}).slug || row.id];
         if (doc) {
-          doc.rowSources = Math.max(doc.rowSources || 1, convs.size);
-          doc.sources = Math.max(doc.sources || 1, convs.size);
+          doc.rowSources = Math.max(doc.rowSources || 1, corroboration);
+          doc.sources = Math.max(doc.sources || 1, corroboration);
         }
       }
     }
