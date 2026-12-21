@@ -201,6 +201,15 @@ function createMcpTools(opts) {
     const pageBySlug = new Map();
     for (const p of pages) pageBySlug.set(p.slug, p);
     for (const p of pages) {
+      // MM-156: a tombstone page projection never becomes a search document.
+      // The original memory MCP did not index tombstone pages as live results.
+      // The ledger rows are already excluded (the row loop filters
+      // lifecycle='tombstone'), but the PAGE projection carries status='tombstone'
+      // and was not checked here. A tombstoned page's content must not surface
+      // as a hit: the veto is structural. (Measured live 2026-12-28: the
+      // erik-24-june tombstone page and the Ivan truncated tombstone page both
+      // appeared in search_work_graph results.)
+      if (p.status === 'tombstone') continue;
       // MM-67 (BE-13): an absorbed page never becomes its own search
       // document; its projection content folds into the canonical document.
       const canonP = aliasCanon.has(p.slug) ? aliasCanon.get(p.slug) : p.slug;
