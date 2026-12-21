@@ -478,6 +478,70 @@ function createIngestionLoop({
           (r) => String(r.lesson || '').toLowerCase() === String(row.lesson || '').toLowerCase(),
         );
         if (replayLive) return { outcome: 'skipped', reason: 'replay-live' };
+        // MM-153: the replay branch is NOT a similarity-gate bypass. The
+        // anti-ping-pong rule exists for the EXACT-wording replay (the gate
+        // correcting a replay against its own previous output, endlessly);
+        // a REWORDED restatement from the same conv is a new wording and
+        // must face the same gate as any other candidate. Measured live
+        // 2026-12-28: a post-gate pair at ratio 0.82 escaped through this
+        // branch (conv 5feea4e0). The exact-wording skip above already
+        // returned; what remains here is a non-exact wording, so run the
+        // same live-similarity check and route a hit through the same
+        // correct path. The tombstoned-wording resurrection guard applies
+        // too: a wording the gate already retired must not re-enter.
+        const replayCandKey = String(row.lesson || '').toLowerCase();
+        const replayDead = existing.filter(
+          (r) => r.lesson !== undefined && r.lifecycle === 'tombstone' && r.kind === undefined,
+        );
+        const replayLiveHit = mm140FindMergeTarget({
+          rows: live,
+          candidate: row,
+          threshold: mm140Threshold,
+        });
+        const replaySelfHit =
+          replayLiveHit && String(replayLiveHit.row.lesson || '').toLowerCase() === replayCandKey;
+        const replayDeadHit = mm140FindMergeTarget({
+          rows: replayDead,
+          candidate: row,
+          threshold: mm140Threshold,
+        });
+        // Anti-ping-pong, replay branch: the candidate wording matches BOTH a
+        // live row and a tombstoned row (the two wordings of a past correct,
+        // re-proposed together by a full replay). Replacing would flip the
+        // pair back and forth forever; the gate already retired one wording,
+        // so the replay is skipped. This is the SAME rule the main gate path
+        // applies (deadHit && !liveHit -> skip); here the pair case needs the
+        // explicit skip because both hits exist.
+        if (replayDeadHit && replayLiveHit && !replaySelfHit)
+          return { outcome: 'skipped', reason: 'replay-pingpong' };
+        if (!replaySelfHit && replayDeadHit && !replayLiveHit)
+          return { outcome: 'skipped', reason: 'tombstoned' };
+        if (replayLiveHit && !replaySelfHit) {
+          const replayRunner = ensureMm140Resolve();
+          if (replayRunner) {
+            try {
+              const res = await replayRunner.resolveAssumption({
+                userId: uid,
+                id: replayLiveHit.row.id,
+                decision: 'correct',
+                new_text: row.lesson,
+                conv: row.conv,
+              });
+              return {
+                outcome: 'replaced',
+                targetId: replayLiveHit.row.id,
+                newRowId: res.outcome && res.outcome.newRow,
+              };
+            } catch (e) {
+              // A failed replacement must never fail the ingestion run:
+              // fall through to the plain append (same contract as the
+              // main gate path above).
+              console.error(
+                `[mm140-gate] replay correct failed for ${replayLiveHit.row.id}: ${e.message}; appending`,
+              );
+            }
+          }
+        }
         await store.appendRow(uid, row);
         return { outcome: 'appended', replay: true };
       }

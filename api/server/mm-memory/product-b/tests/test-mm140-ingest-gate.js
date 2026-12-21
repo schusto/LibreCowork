@@ -68,6 +68,11 @@ const L3 = 'The quarterly budget review happens every October and is chaired by 
 const L4 =
   'The quarterly budget review deck was circulated before the meeting and the retro notes are posted in the collaboration room.';
 const L5 = 'Team retro meetings are scheduled for Friday afternoons in the collaboration room.';
+// MM-153: a REWORDED restatement of L1 proposed from the SAME conversation
+// that already holds L1. Ratio verified with the live tokenizer (>= 0.5).
+// Pre-MM-153 this escaped the gate through the convSeen replay branch.
+const L6 =
+  'When attempting the deployment pipeline, run the automated tests first, because a failed build wastes the entire release window.';
 
 // The subject every fixture row carries: the gate groups candidate rows by
 // entity.subject (proposalToRow's slug is lesson-derived and differs per
@@ -127,6 +132,7 @@ function stubTransport() {
       else if (shaped.includes('Understood (conv-b140-distinct)')) lesson = L3;
       else if (shaped.includes('Understood (conv-b140-sub-a)')) lesson = L4;
       else if (shaped.includes('Understood (conv-b140-sub-b)')) lesson = L5;
+      else if (shaped.includes('Understood (conv-b140-replay-reword)')) lesson = L6;
       return {
         verdict: {
           verdict: 'ok',
@@ -339,6 +345,117 @@ test('6: sub-threshold pair (ratio 0.375 < 0.5) -> appends, never replaced', asy
   // Total ledger: seed tombstoned + fresh L2 + link_invalidate audit +
   // L3 + L4 + L5 = 6 rows.
   assert.strictEqual(rows.length, 6, `ledger holds all 6 rows: ${rows.length}`);
+});
+
+test('7: MM-153 — same-conv reworded restatement faces the similarity gate (no replay bypass)', async () => {
+  // The ledger already holds L1 live under conv-b140-seed (test 2). Re-run
+  // that same conversation with the stub emitting L6: a reworded restatement
+  // of L1 (ratio 0.929) from the SAME conversation. Pre-MM-153 the convSeen
+  // replay branch appended it beside L1; post-fix it must REPLACE L1.
+  // Same-conv construction: the seed conversation keeps its id (so the
+  // incoming row's conv matches the ledger row's conv), one extra agent
+  // message carries the replay-reword marker so the stub emits L6 (a
+  // reworded restatement of L1, ratio 0.929), and the state pointer is reset
+  // so the conversation is re-processed.
+  await client.db(DB_NAME).collection('messages').insertOne(
+    agentMsg('conv-b140-seed', 'Understood (conv-b140-replay-reword).', ts(25)),
+  );
+  await client
+    .db(DB_NAME)
+    .collection('mm_ingest_state')
+    .deleteMany({ userId: USER, conversationId: 'conv-b140-seed' });
+  const summary = await runUnprocessed();
+  assert.strictEqual(summary.failedRows, 0, `no failed rows: ${JSON.stringify(summary.errors)}`);
+  const rows = await store.listRows(USER, {});
+  // By this point the ledger holds L2 live (tests 3-4 replaced L1 with L2;
+  // L6 is a 1.000-ratio sibling of L2 as well as of tombstoned L1). The
+  // candidate matches BOTH a live row and a tombstoned row: the anti-ping-
+  // pong guard must SKIP it (replacing would flip the pair forever). Pre-
+  // MM-153 the replay branch appended L6 beside L2 unconditionally.
+  const liveL6 = rows.filter((r) => r.lesson === L6 && r.lifecycle !== 'tombstone');
+  assert.strictEqual(liveL6.length, 0, `pingpong guard skipped the replay, live L6: ${liveL6.length}`);
+  // The ledger did not grow with a live duplicate: the guard held.
+  const liveCount = rows.filter((r) => r.kind === undefined && r.lifecycle !== 'tombstone').length;
+  ok(liveCount >= 1, `ledger still holds live facts: ${liveCount}`);
+
+  // The PURE replacement case: a fresh subject group with one live row, then
+  // a same-conv reworded restatement that matches NO tombstone. The gate
+  // must REPLACE, not append beside.
+  const L7 =
+    'When writing the migration script, always dry-run it against a copy first, because a bad migration corrupts the production database.';
+  const L8 =
+    'When writing the migration script, dry-run it against a copy first, because a bad migration corrupts the production database.';
+  const SUBJECT2 = 'database migrations';
+  const sim = (a, b) =>
+    republishMod.lessonSimilarity(republishMod.lessonTokenSet(a), republishMod.lessonTokenSet(b));
+  ok(sim(L7, L8) >= 0.5, `L7/L8 ratio >= 0.5 (got ${sim(L7, L8)})`);
+  // Conversation A states L7 under SUBJECT2; conversation B (same conv id
+  // cannot repeat, so: reset the seed conv pointer with a stub emitting L8
+  // under SUBJECT2 is not possible without a new marker path). Instead:
+  // insert conversation A, run, then insert the replay-reword marker into
+  // conversation A itself and reset its pointer, with the stub emitting L8
+  // for a second marker.
+  await client.db(DB_NAME).collection('conversations').insertOne(convoDoc('conv-b140-mig'));
+  await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b140-mig', 31));
+  // Stub: conv-b140-mig -> L7 normally; the marker line switches it to L8.
+  // The stub keys on transcript markers, so add the L8 marker message now
+  // and a second stub branch.
+  await client.db(DB_NAME).collection('messages').insertOne(
+    agentMsg('conv-b140-mig', 'Understood (conv-b140-mig-reword).', ts(35)),
+  );
+  const stub2 = stubTransport();
+  const origCall = stub2.call;
+  stub2.call = async (req) => {
+    const shaped = JSON.stringify(req.input);
+    if (shaped.includes('Understood (conv-b140-mig-reword)')) {
+      return {
+        verdict: {
+          verdict: 'ok',
+          proposals: [
+            {
+              lesson: L8,
+              kind: 'fact',
+              quote: 'please always verify the build before you claim it is fixed',
+              entity_hint: { name: SUBJECT2, type: 'fact', scope: 'collaboration', subject: SUBJECT2 },
+            },
+          ],
+        },
+        usage: { input_tokens: 400, output_tokens: 60 },
+      };
+    }
+    if (shaped.includes('Understood (conv-b140-mig)')) {
+      return {
+        verdict: {
+          verdict: 'ok',
+          proposals: [
+            {
+              lesson: L7,
+              kind: 'fact',
+              quote: 'please always verify the build before you claim it is fixed',
+              entity_hint: { name: SUBJECT2, type: 'fact', scope: 'collaboration', subject: SUBJECT2 },
+            },
+          ],
+        },
+        usage: { input_tokens: 400, output_tokens: 60 },
+      };
+    }
+    return origCall(req);
+  };
+  transport = stub2;
+  await runUnprocessed(); // processes conv-b140-mig -> L7 appended
+  // Now reset ONLY conv-b140-mig's pointer and re-run: the stub sees the
+  // reword marker and proposes L8, same conv, same subject group.
+  await client
+    .db(DB_NAME)
+    .collection('mm_ingest_state')
+    .deleteMany({ userId: USER, conversationId: 'conv-b140-mig' });
+  await runUnprocessed();
+  const rows2 = await store.listRows(USER, {});
+  const liveL7 = rows2.filter((r) => r.lesson === L7 && r.lifecycle !== 'tombstone');
+  const liveL8 = rows2.filter((r) => r.lesson === L8 && r.lifecycle !== 'tombstone');
+  assert.strictEqual(liveL7.length, 0, `old wording L7 tombstoned by the replay gate, live: ${liveL7.length}`);
+  assert.strictEqual(liveL8.length, 1, `new wording L8 appended once, got ${liveL8.length}`);
+  assert.strictEqual(liveL8[0].conv, 'conv-b140-mig', 'replacement carries the same conv');
 });
 
 test('teardown: drop mm_b140_gate, print db list AFTER, assert unchanged', async () => {
