@@ -494,7 +494,14 @@ async function republishPage(store, userId, slug, embedder) {
     // IS an alias (the absorbed slug names its canonical identity).
     ...(canon !== slug ? { aliasOf: canon } : {}),
     sources: Math.max(convs.size, live.length ? 1 : 0),
-    fact_count: facts.length,
+    // MM-152: fact_count counts the LIVE (capped) facts only. Tombstone-marked
+    // entries stay visible in the facts array (a rejection must not hide
+    // behind the cap) but are NOT counted: the old facts.length included
+    // them, so pages with a handful of tombstones read as "over the cap"
+    // (measured live 2026-12-28: three pages reported fact_count 26-32 while
+    // their live counts were 23/24/23). The count must answer "how many
+    // facts does this page actually hold", not "how long is this array".
+    fact_count: capped.facts.length,
     // MM-150 Part A: honest projection — how many live winners the cap
     // dropped from the display (absent when within the cap). The ledger
     // keeps every row; this number is what the page hides.
