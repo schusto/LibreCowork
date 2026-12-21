@@ -422,6 +422,10 @@ async function hybridSearch(request, deps = {}) {
     // the contract-boundary backstop so a forgotten fact can never surface as
     // a hit regardless of what the caller injects.
     if (doc.lifecycle === 'forgotten') continue;
+    // MM-156: a tombstoned row never surfaces as a hit. The product layer
+    // excludes tombstone rows and tombstone pages; this is the contract-
+    // boundary backstop (same discipline as the forgotten check above).
+    if (doc.lifecycle === 'tombstone') continue;
     const isSuperseded = doc.lifecycle === 'superseded';
     if (isSuperseded && !includeSuperseded) {
       const winner = winnerOf(f.id);
