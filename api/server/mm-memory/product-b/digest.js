@@ -75,7 +75,12 @@ function createDigest(opts) {
       }
     }
 
-    // Assumptions awaiting review
+    // Assumptions awaiting review.
+    // MM-154: two-source promotion is now automatic at ingestion, so pages
+    // with sources >= 2 should already be lifecycle='confirmed' and excluded
+    // from this bucket. two_source_ready is a legacy signal that will drop to
+    // near-zero as the backfill promotes existing 2+ source groups. It stays
+    // in the digest for one release as a migration indicator.
     const assumptions = pages.filter((p) => p.lifecycle === 'assumption');
     const twoSourceReady = assumptions.filter((p) => (p.sources || 0) >= 2);
 

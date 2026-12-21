@@ -346,9 +346,17 @@ function createMcpTools(opts) {
    * MM-141 HARD CONSTRAINT: grouping changes EVIDENCE COUNTING only. The
    * confirm fan-out (resolve.js promoteSiblings) still fans out ONLY for
    * IDENTICAL statements (exact lowercased lesson text); a subject-grouped
-   * list entry never widens what confirm promotes. Promotion decisions still
-   * require the user's word; ready_to_promote is a readiness signal, not a
-   * decision.
+   * list entry never widens what confirm promotes.
+   *
+   * MM-154: two-source promotion is now AUTOMATIC at ingestion (the original
+   * memory MCP behavior, restored). A row whose subject group reaches 2+
+   * distinct conversations is promoted to lifecycle='confirmed', attested=
+   * false. The existing filter (lc === 'confirmed' -> skip) therefore
+   * excludes two-source-promoted rows from the review queue automatically.
+   * ready_to_promote remains as a readiness signal for rows that have not
+   * yet been promoted (single-source rows, or rows whose group has not yet
+   * reached 2 conversations). Erik's reject/correct override still applies
+   * through resolve_assumption.
    */
   async function listAssumptions(args) {
     const a = args || {};

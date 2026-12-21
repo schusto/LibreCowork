@@ -260,8 +260,13 @@ function personalSectionProposals(section, cleanedTurns) {
 // lifecycle transition), which the provenance rules forbid ("never invent
 // new state semantics"). `correct` is the established wording-replacement
 // path: tombstone + fresh row, both auditable, no fabricated owner ruling
-// (the action carries no attestation: provenance stays 'inferred', the
-// merge NEVER auto-promotes — two-source promotion stays an owner decision).
+// (the action carries no attestation: provenance stays 'inferred').
+// MM-154: two-source promotion is now automatic at ingestion (the original
+// memory MCP behavior, restored). The merge gate itself still never
+// auto-promotes (a wording replacement is not a recurrence), but the
+// two-source rule fires separately after the append: when the subject
+// group reaches 2+ distinct conversations, the row is promoted to
+// lifecycle='confirmed', attested=false.
 //
 // WHY NOT MM-130 SUPEREDE: supersede is typed PAGE-replacement semantics
 // (the loser page gains lifecycle superseded + a typed edge; both pages
@@ -616,6 +621,54 @@ function createIngestionLoop({
       }
     }
     await store.appendRow(uid, row);
+
+    // MM-154: automatic two-source promotion. The original memory MCP
+    // (mcp/memory/lib/person.js) auto-confirms a fact seen in a second
+    // conversation: "if (existing.lifecycle === 'assumption' && existing.conv
+    // !== row.conv) { existing.lifecycle = 'confirmed'; }". The port had the
+    // twoSourcePromotion rule in core/lifecycle.js but never applied it
+    // automatically (the ingest-loop comment said "merge NEVER auto-promotes
+    // — two-source promotion stays an owner decision"). Erik's ruling
+    // 2026-12-28: "facts with two sources can be considered true and should
+    // be treated as if I had confirmed them. If I object, I can always
+    // reject or correct them. They need to be distinguishable from attested
+    // truths, but they are no assumptions and should not be suggested for my
+    // review."
+    //
+    // Promotion is IN-PLACE on the appended row (the ledger is append-only,
+    // but lifecycle is a mutable field on the row, not a new row: the
+    // original did the same). attested stays false: only the owner attests.
+    // The row is distinguishable from attested truths by attested === false
+    // + lifecycle === 'confirmed'. Erik's reject/correct override still
+    // applies through resolve_assumption.
+    if (subjectKey && row.lifecycle === 'assumption') {
+      const afterRows = await store.listRows(uid, {});
+      const groupConvs = new Set(
+        afterRows
+          .filter(
+            (r) =>
+              r.lesson !== undefined &&
+              r.lifecycle !== 'tombstone' &&
+              r.kind === undefined &&
+              mm140SubjectKey(r) === subjectKey,
+          )
+          .map((r) => r.conv)
+          .filter(Boolean),
+      );
+      if (groupConvs.size >= 2) {
+        // In-place lifecycle transition through the existing gated surface
+        // (replaceLedgerRow: the same path mcp-tools' replaceRow uses). The
+        // ledger stays append-only for DECISIONS; a lifecycle stamp is a
+        // state change on the same row, not a new decision. attested stays
+        // false: only the owner attests.
+        row.lifecycle = 'confirmed';
+        if (typeof store.replaceLedgerRow === 'function') {
+          await store.replaceLedgerRow(uid, row);
+        }
+        return { outcome: 'appended-promoted', promoted: true };
+      }
+    }
+
     return { outcome: 'appended' };
   };
 
