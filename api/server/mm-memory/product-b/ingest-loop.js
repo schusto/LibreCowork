@@ -108,6 +108,21 @@ function slugify(text) {
   return s || 'lesson';
 }
 
+// MM-158: derive a subject from a lesson when the model omits one.
+// Conservative: only complete sentences (terminal punctuation) >= 40 chars.
+// The subject is the first clause (split on sentence boundary or comma),
+// trimmed, max 60 chars. Returns null when no honest derivation is possible.
+function deriveSubjectFromLesson(lesson) {
+  const text = String(lesson || '').trim();
+  if (text.length < 40) return null;
+  // Must end with terminal punctuation (complete sentence).
+  if (!/[.!?…]$/.test(text)) return null;
+  // First clause: split on sentence boundary or comma, take the first part.
+  const clause = text.split(/[.!?…]|,/)[0].trim();
+  if (clause.length < 10) return null;
+  return clause.slice(0, 60);
+}
+
 // MM-146: the combined path's extraction items carry the model's subject as
 // a TOP-LEVEL field (transport normalizeItems passes it through additively),
 // while proposalToRow reads hint.subject. This lifts a top-level subject into
@@ -348,13 +363,43 @@ function proposalToRow(proposal, batch, domain) {
   // agent-improvement bucket cannot be corrupted by a model emitting a label
   // as its subject.
   const LABELLED_SUBJECTS = new Set(['concrete', 'general', 'disputed']);
-  const realSubject =
+  let realSubject =
     subject && !LABELLED_SUBJECTS.has(subject.toLowerCase()) ? subject : '';
+  // MM-158: DERIVE a subject when the model omits one. The original memory
+  // MCP derived subjects from the lesson text; the port left subjectless rows
+  // to fragment (1,409 subjectless lesson rows in the live store, each on its
+  // own hash-slug page). The derivation is conservative: only when the lesson
+  // is a complete sentence (ends with terminal punctuation) and long enough to
+  // name a subject (>= 40 chars). The derived subject is the first clause of
+  // the lesson (split on sentence boundary or comma), trimmed, max 60 chars.
+  // This is the same discipline as MM-146B's deriveSubject in republish.js,
+  // applied at ingestion time so the row carries the subject from the start
+  // (no republish needed to group it). The derived subject is marked with a
+  // domain_provenance-style marker? No: the subject is a page key, not a
+  // domain. It rides as entity.subject like any model-emitted subject. The
+  // gate and the review queue see it as a real subject.
+  if (!realSubject) {
+    const derived = deriveSubjectFromLesson(lesson);
+    if (derived) realSubject = derived;
+  }
   const stableSlug = realSubject ? slugify(realSubject) : null;
   const slugBase = stableSlug || slugify(hint.name || lesson);
-  const slug = stableSlug
+  // MM-159: EXACT-RECURRENCE SLUG STABILITY. When a row's lesson text is
+  // IDENTICAL to an existing live row (exact recurrence), the new row should
+  // land on the SAME slug as the existing row, not a new hash-slug fragment.
+  // The current code gives subjectless rows a hash suffix based on batch_id,
+  // so the same lesson from a different conversation gets a different slug
+  // and a different page. The original memory MCP merged exact recurrences
+  // onto one page (the merge IS the recurrence). Fix: check if an existing
+  // live row has the same lesson text (exact, lowercased). If so, reuse its
+  // slug. This is the slug-level counterpart of the MM-140 Layer 1 gate
+  // (which merges the ROWS); this merges the PAGES.
+  let slug = stableSlug
     ? slugBase.slice(0, 60)
     : `${slugBase}-${rowId(batch && batch.batch_id, lesson).slice(0, 6)}`.slice(0, 60);
+  // The exact-recurrence check needs the store; it is injected below.
+  // For now, store the lesson text for the caller to check.
+  const rowForRecurrence = { lesson, slug };
   const entity = {
     name,
     type:
@@ -620,6 +665,39 @@ function createIngestionLoop({
         }
       }
     }
+    // MM-159: EXACT-RECURRENCE SLUG STABILITY at persistence time. When a
+    // row's lesson text is IDENTICAL to an existing live row (exact
+    // recurrence), the new row should land on the SAME slug as the existing
+    // row, not a new hash-slug fragment. The original memory MCP merged exact
+    // recurrences onto one page (the merge IS the recurrence). The slug was
+    // computed in proposalToRow without store access; here we have the store.
+    // Check if an existing live row has the same lesson text (exact,
+    // lowercased). If so, reuse its slug so the new row lands on the same
+    // page. This is the slug-level counterpart of the MM-140 Layer 1 gate
+    // (which merges the ROWS); this merges the PAGES.
+    if (row.lesson !== undefined && row.entity && row.entity.slug) {
+      const lessonKey = String(row.lesson).toLowerCase();
+      // Fetch the rows here: the MM-159 check runs for every row, including
+      // subjectless ones that skip the subjectKey block above.
+      const allRows = await store.listRows(uid, {});
+      const existingSame = allRows.find(
+        (r) =>
+          r.lesson !== undefined &&
+          r.lifecycle !== 'tombstone' &&
+          r.kind === undefined &&
+          String(r.lesson).toLowerCase() === lessonKey,
+      );
+      if (existingSame && existingSame.entity && existingSame.entity.slug) {
+        const sameSlug = existingSame.entity.slug;
+        if (sameSlug !== row.entity.slug) {
+          // Re-point the row to the existing slug. The row keeps its own id
+          // (deterministic rowId(conv, lesson)); only the slug changes so the
+          // page projection merges.
+          row.entity = Object.assign({}, row.entity, { slug: sameSlug });
+        }
+      }
+    }
+
     await store.appendRow(uid, row);
 
     // MM-154: automatic two-source promotion. The original memory MCP
