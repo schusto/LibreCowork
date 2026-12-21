@@ -221,7 +221,14 @@ test('5: seed the fixture ledger (30 distinct live rows + 2 tombstones)', async 
 test('6: republishPage e2e — fact_count capped at 25, facts_truncated 5, tombstones kept', async () => {
   const page = await republishMod.republishPage(s, USER, 'beta-team', null);
   ok(page && page.slug === 'beta-team', 'republishPage returned a page');
-  assert.strictEqual(page.fact_count, 27, 'fact_count = 25 capped live facts + 2 tombstones');
+  // MM-152: fact_count counts LIVE facts only; the 2 tombstones stay visible
+  // in the facts array but are not counted.
+  assert.strictEqual(page.fact_count, 25, 'fact_count = 25 capped live facts (tombstones not counted)');
+  assert.strictEqual(
+    page.facts.filter((f) => f.lifecycle === 'tombstone').length,
+    2,
+    'the 2 tombstones remain visible in the facts array',
+  );
   assert.strictEqual(page.facts_truncated, 5, 'facts_truncated stamps the 5 dropped live facts');
   const texts = page.facts.map((f) => f.text);
   // The 25 displayed live facts are DISTINCT (no collapse, no dup).
