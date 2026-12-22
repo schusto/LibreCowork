@@ -15,9 +15,11 @@
 //      after the run, store.getPage returns a page for each ingested row's
 //      slug, containing the row's fact (the Ella case: a fact lands and is
 //      immediately retrievable via the page projection);
-//   2. the embedder argument is passed through to the projection path
-//      (asserted via a spy embedder: upsertPage called for the ingested
-//      row's slug);
+//   2. MM-147 HARDENING (handover 2026-12-21): the per-row publish carries
+//      NO embedder. An injected spy embedder is NOT called during the run
+//      body (the bulk-stall fix: the inline embedder rode every row); the
+//      vector is the end-of-run sweep's job (locked in
+//      test-mm147-hardening.js);
 //   3. an embedder failure does NOT fail ingestion: a throwing embedder
 //      still completes the run (persisted rows intact, zero failedRows);
 //   4. re-ingest is idempotent: runPass twice on the same conversation
@@ -229,12 +231,18 @@ async function runUnprocessed(embedder) {
     assert.strictEqual(pages[0].slug, EXPECTED_SLUG);
   });
 
-  await test('2: the embedder is passed through to the projection path', async () => {
-    // Test 1's run used a spy embedder: upsertPage must have been called
-    // for the ingested row's slug with that run's userId.
-    assert.ok(
-      spy1.calls.some((c) => c.userId === USER && c.slug === EXPECTED_SLUG),
-      `embedder.upsertPage called for the ingested slug: ${JSON.stringify(spy1.calls)}`,
+  await test('2: MM-147 hardening: the per-row publish carries NO embedder', async () => {
+    // Test 1's run injected a spy embedder. MM-147 originally passed it
+    // INLINE into the per-row republish (one synchronous HTTP fetch per
+    // persisted row; the MM-148 salvage measured the bulk stall). The
+    // hardening decouples it: the run body must make ZERO spy calls. The
+    // vector path is the end-of-run sweep (test-mm147-hardening.js), which
+    // builds its own embedder from the module config — an injected spy is
+    // not part of the per-row publish anymore.
+    assert.deepStrictEqual(
+      spy1.calls,
+      [],
+      `no inline embedder calls in the run body: ${JSON.stringify(spy1.calls)}`,
     );
   });
 

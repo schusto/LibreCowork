@@ -788,24 +788,47 @@ function createIngestionLoop({
   // CHOICE: per-row republish on ingest. At current scale (hundreds of rows
   // per conversation) the per-row cost is acceptable, and republishPage is
   // idempotent, so a replay rewrites the projection, never duplicates it.
-  // OPTIMIZATION PATH: batch per conversation — collect this run's persisted
-  // slugs and republish each unique slug ONCE at the end of the run,
-  // trading immediate visibility for fewer projection rewrites. Not taken
-  // now: the MM-109 per-conversation finalize makes end-of-run batching a
-  // larger resumability change.
+  //
+  // MM-147 HARDENING (handover 2026-12-21): the per-row publish passes NO
+  // embedder. MM-147 originally passed ensureMmEmbedder() inline, so every
+  // persisted row did a synchronous HTTP fetch to the embeddings endpoint
+  // before the projection was stored. Measured (MM-148 salvage): at bulk
+  // scale the sequential fetches compound into a silent multi-minute stall
+  // (1,398 slugs froze a run; the same work as two passes — republish
+  // without embedder, then `mm-admin embed` — completed cleanly). The
+  // per-row publish now stores the projection keyword-only (the fact is
+  // findable by the keyword leg immediately); the vector is filled by the
+  // END-OF-RUN vector sweep below (this run's unique persisted slugs,
+  // embedded ONCE each) plus the nightly `mm-admin embed` backfill as the
+  // safety net. The "immediately searchable" promise is satisfied by the
+  // keyword leg at publish time and the semantic leg at the sweep. The
+  // BOUNDED paths (republishTouchedSlugs, resolve-driven republish) KEEP
+  // their inline embedder: single-page or small-set, and they benefit from
+  // the vector.
   //
   // Best-effort: a thrown error (store or projection failure) is logged and
-  // swallowed; an embedding failure already degrades to keyword-only inside
-  // republishPage. Ingestion must never fail because of a publish.
+  // swallowed. Ingestion must never fail because of a publish.
   const publishOnIngest = async (uid, row) => {
     const slug = row && row.entity && row.entity.slug;
     if (!slug) return;
     try {
-      await republishPage(store, uid, slug, ensureMmEmbedder());
+      // MM-147 hardening: NO embedder here (see the block comment). The
+      // projection is stored keyword-only; the end-of-run sweep vectorizes.
+      await republishPage(store, uid, slug, null);
+      // MM-147 hardening: record the slug for the end-of-run vector sweep
+      // (the MM-147 code comment's optimization path, taken for the VECTOR
+      // only — the projection still publishes per-row, so MM-109's
+      // per-conversation finalize semantics are untouched).
+      runEmbedSlugs.add(`${uid}\u0000${slug}`);
     } catch (e) {
       console.error(`[mm147-publish] republish failed for slug "${slug}": ${e.message}`);
     }
   };
+
+  // MM-147 hardening: this run's unique persisted slugs (uid+slug pairs),
+  // embedded ONCE each by the end-of-run sweep. A Set keyed "uid\0slug":
+  // N rows on one slug sweep once, not N times.
+  const runEmbedSlugs = new Set();
 
   // MM-147: persistRow stays the ONE persistence entry point; the publish
   // wraps it so every PERSISTED outcome ('appended', 'replaced') publishes
@@ -1865,6 +1888,60 @@ function createIngestionLoop({
       // implementation shared with runLinkPassOnly); the call site keeps
       // the same gate and the same summary shape.
       await republishTouchedSlugs(summary, users);
+    }
+
+    // MM-147 hardening: the END-OF-RUN vector sweep. The run's unique
+    // persisted slugs (recorded by publishOnIngest) are embedded ONCE each,
+    // AFTER every conversation is finalized, so the sweep never touches the
+    // MM-109 pointer/finalize semantics (the handover's trap: batching the
+    // PROJECTION per conversation would; batching only the VECTOR does not
+    // — the projection is already stored per-row, keyword-only). Best-effort:
+    // the sweep runs through the production embedder (createEmbeddingStore);
+    // a per-page failure is recorded in summary.embedSweep.failed and never
+    // fails the run (the page keeps its old vector or none — keyword-only is
+    // the honest degraded state). Idempotent: the (userId, slug) unique key
+    // means a replay replaces, never duplicates. When embeddings are disabled
+    // or construction fails, the sweep is skipped with a reason (the nightly
+    // `mm-admin embed` / MM-110 surgical republish remain the backfill).
+    summary.embedSweep = { ok: 0, failed: [], skipped: undefined };
+    if (runEmbedSlugs.size) {
+      try {
+        const { createEmbeddingStore, resolveEmbeddingsConfig } = require('./embeddings.js');
+        const embCfg = resolveEmbeddingsConfig(config);
+        if (!embCfg) {
+          summary.embedSweep.skipped = 'embeddings-disabled (nightly mm-admin embed backfills)';
+        } else {
+          const sweepEmbedder = createEmbeddingStore(
+            Object.assign({ db: store.db(), enabled: true }, embCfg),
+          );
+          // Deterministic order: group by uid, slugs sorted.
+          const byUser = new Map();
+          for (const key of runEmbedSlugs) {
+            const sep = key.indexOf('\u0000');
+            const uid = key.slice(0, sep);
+            const slug = key.slice(sep + 1);
+            if (!byUser.has(uid)) byUser.set(uid, []);
+            byUser.get(uid).push(slug);
+          }
+          for (const [uid, slugs] of byUser) {
+            for (const slug of slugs.sort()) {
+              try {
+                const page = await store.getPage(uid, { slug });
+                if (!page) continue; // nothing to embed (publish failed earlier)
+                await sweepEmbedder.upsertPage(uid, page);
+                summary.embedSweep.ok++;
+              } catch (e) {
+                summary.embedSweep.failed.push({ userId: uid, slug, error: e.message });
+              }
+            }
+          }
+        }
+      } catch (e) {
+        summary.embedSweep.failed.push({ error: e.message });
+      }
+      runEmbedSlugs.clear();
+    } else {
+      summary.embedSweep.skipped = 'no-persisted-slugs';
     }
 
     // MM-131 follow-up (Erik ruling 2026-12-18): the skill-promotion pass
