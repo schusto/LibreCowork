@@ -5,8 +5,11 @@
 //
 // Surfaces under test:
 //   1. A REWORDED-RESTATEMENT pair (same subject, different lesson text) from
-//      2 distinct conversations shows as ONE assumption with sources:2 and
-//      ready_to_promote:true (the two-source rule fires on real recurrence).
+//      2 distinct conversations shows as ONE assumption with sources:2.
+//      MM-144 UPDATE: ready_to_promote is now FALSE for this pair — the
+//      two-source signal is per-statement (exact lesson text), and a reworded
+//      pair is two single-source statements. Grouping/evidence counting is
+//      unchanged; only the promote signal was reweighted (see MM-144).
 //   2. Subjectless rows (no entity.subject, no entity.name) keep the exact-text
 //      grouping floor: two identical statements from 2 convs group; two
 //      different statements from 2 convs do NOT merge.
@@ -327,7 +330,7 @@ test('connect to live Mongo, record db list BEFORE, seed isolated db', async () 
   );
 });
 
-test('case 1: reworded restatement pair from 2 convs -> ONE group, sources:2, ready_to_promote:true', async () => {
+test('case 1: reworded restatement pair from 2 convs -> ONE group, sources:2, ready_to_promote:false (MM-144)', async () => {
   const { createResolveTools } = require(path.join(PRODUCT_B_DIR, 'mcp-tools.js'));
   const tools = createResolveTools({ store: s });
   const res = await tools.list_assumptions({ userId: USER_A, limit: 200 });
@@ -336,7 +339,17 @@ test('case 1: reworded restatement pair from 2 convs -> ONE group, sources:2, re
   eq(group.ids.length, 2, 'both wordings are in ONE group');
   ok(group.ids.includes('aaaaaaaa002'), 'the reworded sibling is in the group');
   eq(group.sources, 2, 'sources = distinct convs across the group');
-  eq(group.ready_to_promote, true, 'two-source rule fires on real recurrence');
+  // MM-144: the two-source SIGNAL is per-statement. A reworded pair is TWO
+  // distinct lesson texts, each seen in ONE conversation: bucket recurrence
+  // is no longer promotion evidence. Near-duplicate restatements of one
+  // statement need similarity clustering (card option (c), MM-140 math);
+  // exact-text recurrence still promotes (case 2's identical delta pair).
+  eq(
+    group.ready_to_promote,
+    false,
+    'reworded pair: no single statement text recurred (MM-144 per-statement signal)',
+  );
+  eq(group.reason, 'single source, no attestation', 'strongest statement has one source');
   ok(
     group.seen_in.includes(CONV_1) && group.seen_in.includes(CONV_2),
     'seen_in carries both conversations',
