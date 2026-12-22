@@ -372,8 +372,19 @@ function createMcpTools(opts) {
    * a second conversation is ONE assumption with two sources, even when the
    * wording differs. A row with no subject key groups by its exact statement
    * text (the conservative floor: subjectless rows never merge).
-   * ready_to_promote applies C4's twoSourcePromotion rule without attestation
+   * ready_to_promote applies C4's twoSourcePromotion rule WITHOUT attestation
    * (the attested path is decided at resolve time, with the user's own words).
+   *
+   * MM-144: the two-source signal is PER-STATEMENT, not per-bucket. The bucket's
+   * headline `sources` stays the distinct-conversation count across ALL rows
+   * (ingestion frequency into the bucket, visible as-is). `ready_to_promote`
+   * keys off the strongest single statement: the promotion is computed on the
+   * seen_in list of the lesson text with the MOST distinct conversations in
+   * the group (exact lowercased text match). A subject bucket of 59 distinct
+   * lessons across 56 conversations is NOT one 56-source statement: no single
+   * lesson recurred in two conversations, so it is not ready. (b)/(c) from the
+   * card were rejected: capping sources would falsify the visible headline
+   * count; similarity clustering needs MM-140 infra this signal does not.
    *
    * MM-141 HARD CONSTRAINT: grouping changes EVIDENCE COUNTING only. The
    * confirm fan-out (resolve.js promoteSiblings) still fans out ONLY for
@@ -470,12 +481,29 @@ function createMcpTools(opts) {
       }
       entry.ids.push(row.id);
       if (row.conv && !entry.seen_in.includes(row.conv)) entry.seen_in.push(row.conv);
+      // MM-144: per-statement evidence. Map each distinct lesson TEXT within
+      // the bucket to its own conversation set, so the promotion rule can be
+      // applied to the STRONGEST single statement instead of the whole bucket.
+      if (!entry.by_text) entry.by_text = new Map(); // text key -> Set(conv)
+      const textKey = String(row.lesson).toLowerCase();
+      if (!entry.by_text.has(textKey)) entry.by_text.set(textKey, new Set());
+      if (row.conv) entry.by_text.get(textKey).add(row.conv);
     }
     const assumptions = [...groups.values()].map((entry) => {
+      // MM-144: promotion keys off the strongest single statement: the lesson
+      // text with the most distinct conversations decides (ties break by Map
+      // insertion order, deterministic). Rows without a conv contribute no
+      // evidence to any statement.
+      let strongest = [];
+      if (entry.by_text) {
+        for (const convSet of entry.by_text.values()) {
+          if (convSet.size > strongest.length) strongest = [...convSet];
+        }
+      }
       const promo = lifecycle.twoSourcePromotion({
         attested: false,
         quoteVerified: false,
-        seenIn: entry.seen_in,
+        seenIn: strongest,
       });
       return {
         id: entry.id,
