@@ -1458,6 +1458,37 @@ function createIngestionLoop({
               []) {
               // MM-146: lift the item's top-level subject into entity_hint so
               // proposalToRow applies the stable-slug rule end to end.
+              // MM-143: SPEAKER-ROLE QUOTE GATE. An extraction proposal that
+              // carries a quote must have it verbatim in a USER turn (the same
+              // userQuoteOk gate the personal section and the agent-improvement
+              // pass apply; row 27fd194c068b was an agent-authored quote filed
+              // as a user lesson through this ungated path). Option (a) from
+              // the card: reuse userQuoteOk for consistency with the personal
+              // path, NOT the stricter "absent from any agent turn" variant:
+              // userQuoteOk's positive check (appears in a user turn) already
+              // rejects an agent-only quote, and consistency beats a second
+              // semantic here. A too-short/too-long quote fails the same gate
+              // (15-200 chars) as everywhere else. The gate runs BEFORE
+              // proposalToRow/persistRow so a bad-quote proposal never lands,
+              // and the drop is recorded as a reason (cost-meter honesty),
+              // mirroring personalSectionProposals. UNQUOTED-LESSON RULING:
+              // extraction proposals WITHOUT a quote are kept (the personal
+              // path's quote requirement is not imported): they stay
+              // provenance 'inferred' and attested=false via proposalToRow and
+              // are never attested at ingestion, the same standing as every
+              // other inferred row.
+              if (rawP && typeof rawP === 'object' && String(rawP.quote || '').trim()) {
+                if (!_userQuoteOk(String(rawP.quote), cleanedTurns)) {
+                  summary.reasons.push({
+                    userId: uid,
+                    conv: cid,
+                    pass: 'combined',
+                    section: 'extraction',
+                    reason: 'malformed:quote-not-in-user-turns',
+                  });
+                  continue;
+                }
+              }
               const p = normalizeExtractionHint(rawP);
               const row = proposalToRow(p, batchRef, 'world');
               if (!row) continue;

@@ -65,6 +65,7 @@ const USERS = {
   retryFail: 'mm104-synthetic-retryfail',
   tolerance: 'mm104-synthetic-tolerance',
   replay: 'mm104-synthetic-replay',
+  mm143: 'mm104-synthetic-mm143',
 };
 const CONV = {
   bothOn: 'mm104-conv-both',
@@ -75,6 +76,7 @@ const CONV = {
   retryFail: 'mm104-conv-retryfail',
   tolerance: 'mm104-conv-tolerance',
   replay: 'mm104-conv-replay',
+  mm143: 'mm104-conv-mm143',
 };
 
 const T0 = new Date('2026-12-14T09:00:00Z');
@@ -83,6 +85,9 @@ const ts = (mins) => new Date(T0.getTime() + mins * 60000);
 // Verbatim user turns the model output is expected to quote (quote gates).
 const Q_EXTRACT = 'please always verify the build before you claim it is fixed';
 const Q_SELF = 'i have been a backend engineer for twelve years';
+// MM-143: the AGENT's own sentence. An extraction proposal carrying this
+// quote is agent-authored and must be dropped by the speaker-role gate.
+const Q_AGENT = 'the migration script should run before any schema change';
 
 // ── fixtures (synthetic; LibreChat message shape, test-ingest-loop pattern) ──
 
@@ -133,6 +138,47 @@ function richMessages(convId) {
   ];
 }
 
+// MM-143 fixtures: a signal-rich conversation whose ONLY agent turn carries
+// Q_AGENT (so a quote equal to it can only be agent-authored). The extraction
+// section carries three proposals: one with a USER-authored quote (persists),
+// one with the AGENT-authored quote (must be dropped with the reason), one
+// unquoted (kept, provenance inferred: the unquoted-lesson ruling).
+function mm143Messages(convId) {
+  return [
+    userMsg(convId, Q_EXTRACT, ts(1)),
+    userMsg(convId, `${Q_SELF}, and I prefer intervalHours over cron for scheduled jobs`, ts(2)),
+    userMsg(
+      convId,
+      'keep the review UI as the gate for every assumption, synthetic data only',
+      ts(3),
+    ),
+    agentMsg(convId, `Understood. ${Q_AGENT}.`, ts(4)),
+  ];
+}
+const MM143_SECTIONS = {
+  extraction: [
+    {
+      lesson: 'User requires the build to be verified before a fix is claimed.',
+      kind: 'preference',
+      quote: Q_EXTRACT,
+      scope: 'collaboration',
+    },
+    {
+      lesson: 'User prefers migrations to run before schema changes.',
+      kind: 'preference',
+      quote: Q_AGENT, // agent-authored: the MM-143 defect shape
+      scope: 'collaboration',
+    },
+    {
+      lesson: 'User keeps scheduled jobs on intervalHours rather than cron.',
+      kind: 'preference',
+      scope: 'collaboration',
+      // no quote: kept per the unquoted-lesson ruling, provenance inferred
+    },
+  ],
+  personal: [],
+};
+
 // Model outputs.
 const BOTH_SECTIONS = {
   extraction: [
@@ -179,6 +225,7 @@ async function fakeFetch(url, opts) {
   }
   let content;
   if (fetchMode === 'garbage') content = 'not json at all, the model went off the rails';
+  else if (fetchMode === 'mm143') content = JSON.stringify(MM143_SECTIONS);
   else if (fetchMode === 'tolerance')
     content = JSON.stringify({ extraction: BOTH_SECTIONS.extraction, personal: 'not-an-array' });
   else content = JSON.stringify(BOTH_SECTIONS);
@@ -262,6 +309,11 @@ async function main() {
       .db(DB_NAME)
       .collection('messages')
       .insertMany(Object.values(CONV).flatMap((convId) => richMessages(convId)));
+    // MM-143: a distinct conversation whose only agent turn carries Q_AGENT.
+    await client
+      .db(DB_NAME)
+      .collection('messages')
+      .insertMany(mm143Messages(CONV.mm143));
   });
 
   test('both-on: combined fires (one call), both sections persist as rows', async () => {
@@ -543,6 +595,39 @@ async function main() {
         /malformed-section/.test(r.reason || ''),
     );
     ok(reason, `personal malformed-section reason visible: ${JSON.stringify(summary.reasons)}`);
+  });
+
+  test('MM-143: agent-authored extraction quote dropped with reason; user quote and unquoted lesson persist', async () => {
+    resetFetch();
+    fetchMode = 'mm143';
+    await resetPointers();
+    const { loop } = buildLoop({
+      tiers: { extractionModel: 'stub-model', combinedModel: 'stub-combined' },
+    });
+    const summary = await loop.runPass({ userId: USERS.mm143 });
+
+    const rows = await store.listRows(USERS.mm143, {});
+    const userQuoteRow = rows.find((r) => r.lesson === MM143_SECTIONS.extraction[0].lesson);
+    const agentQuoteRow = rows.find((r) => r.lesson === MM143_SECTIONS.extraction[1].lesson);
+    const unquotedRow = rows.find((r) => r.lesson === MM143_SECTIONS.extraction[2].lesson);
+    ok(userQuoteRow, 'user-authored quote persists (the gate does not over-reject)');
+    ok(!agentQuoteRow, 'agent-authored quote is NOT persisted (the MM-143 defect shape)');
+    ok(unquotedRow, 'unquoted extraction lesson persists (unquoted-lesson ruling)');
+    eq(unquotedRow.provenance.type, 'inferred', 'unquoted lesson stays provenance inferred');
+    eq(unquotedRow.attested, false, 'unquoted lesson is never attested');
+
+    const reason = summary.reasons.find(
+      (r) =>
+        r.conv === CONV.mm143 &&
+        r.pass === 'combined' &&
+        r.section === 'extraction' &&
+        r.reason === 'malformed:quote-not-in-user-turns',
+    );
+    ok(reason, `drop recorded with the reason code: ${JSON.stringify(summary.reasons)}`);
+    // Pointer discipline: a dropped proposal is a processed outcome, not a
+    // call failure; the conversation still advances.
+    const p = await adapter.getPointer(USERS.mm143, CONV.mm143);
+    ok(p instanceof Date, 'pointer advanced (the drop is a reason, not an error)');
   });
 
   test('teardown: drop mm_mm104_eval, assert the db list is unchanged', async () => {
