@@ -149,6 +149,10 @@ function buildModelLayer(mm, appConfig) {
           // tierModel() pattern: unset defaults to extractionModel, so a
           // deployment with a transport gets topic naming for free.
           topicModel: tierModel(tierCfg.topicModel),
+          // MM-145: the recurrence judge tier. Same tierModel() pattern:
+          // unset defaults to extractionModel. Without a transport every
+          // cluster degrades to not-confirmed (never a guess).
+          recurrenceModel: tierModel(tierCfg.recurrenceModel),
         },
       });
       // zero-LLM default is untouched: no transport => createModelLayer({})

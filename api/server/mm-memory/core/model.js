@@ -65,6 +65,10 @@ const TIER_KEYS = Object.freeze({
   // rule: no configured topicModel => disabled verdict => the pass falls back
   // to the old 'agent-improvement' bucket name (never a guess, never fatal).
   topic: 'topicModel',
+  // MM-145: the recurrence judge (audited auto-confirm of near-duplicate
+  // statements). Same degradation rule: no configured recurrenceModel =>
+  // disabled verdict => the cluster is NOT confirmed (never a guess).
+  recurrence: 'recurrenceModel',
 });
 
 function loadTierConfig() {
