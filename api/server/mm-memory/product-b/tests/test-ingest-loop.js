@@ -79,7 +79,16 @@ function convoDoc(userId, convId) {
   };
 }
 
+// MM-161e: the evidence gate verifies the quote against the transcript the
+// model was shown. The stub must return a quote that occurs VERBATIM in a
+// user turn of the conversation it is answering. This suite's user turns
+// carry NO conversation marker (unlike the filler pattern elsewhere), so
+// the stub picks the quote by the conversation's distinctive user text:
+// conv-a-rich's first user turn is the build-verification line; conv-b-rich's
+// first user turn is the container/deployment line. The quote returned is
+// that turn's text verbatim.
 const RICH_QUOTE = 'please always verify the build before you claim it is fixed';
+const B_QUOTE = 'the deployment runs inside the container, never on the host';
 function stubTransport() {
   // Records every call; returns one proposal carrying a verbatim quote.
   const calls = [];
@@ -87,6 +96,10 @@ function stubTransport() {
     calls,
     async call({ tier, model, input }) {
       calls.push({ tier, model, input });
+      // The shaped transcript carries the conversation's user lines; the
+      // quote must occur verbatim in one of them (MM-161e evidence gate).
+      const shaped = JSON.stringify(input);
+      const quote = shaped.includes('deployment runs inside the container') ? B_QUOTE : RICH_QUOTE;
       return {
         verdict: {
           verdict: 'ok',
@@ -94,7 +107,7 @@ function stubTransport() {
             {
               lesson: 'User requires the build to be verified before a fix is claimed.',
               kind: 'preference',
-              quote: RICH_QUOTE,
+              quote,
               scope: 'collaboration',
             },
           ],
@@ -178,6 +191,9 @@ function stubTransport() {
     assert.strictEqual(row.provenance.type, 'inferred');
     assert.strictEqual(row.quote, RICH_QUOTE, 'verbatim quote carried through');
     assert.strictEqual(row.conv, 'conv-a-rich');
+    // MM-161e: user B's row carries B's verbatim quote.
+    const rowsB = await store.listRows(USER_B, {});
+    assert.strictEqual(rowsB[0].quote, B_QUOTE, 'user B verbatim quote carried through');
     // contract has no verification_status field on ledger rows: the
     // assumption lifecycle + attested=false IS the unverified state.
     assert.strictEqual(row.verification_status, undefined);

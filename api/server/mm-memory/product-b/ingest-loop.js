@@ -79,6 +79,12 @@ const hygiene = require('./hygiene.js');
 // MM-104: the combined extraction+personal call (MM-103 design).
 const { buildCombinedMessages, combinedPromptHash } = require('./combined-prompt.js');
 const { _userQuoteOk } = require('./ingest-passes.js');
+// MM-161e: the EVIDENCE GATES port (design §2.5/§4.5). The original memory
+// MCP verifies every extracted lesson before it becomes a row (verbatim
+// quote containment, log-shape, work-graph-self, subject_free). The gate
+// runs over flattened extraction proposals BEFORE proposalToRow/persistRow;
+// drops are recorded as reasons in the run summary (cost-meter honesty).
+const { verifyExtractionEvidence } = require('./evidence-gate.js');
 // MM-140 Layer 1: the ingest-time similarity gate reuses the Layer-2
 // similarity math (republish.js) — one tokenizer, one metric, no duplicate.
 const {
@@ -1382,7 +1388,21 @@ function createIngestionLoop({
                 continue;
               }
               let allOk = true;
-              for (const pr of batch.proposals || []) {
+              // MM-161e: EVIDENCE GATE before proposalToRow/persistRow. The
+              // batch's turns are the transcript the model was shown; a
+              // quoted proposal must verify against it (any-turn mode: the
+              // port's extraction prompt asks for "exact words from a U or
+              // A line", the original's makeQuoteCheck semantics). Drops
+              // land in summary.reasons with the same pattern as the MM-149
+              // gate reasons above.
+              const evidence = verifyExtractionEvidence({
+                proposals: batch.proposals || [],
+                turns: batch.turns,
+              });
+              for (const { proposal: pr, reason } of evidence.dropped) {
+                summary.reasons.push({ userId: uid, conv: batchCid, reason });
+              }
+              for (const { proposal: pr } of evidence.kept) {
                 // MM-120: the standalone extraction pass produces 'world'.
                 const row = proposalToRow(pr, batch, 'world');
                 if (!row) continue;
@@ -1554,42 +1574,38 @@ function createIngestionLoop({
                 reason,
               });
             }
-            for (const rawP of (verdict.sections.extraction &&
-              verdict.sections.extraction.proposals) ||
-              []) {
+            // MM-161e: EVIDENCE GATE over the whole extraction section BEFORE
+            // proposalToRow/persistRow (design §4.5). This REPLACES the MM-143
+            // per-item user-turn quote gate (reconciled, not double-gated):
+            // the new gate is a superset — the same normalized verbatim
+            // containment (user mode here: the combined path keeps the MM-143
+            // speaker-role ruling, row 27fd194c068b: a quote must be proven
+            // by a USER turn, an agent turn echoing web content must not
+            // launder text in), plus the log-shape, self-referential and
+            // subject_free rules. The MM-143 UNQUOTED-LESSON RULING stands:
+            // proposals WITHOUT a quote are kept (provenance 'inferred',
+            // attested=false via proposalToRow, never attested at ingestion).
+            // Drops are recorded as reasons (cost-meter honesty) with the
+            // section stamp, mirroring the personal section's gate reasons.
+            const evidence = verifyExtractionEvidence({
+              proposals: (verdict.sections.extraction &&
+                verdict.sections.extraction.proposals) ||
+                [],
+              turns: cleanedTurns,
+              quoteMode: 'user',
+            });
+            for (const { proposal: rawP, reason } of evidence.dropped) {
+              summary.reasons.push({
+                userId: uid,
+                conv: cid,
+                pass: 'combined',
+                section: 'extraction',
+                reason,
+              });
+            }
+            for (const { proposal: rawP } of evidence.kept) {
               // MM-146: lift the item's top-level subject into entity_hint so
               // proposalToRow applies the stable-slug rule end to end.
-              // MM-143: SPEAKER-ROLE QUOTE GATE. An extraction proposal that
-              // carries a quote must have it verbatim in a USER turn (the same
-              // userQuoteOk gate the personal section and the agent-improvement
-              // pass apply; row 27fd194c068b was an agent-authored quote filed
-              // as a user lesson through this ungated path). Option (a) from
-              // the card: reuse userQuoteOk for consistency with the personal
-              // path, NOT the stricter "absent from any agent turn" variant:
-              // userQuoteOk's positive check (appears in a user turn) already
-              // rejects an agent-only quote, and consistency beats a second
-              // semantic here. A too-short/too-long quote fails the same gate
-              // (15-200 chars) as everywhere else. The gate runs BEFORE
-              // proposalToRow/persistRow so a bad-quote proposal never lands,
-              // and the drop is recorded as a reason (cost-meter honesty),
-              // mirroring personalSectionProposals. UNQUOTED-LESSON RULING:
-              // extraction proposals WITHOUT a quote are kept (the personal
-              // path's quote requirement is not imported): they stay
-              // provenance 'inferred' and attested=false via proposalToRow and
-              // are never attested at ingestion, the same standing as every
-              // other inferred row.
-              if (rawP && typeof rawP === 'object' && String(rawP.quote || '').trim()) {
-                if (!_userQuoteOk(String(rawP.quote), cleanedTurns)) {
-                  summary.reasons.push({
-                    userId: uid,
-                    conv: cid,
-                    pass: 'combined',
-                    section: 'extraction',
-                    reason: 'malformed:quote-not-in-user-turns',
-                  });
-                  continue;
-                }
-              }
               const p = normalizeExtractionHint(rawP);
               const row = proposalToRow(p, batchRef, 'world');
               if (!row) continue;

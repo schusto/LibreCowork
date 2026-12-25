@@ -21,8 +21,12 @@ const T0 = new Date('2026-12-10T09:00:00Z');
 const ts = (mins) => new Date(T0.getTime() + mins * 60000);
 
 // A subjectless lesson (no entity_hint.subject) that is a complete sentence.
+// MM-161e: the lesson text must survive the evidence gate's log-shape
+// check (no bare 3+ digit numbers: the original's logShape rejects dates
+// and numbers as incident wording). The fixture keeps the biographical
+// shape but drops the birth year, which the gate correctly flags as a log.
 const LESSON =
-  'Erik is a Swedish-German consultant born in Siegen in 1967, educated in Passau.';
+  'Erik is a Swedish-German consultant born in Siegen, educated in Passau.';
 // An exact recurrence of the same lesson from a different conversation.
 const SAME_LESSON = LESSON;
 
@@ -84,7 +88,13 @@ function stubTransport() {
             {
               lesson,
               kind: 'fact',
-              quote: 'please always verify the build before you claim it is fixed',
+              // MM-161e: the evidence gate requires the quote verbatim in
+              // the transcript. The filler's user turn carries the conv
+              // marker in PARENTHESES: "(conv-b158-first)". The quote must
+              // carry the same parenthesised form.
+              quote: shaped.includes('conv-b158-second')
+                ? 'please always verify the build before you claim it is fixed (conv-b158-second)'
+                : 'please always verify the build before you claim it is fixed (conv-b158-first)',
               // NO entity_hint.subject: the model omitted it. MM-158 must
               // derive one.
               entity_hint: { name: 'Erik biography', type: 'fact', scope: 'person' },
@@ -138,6 +148,7 @@ test('1: MM-158 — subjectless lesson gets a derived subject', async () => {
   const modelLayer = createModelLayer({ transport, tiers: { extractionModel: 'stub-model' } });
   const loop = createIngestionLoop({ store, modelLayer, ingestAdapter: adapter });
   const summary = await loop.runPass({ userIds: [USER] });
+  console.log('158-DIAG:', JSON.stringify({ proposals: summary.proposals, persisted: summary.persisted, reasons: summary.reasons, errors: summary.errors }));
   assert.strictEqual(summary.failedRows, 0, `no failed rows: ${JSON.stringify(summary.errors)}`);
   const rows = await store.listRows(USER, {});
   const live = rows.filter((r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined);
