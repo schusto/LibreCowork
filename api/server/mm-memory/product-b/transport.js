@@ -60,6 +60,81 @@ function mm149LooksTruncated(text) {
   return !/[.!?…\u2026"\u201d)\]]$/.test(t);
 }
 
+// ── MM-161: the entity-shaped extraction item ─────────────────────────────
+// The original memory MCP's extraction output is a JSON array of NAMED
+// ENTITIES: {name, type, slug, applies_when, keywords, retrospective:[{
+// lesson, quote}]}. Design doc §6.1 ruling: EXTEND the transport to the
+// entity shape (parity is the default), do not adapt the output. An entity
+// flattens to ONE proposal per retrospective lesson, each carrying the
+// entity as entity_hint so proposalToRow can derive the slug from the
+// entity NAME (MM-161c) instead of the lesson text. The old flat
+// {lesson,...} shape is unchanged (additive, MM-98 discipline).
+function mm161IsEntityCandidate(p) {
+  return (
+    p &&
+    typeof p === 'object' &&
+    !Array.isArray(p) &&
+    (Array.isArray(p.retrospective) ||
+      (typeof p.name === 'string' && p.retrospective !== undefined))
+  );
+}
+
+function mm161SplitEntities(raw) {
+  const items = [];
+  const reasons = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (!mm161IsEntityCandidate(item)) {
+      items.push(item);
+      continue;
+    }
+    const before = items.length;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const hint = {};
+    if (name) hint.name = name;
+    if (typeof item.type === 'string' && item.type.trim()) hint.type = item.type.trim();
+    if (typeof item.slug === 'string' && item.slug.trim()) hint.slug = item.slug.trim();
+    if (typeof item.applies_when === 'string' && item.applies_when.trim())
+      hint.applies_when = item.applies_when.trim();
+    if (Array.isArray(item.keywords)) {
+      const kw = item.keywords.filter((k) => typeof k === 'string' && k.trim());
+      if (kw.length) hint.keywords = kw;
+    }
+    const retros = Array.isArray(item.retrospective) ? item.retrospective : [];
+    for (const r of retros) {
+      if (!r || typeof r !== 'object') continue;
+      const lesson = typeof r.lesson === 'string' ? r.lesson.trim() : '';
+      if (!lesson) continue;
+      const proposal = { lesson, verification_status: 'unverified' };
+      if (typeof r.quote === 'string' && r.quote.trim()) proposal.quote = r.quote.trim();
+      if (name || hint.type) proposal.entity_hint = Object.assign({}, hint);
+      items.push(proposal);
+    }
+    if (items.length === before) {
+      reasons.push('malformed:entity-item (no usable retrospective lessons)');
+    }
+  }
+  return { items, reasons };
+}
+
+// MM-161 §6.5: the original appends "/no_think" to the system prompt and
+// sends enable_thinking:false. Without it Qwen3 burns the token budget on
+// hidden reasoning (2026-11-17 measurement: 20/20 extractions silently
+// learned nothing). The marker is appended at the WIRE level and is
+// idempotent, so prebuilt-message paths (combined, link, topic) are covered
+// too; a message that already ends with /no_think is not doubled. The topic
+// tier has no system message: the marker rides on the last message.
+function mm161MarkNoThink(messages) {
+  const marked = Array.isArray(messages) ? messages.map((m) => ({ ...m })) : messages;
+  if (!Array.isArray(marked) || !marked.length) return marked;
+  let idx = marked.findIndex((m) => m && m.role === 'system');
+  if (idx === -1) idx = marked.length - 1;
+  const last = marked[idx];
+  const content = String((last && last.content) || '');
+  if (/\/no_think\s*$/.test(content)) return marked;
+  marked[idx] = { ...last, content: `${content}\n/no_think` };
+  return marked;
+}
+
 function createExtractionTransport(opts = {}) {
   const baseUrl = String(opts.baseUrl || '').replace(/\/+$/, '');
   const apiKey = opts.apiKey || '';
@@ -76,12 +151,29 @@ function createExtractionTransport(opts = {}) {
 
   // Tolerate code fences and surrounding prose: take the first balanced-ish
   // { ... } span and parse it. Garbage in -> null -> disabled verdict.
+  // MM-161: the original's extraction output is a BARE JSON ARRAY of entity
+  // items (work-graph-prompt.md); when '[' leads the output, try the array
+  // span first, then fall back to the object span.
   function extractJson(text) {
-    const start = text.indexOf('{');
-    const end = text.lastIndexOf('}');
+    const t = String(text == null ? '' : text);
+    const arrStart = t.indexOf('[');
+    const objStart = t.indexOf('{');
+    if (arrStart !== -1 && (objStart === -1 || arrStart < objStart)) {
+      const arrEnd = t.lastIndexOf(']');
+      if (arrEnd > arrStart) {
+        try {
+          const v = JSON.parse(t.slice(arrStart, arrEnd + 1));
+          if (Array.isArray(v)) return v;
+        } catch (_) {
+          /* fall through to the object span */
+        }
+      }
+    }
+    const start = t.indexOf('{');
+    const end = t.lastIndexOf('}');
     if (start === -1 || end <= start) return null;
     try {
-      return JSON.parse(text.slice(start, end + 1));
+      return JSON.parse(t.slice(start, end + 1));
     } catch (_) {
       return null;
     }
@@ -120,6 +212,10 @@ function createExtractionTransport(opts = {}) {
         // combined envelope's extraction items now carry an optional subject
         // (same field, same additive rule as the personal section's).
         if (typeof p.subject === 'string') out.subject = p.subject;
+        // MM-161: entity_hint passes through additively (flattened entity
+        // items carry name/type/slug/applies_when/keywords). The old flat
+        // shape never carries it, so existing behavior is unchanged.
+        if (p.entity_hint && typeof p.entity_hint === 'object') out.entity_hint = p.entity_hint;
         return out;
       });
   }
@@ -135,16 +231,23 @@ function createExtractionTransport(opts = {}) {
     if (!Array.isArray(raw)) {
       return { proposals: [], reason: 'malformed-section (missing or not an array)' };
     }
-    const proposals = normalizeItems(raw);
+    // MM-161: entity-shaped items flatten to one proposal per retrospective
+    // lesson BEFORE normalization (the combined extraction section may carry
+    // the original's entity output shape).
+    const norm = mm161SplitEntities(raw);
+    const proposals = normalizeItems(norm.items);
     if (proposals.length === 0 && raw.length > 0) {
-      return { proposals: [], reason: 'malformed-section (no usable items)' };
+      return {
+        proposals: [],
+        reason: norm.reasons.length ? norm.reasons[0] : 'malformed-section (no usable items)',
+      };
     }
     const out = { proposals };
     // MM-149: gate reasons must SURFACE (same honesty discipline as the
     // personal section's malformed:* reasons in ingest-loop.js). A section
     // that lost items to the truncation gate carries a per-item reason;
     // the section itself is never wholly lost because of one bad item (D5).
-    const dropped = raw.filter(
+    const dropped = norm.items.filter(
       (p) =>
         p &&
         typeof p === 'object' &&
@@ -155,6 +258,7 @@ function createExtractionTransport(opts = {}) {
         ),
     ).length;
     if (dropped > 0) out.reasons = [`malformed:incomplete-sentence x${dropped}`];
+    if (norm.reasons.length) out.reasons = (out.reasons || []).concat(norm.reasons);
     return out;
   }
 
@@ -180,6 +284,14 @@ function createExtractionTransport(opts = {}) {
         { role: 'system', content: system },
         { role: 'user', content: String(req.input == null ? '' : req.input) },
       ];
+    } else if (req.tier === 'personal') {
+      // MM-161: the personal tier carries its OWN complete prompt (the
+      // store text + PERSONAL_OUTPUT_SHAPE, assembled by the personal pass
+      // into req.input). Wrapping it in the method-lesson extraction
+      // SYSTEM_PROMPT would demand the entity/bare-array shape the personal
+      // path cannot parse (MM-100's contract). No system prompt: the input
+      // IS the prompt. The proposals envelope below parses its reply.
+      messages = [{ role: 'user', content: String(req.input == null ? '' : req.input) }];
     } else if (req.tier === 'topic') {
       // MM-142: the topic tier answers with ONE LINE of text, not a proposals
       // JSON envelope. The extraction system prompt (buildMessages) would wrap
@@ -191,6 +303,10 @@ function createExtractionTransport(opts = {}) {
       messages = buildMessages(req.input);
     }
 
+    // MM-161 §6.5: the thinking-off marker + structured switch ride on EVERY
+    // tier at the wire level (idempotent; see mm161MarkNoThink).
+    messages = mm161MarkNoThink(messages);
+
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     const headers = { 'content-type': 'application/json' };
@@ -201,7 +317,7 @@ function createExtractionTransport(opts = {}) {
       res = await fetchImpl(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ model, messages, stream: false }),
+        body: JSON.stringify({ model, messages, stream: false, enable_thinking: false }),
         signal: controller ? controller.signal : undefined,
       });
     } catch (e) {
@@ -288,6 +404,32 @@ function createExtractionTransport(opts = {}) {
       };
     }
 
+    // ── MM-161 ENTITY PATH: a bare JSON array of entity items (the original
+    // work-graph output shape), or a single entity object. Each entity
+    // flattens to one proposal per retrospective lesson carrying entity_hint.
+    if (
+      Array.isArray(parsed) ||
+      (parsed && typeof parsed === 'object' && Array.isArray(parsed.retrospective))
+    ) {
+      const entities = Array.isArray(parsed) ? parsed : [parsed];
+      const norm = mm161SplitEntities(entities);
+      const proposals = normalizeItems(norm.items);
+      const reasons = norm.reasons.slice();
+      const dropped = norm.items.filter(
+        (p) =>
+          p &&
+          typeof p === 'object' &&
+          ((typeof p.lesson === 'string' && p.lesson.trim()) ||
+            (typeof p.statement === 'string' && p.statement.trim())) &&
+          mm149LooksTruncated(
+            typeof p.lesson === 'string' && p.lesson.trim() ? p.lesson : p.statement,
+          ),
+      ).length;
+      if (dropped > 0) reasons.push(`malformed:incomplete-sentence x${dropped}`);
+      if (reasons.length) return { verdict: { verdict: 'ok', proposals, reasons }, usage };
+      return { verdict: { verdict: 'ok', proposals }, usage };
+    }
+
     // ── OLD PATH (unchanged, byte-identical): `proposals` envelope ─────────
     if (!parsed || !Array.isArray(parsed.proposals)) {
       return disabled('unparseable model output (no proposals JSON)');
@@ -298,11 +440,14 @@ function createExtractionTransport(opts = {}) {
     // (PERSONAL_OUTPUT_SHAPE) emits { statement, ... } with no lesson. The
     // filter accepts either; statement/subject pass through ADDITIVELY when
     // present, so the extraction pass (which ignores them) is unchanged.
-    const proposals = normalizeItems(parsed.proposals);
+    // MM-161: proposals may MIX flat items and entity-shaped items; the
+    // entity items flatten first (additive: a pure-flat array is unchanged).
+    const norm = mm161SplitEntities(parsed.proposals);
+    const proposals = normalizeItems(norm.items);
 
     // MM-149: surface gate drops on the old path too (additive verdict
     // field; the consumer records the reason, the transport stays silent).
-    const dropped = parsed.proposals.filter(
+    const dropped = norm.items.filter(
       (p) =>
         p &&
         typeof p === 'object' &&
@@ -312,14 +457,16 @@ function createExtractionTransport(opts = {}) {
           typeof p.lesson === 'string' && p.lesson.trim() ? p.lesson : p.statement,
         ),
     ).length;
-    if (dropped > 0) {
+    if (dropped > 0 || norm.reasons.length) {
+      const reasons = norm.reasons.slice();
+      if (dropped > 0) reasons.push(`malformed:incomplete-sentence x${dropped}`);
       return {
         verdict: {
           verdict: 'ok',
           proposals,
           // MM-149: additive honesty field — WHY items disappeared. The
           // consumer (ingest-loop) records it in the run summary.
-          reasons: [`malformed:incomplete-sentence x${dropped}`],
+          reasons,
         },
         usage,
       };
@@ -336,4 +483,7 @@ module.exports = {
   LINK_JUDGE_FALLBACK_SYSTEM_PROMPT,
   // MM-149: exported for tests; the transport itself only uses it internally.
   mm149LooksTruncated,
+  // MM-161: exported for tests; the transport itself only uses them internally.
+  mm161SplitEntities,
+  mm161MarkNoThink,
 };

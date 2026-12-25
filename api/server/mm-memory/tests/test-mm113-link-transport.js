@@ -71,7 +71,12 @@ const JUDGE_PROMPT =
 const PAIR_INPUT =
   'PAGE A\nName: alpha-page\n- quokka review workflow\n\nPAGE B\nName: beta-page\n- quokka review workflow\n\nPROPOSED REASON: shared rare tokens: quokka review';
 const JUDGE_CONTENT = '{"follow": true, "why": "shared review workflow between the two pages"}';
-const EXTRACTION_CONTENT = '{"proposals":[{"lesson":"x","kind":"fact","quote":"y"}]}';
+// MM-161: the fixture lessons must be COMPLETE sentences. The MM-149
+// truncation gate (ends on a lowercase letter, no terminal punctuation)
+// drops "x" and "y" shaped text; this test locks the envelope path, not the
+// gate (the gate has its own suite, test-mm149).
+const EXTRACTION_CONTENT =
+  '{"proposals":[{"lesson":"The deploy freeze starts on Friday.","kind":"fact","quote":"the deploy freeze starts Friday."}]}';
 
 // Stubbed fetch: captures the parsed request body, returns a canned
 // OpenAI-shaped chat-completions response.
@@ -161,10 +166,12 @@ async function main() {
     await t.call({ tier: 'link', model: 'mm113-stub-model', input: PAIR_INPUT });
     const body = fetchImpl.captured().body;
     const [sys, user] = body.messages;
+    // MM-161 §6.5: the transport appends the /no_think marker at the wire
+    // level (idempotent). The judge instruction itself is unchanged.
     eq(
       sys.content,
-      transportMod.LINK_JUDGE_FALLBACK_SYSTEM_PROMPT,
-      'link-tier system must be the built-in judge fallback',
+      `${transportMod.LINK_JUDGE_FALLBACK_SYSTEM_PROMPT}\n/no_think`,
+      'link-tier system must be the built-in judge fallback (+ MM-161 /no_think marker)',
     );
     ok(
       sys.content !== SYSTEM_PROMPT && !sys.content.includes('conversation transcript'),
@@ -238,7 +245,13 @@ async function main() {
     });
     const body = fetchImpl.captured().body;
     const [sys, user] = body.messages;
-    eq(sys.content, SYSTEM_PROMPT, 'extraction-tier system must stay the SYSTEM_PROMPT');
+    // MM-161 §6.5: the /no_think marker is appended at the wire level; the
+    // prompt text itself must stay byte-identical.
+    eq(
+      sys.content,
+      `${SYSTEM_PROMPT}\n/no_think`,
+      'extraction-tier system must stay the SYSTEM_PROMPT (+ MM-161 /no_think marker)',
+    );
     ok(
       user.content.startsWith('Transcript:'),
       'extraction-tier user message must keep the Transcript: prefix',
@@ -247,7 +260,14 @@ async function main() {
     ok(Array.isArray(res.verdict.proposals), 'extraction verdict carries proposals');
     eq(
       res.verdict.proposals,
-      [{ lesson: 'x', verification_status: 'unverified', quote: 'y', kind: 'fact' }],
+      [
+        {
+          lesson: 'The deploy freeze starts on Friday.',
+          verification_status: 'unverified',
+          quote: 'the deploy freeze starts Friday.',
+          kind: 'fact',
+        },
+      ],
       'proposals must be the normalized array (MM-98 shape)',
     );
     ok(res.verdict.text === undefined, 'the extraction path must NOT grow a text field');
@@ -267,7 +287,17 @@ async function main() {
       messages: prebuilt,
     });
     const body = fetchImpl.captured().body;
-    eq(body.messages, prebuilt, 'prebuilt messages must be sent verbatim, no wrapping');
+    // MM-161 §6.5: prebuilt messages are sent verbatim EXCEPT the idempotent
+    // /no_think marker the transport appends to the system message at the
+    // wire level. No wrapping, no reordering, no content change beyond it.
+    eq(
+      body.messages,
+      [
+        { role: 'system', content: `${prebuilt[0].content}\n/no_think` },
+        prebuilt[1],
+      ],
+      'prebuilt messages must be sent verbatim (+ MM-161 /no_think marker on the system message)',
+    );
   });
 
   test('teardown: assert the db list is unchanged', async () => {
