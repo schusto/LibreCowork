@@ -41,7 +41,7 @@ const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const MM_DIR = path.resolve(PRODUCT_B_DIR, '..');
 const { createIngestAdapter, resolveDriverPath } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
 const { createModelLayer } = require(path.join(MM_DIR, 'core', 'model.js'));
-const { proposalToRow, slugify, normalizeExtractionHint } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
+const { proposalToRow, slugify, slugify60, normalizeExtractionHint } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
 const { COMBINED_ENVELOPE_SPEC } = require(path.join(PRODUCT_B_DIR, 'combined-prompt.js'));
 
 const DB_NAME = 'mm_b146_eval'; // isolated test db, never anything else
@@ -265,12 +265,28 @@ let client, evalDb, adapter, dbsBefore = [];
       'world',
     );
     assert.ok(row, 'row produced (never throws)');
-    assert.strictEqual(row.entity.subject, undefined, 'no subject fabricated');
-    // The pre-MM-146 hash-slug bucket: slug base + rowId hash suffix.
+    // MM-161c: this fixture carries NO entity_hint.name and NO subject, so it
+    // is a FALLBACK row. The MM-158 derivation may set entity.subject from
+    // the lesson (pre-existing contract, unchanged by MM-161c); what MM-161c
+    // guarantees is that the slug never derives from the LESSON TEXT with a
+    // batch hash when an honest identity (derived subject) exists.
+    // MM-161c fallback-row contract: when an honest identity exists (the
+    // MM-158 derived subject, here the lesson's first clause), the slug is
+    // its slugified form with NO batch/lesson hash. The hash suffix survives
+    // ONLY when nothing honest exists.
     ok(
-      row.entity.slug !== slugify(EXTRACTION_WITHOUT_SUBJECT.lesson).slice(0, 60),
-      `subjectless rows keep the hash-slug bucket, got ${row.entity.slug}`,
+      !/-[a-f0-9]{6}$/.test(row.entity.slug) || !row.entity.subject,
+      `a hash-suffixed slug means NO honest identity existed, got slug=${row.entity.slug} subject=${row.entity.subject}`,
     );
+    if (row.entity.subject) {
+      // MM-161c: the stable-slug path uses the 60-char slugify (the contract
+      // limit), not the legacy 40-char one.
+      const subjectSlug = slugify60(row.entity.subject);
+      ok(
+        row.entity.slug === subjectSlug,
+        `fallback slug is the subject's slugified form, got ${row.entity.slug} vs ${subjectSlug}`,
+      );
+    }
   });
 
   // ── 5. LABELLED_SUBJECTS guard ─────────────────────────────────────────────
@@ -289,14 +305,27 @@ let client, evalDb, adapter, dbsBefore = [];
         'world',
       );
       assert.ok(row, 'row produced');
-      assert.strictEqual(
+      // MM-161c: the LABELLED_SUBJECTS guard is UNTOUCHED — a label never
+      // becomes entity.subject. The row carries hint.name 'agent-improvement',
+      // so the slug derives from the ENTITY NAME (stable, no hash): the
+      // MM-142 bucket behavior the guard protects is preserved through the
+      // name slug, not the hash bucket.
+      // MM-146 guard: the LABEL itself never lands on entity.subject.
+      // (MM-158 may derive a subject from the lesson afterwards — that is
+      // the pre-existing derivation contract, not label corruption.)
+      assert.notStrictEqual(
         row.entity.subject,
-        undefined,
-        `subject '${label}' must NOT land on entity.subject (labelled subjects are not page subjects)`,
+        label,
+        `the label '${label}' must NOT land on entity.subject verbatim`,
+      );
+      assert.notStrictEqual(
+        row.entity.subject && row.entity.subject.toLowerCase(),
+        label.toLowerCase(),
+        `the label '${label}' must NOT land on entity.subject (any case)`,
       );
       ok(
-        row.entity.slug.startsWith('agent-improvement-'),
-        `subject '${label}' keeps the hash-slug bucket, got ${row.entity.slug}`,
+        row.entity.slug.startsWith('agent-improvement'),
+        `subject '${label}' keeps the agent-improvement identity, got ${row.entity.slug}`,
       );
       ok(
         !row.entity.slug.endsWith(slugify(label)),
@@ -336,7 +365,16 @@ let client, evalDb, adapter, dbsBefore = [];
     const bare = { lesson: EXTRACTION_WITHOUT_SUBJECT.lesson, kind: 'fact', quote: EXTRACTION_WITHOUT_SUBJECT.quote };
     const bareRow = proposalToRow(normalizeExtractionHint(bare), batch, 'world');
     assert.ok(bareRow, 'bare item still produces a row');
-    assert.strictEqual(bareRow.entity.subject, undefined, 'no subject fabricated');
+    // MM-161c: a bare item is a FALLBACK row. The MM-158 derivation may set
+    // entity.subject from the lesson (pre-existing contract). The MM-161c
+    // guarantee: the slug never carries the lesson text with a batch hash
+    // when an honest identity exists.
+    // MM-161c fallback-row contract (same as 4b): honest identity -> stable
+    // subject slug, no batch/lesson hash.
+    ok(
+      !/-[a-f0-9]{6}$/.test(bareRow.entity.slug) || !bareRow.entity.subject,
+      `a hash-suffixed slug means NO honest identity existed, got slug=${bareRow.entity.slug} subject=${bareRow.entity.subject}`,
+    );
 
     // (b) an existing entity_hint.subject wins: the lift never overwrites.
     const withHint = {
@@ -351,7 +389,17 @@ let client, evalDb, adapter, dbsBefore = [];
     const labelled = { lesson: 'When the agent runs tool output, wait for a summary before continuing.', subject: 'concrete' };
     const labelledRow = proposalToRow(normalizeExtractionHint(labelled), batch, 'world');
     assert.ok(labelledRow, 'row produced');
-    assert.strictEqual(labelledRow.entity.subject, undefined, "a labelled subject never lands on entity.subject");
+    // MM-146 guard: the LABEL itself never lands on entity.subject (MM-158
+    // may derive one from the lesson afterwards — pre-existing contract).
+    assert.notStrictEqual(
+      labelledRow.entity.subject && labelledRow.entity.subject.toLowerCase(),
+      'concrete',
+      'a labelled subject never lands on entity.subject as the label',
+    );
+    ok(
+      !labelledRow.entity.slug.endsWith(slugify('concrete')),
+      `a labelled subject never slugifies to the label, got ${labelledRow.entity.slug}`,
+    );
   });
 
   // ── teardown ───────────────────────────────────────────────────────────────

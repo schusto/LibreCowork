@@ -69,6 +69,8 @@ function mm149LooksTruncated(text) {
 // entity as entity_hint so proposalToRow can derive the slug from the
 // entity NAME (MM-161c) instead of the lesson text. The old flat
 // {lesson,...} shape is unchanged (additive, MM-98 discipline).
+const SCOPES = new Set(['collaboration', 'person', 'context']);
+
 function mm161IsEntityCandidate(p) {
   return (
     p &&
@@ -99,6 +101,12 @@ function mm161SplitEntities(raw) {
       const kw = item.keywords.filter((k) => typeof k === 'string' && k.trim());
       if (kw.length) hint.keywords = kw;
     }
+    // The original's entity shape carries no scope; the port's contract
+    // (entity_hint.scope, required by mapProposal) does. Method lessons are
+    // collaboration-scope by domain (the extraction pass produces 'world'
+    // rows with collaboration scope everywhere else in the port).
+    if (typeof item.scope === 'string' && SCOPES.has(item.scope)) hint.scope = item.scope;
+    else hint.scope = 'collaboration';
     const retros = Array.isArray(item.retrospective) ? item.retrospective : [];
     for (const r of retros) {
       if (!r || typeof r !== 'object') continue;

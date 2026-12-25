@@ -108,6 +108,22 @@ function slugify(text) {
   return s || 'lesson';
 }
 
+// MM-161c: the ORIGINAL's slugify (standalone-memory/core/wiki-format.js):
+// 60-char cap, the contract v1 slug pattern's own limit
+// (^[a-z0-9][a-z0-9-]{0,59}$). The port's 40-char slugify truncated the
+// model's exact-slug reuse ('verify-runtime-structures-before-patching', 42
+// chars -> 40), breaking entity identity. The stable-slug path (entity slug,
+// subject slug) uses this; the legacy 40-char slugify stays for the
+// name-fallback base and back-compat of existing callers/tests.
+function slugify60(text) {
+  const s = String(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return s || 'lesson';
+}
+
 // MM-158: derive a subject from a lesson when the model omits one.
 // Conservative: only complete sentences (terminal punctuation) >= 40 chars.
 // The subject is the first clause (split on sentence boundary or comma),
@@ -382,8 +398,28 @@ function proposalToRow(proposal, batch, domain) {
     const derived = deriveSubjectFromLesson(lesson);
     if (derived) realSubject = derived;
   }
-  const stableSlug = realSubject ? slugify(realSubject) : null;
-  const slugBase = stableSlug || slugify(hint.name || lesson);
+  // MM-161c: ENTITY-NAME-BASED SLUG DERIVATION (design §4.3). The original
+  // memory MCP's identity chain is entity name -> slugify(name) -> slug ->
+  // page; the port derived the slug from the LESSON TEXT, so every distinct
+  // lesson minted its own slug (11k one-fact pages vs the original's 302
+  // named-entity pages). The slug now comes from the NAMED ENTITY when one
+  // exists (hint.name: the transport's flattened entity items and the
+  // original's extractor both carry it), then the person subject, then the
+  // MM-158 derived subject as a fallback. The hash suffix survives ONLY for
+  // entity-less, subject-less fallback rows (the MM-140 gate rule: those
+  // rows never fuzzy-match). The model's own slug (hint.slug, the original's
+  // exact-slug reuse rule) wins when present: reuse-existing-entity means
+  // the page identity is the slug the extractor copied from the existing
+  // entity list.
+  const entitySlugRaw =
+    typeof hint.slug === 'string' && hint.slug.trim() ? hint.slug.trim() : '';
+  const entityName = typeof hint.name === 'string' && hint.name.trim() ? hint.name.trim() : '';
+  const stableSlug =
+    (entitySlugRaw && slugify60(entitySlugRaw)) ||
+    (entityName && slugify60(entityName)) ||
+    (realSubject && slugify60(realSubject)) ||
+    null;
+  const slugBase = stableSlug || slugify(lesson);
   // MM-159: EXACT-RECURRENCE SLUG STABILITY. When a row's lesson text is
   // IDENTICAL to an existing live row (exact recurrence), the new row should
   // land on the SAME slug as the existing row, not a new hash-slug fragment.
@@ -402,12 +438,24 @@ function proposalToRow(proposal, batch, domain) {
   const rowForRecurrence = { lesson, slug };
   const entity = {
     name,
+    // MM-161c: the entity's own type (hint.type, the original's
+    // task-type/tool/project/user) wins; the legacy kind mapping is the
+    // fallback for flat proposals.
     type:
-      KIND_TO_ENTITY_TYPE[proposal.kind] || (typeof hint.type === 'string' ? hint.type : 'fact'),
+      (typeof hint.type === 'string' && hint.type.trim()) ||
+      KIND_TO_ENTITY_TYPE[proposal.kind] ||
+      'fact',
     slug,
     scope: SCOPES.has(scopeRaw) ? scopeRaw : 'collaboration',
   };
   if (realSubject) entity.subject = realSubject;
+  // MM-161c: the entity's applies_when and keywords ride on the row (contract
+  // v1 $defs.entity allows both), so the page projection and the merge layer
+  // (MM-161d) can reuse the entity's identity without re-extracting it.
+  if (typeof hint.applies_when === 'string' && hint.applies_when.trim())
+    entity.applies_when = hint.applies_when.trim();
+  if (Array.isArray(hint.keywords) && hint.keywords.length)
+    entity.keywords = hint.keywords.filter((k) => typeof k === 'string' && k.trim());
 
   const row = {
     id: rowId(convId, lesson),
@@ -2128,6 +2176,7 @@ module.exports = {
   normalizeExtractionHint,
   rowId,
   slugify,
+  slugify60, // MM-161c: the original's 60-char slugify (contract limit)
   // MM-141: the shared subject key (core/subject-key.js), re-exported so
   // existing callers/tests keep one import path.
   mm140SubjectKey,

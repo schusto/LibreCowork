@@ -156,10 +156,15 @@ test('2: MM-158 — derived subject produces a stable slug (no hash suffix)', as
   // 6-char hex tail. Check the slug does NOT end with a hash pattern.
   const slug = row.entity.slug;
   assert.ok(slug.length > 0, `row has a slug: ${slug}`);
-  // The derived subject should produce a slug that starts with the subject's
-  // slugified form, not the lesson's slugified form.
-  const subjectSlug = row.entity.subject.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
-  assert.ok(slug.startsWith(subjectSlug.slice(0, 20)), `slug derives from subject, not lesson: ${slug} vs ${subjectSlug}`);
+  // MM-161c: the slug derives from the ENTITY NAME when one exists (the
+  // original's identity chain: name -> slugify(name) -> slug -> page); the
+  // MM-158 derived subject is the fallback for entity-less rows. This fixture
+  // carries entity_hint.name 'Erik biography', so the slug is its slugified
+  // form — NOT the lesson's, NOT the derived subject's.
+  const nameSlug = row.entity.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  assert.ok(slug.startsWith(nameSlug.slice(0, 20)), `slug derives from the entity name, not the lesson: ${slug} vs ${nameSlug}`);
+  // The derived subject still rides on the row (the gate + review see it).
+  assert.ok(row.entity.subject, `derived subject still present: ${JSON.stringify(row.entity)}`);
 });
 
 test('3: MM-159 — exact recurrence from a different conversation lands on the same slug', async () => {
