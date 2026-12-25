@@ -984,6 +984,32 @@ function createIngestionLoop({
     return createAliasMerge({ store });
   };
 
+  // MM-161d: the nightly entity-merge sub-pass (port of the original's
+  // mergeDuplicateEntities, work-graph.js:1033). Duplicate collaboration
+  // pages absorb via an append-only kind:"alias" row (core/alias.js
+  // doctrine). Toggle: memory.mm.ingest.passes.entityMerge (or
+  // passes.entityMerge), DEFAULT OFF — same discipline as linkGrowth/
+  // aliasMerge: an un-attended new writer must not silently change runs.
+  // A failure never fails the ingestion run: recorded in summary.entityMerge.
+  const entityMergePass = (passes && passes.entityMergePass) || null;
+  const entityMergeEnabled = () => {
+    if (passes && typeof passes.entityMerge === 'boolean') return passes.entityMerge;
+    return passesCfg.entityMerge === true;
+  };
+  const ensureEntityMerge = () => {
+    if (entityMergePass) return entityMergePass;
+    // The pass is a function, not a factory: wrap it so the call site keeps
+    // the runPass({ userId }) shape of the other passes. The embedder is the
+    // loop's shared lazy construction (ensureMmEmbedder): disabled or
+    // failing construction degrades to null = the pass's visible keyword
+    // mode, never fatal.
+    const { mergeDuplicateEntities } = require('./merge.js');
+    return {
+      runPass: async ({ userId }) =>
+        mergeDuplicateEntities({ store, userId, embedder: ensureMmEmbedder() }),
+    };
+  };
+
   // MM-131 follow-up (Erik ruling 2026-12-18): the skill-promotion pass runs
   // at the END of the nightly session, after the growth passes and the
   // republish. Toggle: memory.mm.skillPromotion.enabled, DEFAULT OFF — same
@@ -1050,6 +1076,10 @@ function createIngestionLoop({
         for (const slug of (entry && entry.slugs) || []) touched.add(slug);
       }
       for (const entry of Array.isArray(summary.aliasMerge) ? summary.aliasMerge : []) {
+        for (const slug of (entry && entry.slugs) || []) touched.add(slug);
+      }
+      // MM-161d: the entity-merge pass's touched slugs (survivor + absorbed).
+      for (const entry of Array.isArray(summary.entityMerge) ? summary.entityMerge : []) {
         for (const slug of (entry && entry.slugs) || []) touched.add(slug);
       }
       if (!touched.size) continue;
@@ -1918,6 +1948,38 @@ function createIngestionLoop({
       };
     }
 
+    // MM-161d: the nightly entity-merge sub-pass (all requested users).
+    // Appends kind:"alias" rows through store.appendRow; idempotent replays
+    // (deterministic row ids + decided-pair negative memory). Default off:
+    // disabled runs record the reason and touch nothing.
+    if (users.length && entityMergeEnabled()) {
+      summary.entityMerge = [];
+      for (const uid of [...new Set(users)]) {
+        try {
+          const em = await ensureEntityMerge();
+          const r = await em.runPass({ userId: uid });
+          summary.entityMerge.push({
+            userId: uid,
+            mode: r.mode,
+            merged: r.merged,
+            skipped: r.skipped,
+            // MM-110 discipline: the slugs this pass touched (survivor +
+            // absorbed of every merge), so the surgical republish below
+            // re-projects exactly the pages the pass changed.
+            slugs: (r.merged || []).flatMap((m) => [m.survivor, m.absorbed]),
+            errors: r.errors,
+          });
+        } catch (e) {
+          summary.entityMerge.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (users.length) {
+      summary.entityMerge = {
+        enabled: false,
+        reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.entityMerge)',
+      };
+    }
+
     // MM-110: surgical see_also republish of the pages the growth passes
     // TOUCHED. linkGrowth (MM-65) and aliasMerge (MM-67) append ledger rows
     // but historically left page see_also stale until the next rebuild or a
@@ -1931,7 +1993,7 @@ function createIngestionLoop({
     // step 5). Only EXISTING pages are touched; a touched slug without a
     // page is never created. Best-effort: a failing page is recorded in
     // summary.republished.failed and never fails the run.
-    if (users.length && (linkGrowthEnabled() || aliasMergeEnabled())) {
+    if (users.length && (linkGrowthEnabled() || aliasMergeEnabled() || entityMergeEnabled())) {
       // MM-138: the block moved VERBATIM into republishTouchedSlugs (one
       // implementation shared with runLinkPassOnly); the call site keeps
       // the same gate and the same summary shape.

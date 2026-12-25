@@ -388,6 +388,15 @@ function createRebuild(deps = {}) {
       if (passCfg && typeof passCfg.aliasMerge === 'boolean') return passCfg.aliasMerge;
       return false;
     };
+    // MM-161d: the entity-merge pass (port of the original's
+    // mergeDuplicateEntities). Same toggle discipline as the nightly:
+    // boolean true or an object block; DEFAULT OFF.
+    const entityMergeEnabled = () => {
+      if (passCfg && typeof passCfg.entityMerge === 'boolean') return passCfg.entityMerge;
+      if (passCfg && passCfg.entityMerge && typeof passCfg.entityMerge === 'object')
+        return passCfg.entityMerge.enabled === true;
+      return false;
+    };
     const summary = {
       status: 'done',
       mode: 'run',
@@ -476,13 +485,44 @@ function createRebuild(deps = {}) {
         reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)',
       };
     }
+    // MM-161d: the entity-merge pass over the rebuilt graph (all users).
+    // Appends kind:"alias" rows; idempotent replays. Runs BEFORE the
+    // republish step below so the touched pages re-project with the merge
+    // already in the ledger. A failure never fails the rebuild: recorded
+    // in summary.entityMerge.
+    if (uniqueUsers.length && entityMergeEnabled()) {
+      summary.entityMerge = [];
+      for (const uid of uniqueUsers) {
+        try {
+          const { mergeDuplicateEntities } = require('./merge.js');
+          // The rebuild has no loop-level embedder construction; the pass
+          // degrades to its visible keyword mode when no embedder is
+          // injected (never throws, never fabricates).
+          const r = await mergeDuplicateEntities({
+            store,
+            userId: uid,
+            embedder: (passCfg && passCfg.entityMerge && typeof passCfg.entityMerge === 'object'
+              ? passCfg.entityMerge.embedder
+              : null) || null,
+          });
+          summary.entityMerge.push({ userId: uid, mode: r.mode, merged: r.merged, skipped: r.skipped, errors: r.errors });
+        } catch (e) {
+          summary.entityMerge.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (uniqueUsers.length) {
+      summary.entityMerge = {
+        enabled: false,
+        reason: 'pass-disabled (default off; enable via passes.entityMerge)',
+      };
+    }
 
     // 5) Republish every page so see_also is DERIVED from the fresh ledger.
     //    The nightly relies on republish-on-resolve; the rebuild writes rows
     //    directly, so it must republish explicitly or the projections stay
     //    stale after a rebuild. Best-effort: a page that fails to republish
     //    is recorded, never fatal.
-    if (uniqueUsers.length && (linkGrowthEnabled() || aliasMergeEnabled())) {
+    if (uniqueUsers.length && (linkGrowthEnabled() || aliasMergeEnabled() || entityMergeEnabled())) {
       summary.republished = { ok: 0, failed: [] };
       for (const uid of uniqueUsers) {
         try {
