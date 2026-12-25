@@ -312,10 +312,16 @@ function createModelLayer(layerOptions = {}) {
       // MM-104: OPTIONAL prebuilt messages (the combined call site supplies
       // them from combined-prompt.js). Absent => the request is byte-identical
       // to the pre-MM-104 construction.
+      // MM-161f: mm161fContext (the existing-entity prompt section) rides
+      // OUTSIDE the memo key: the key is (tier + shaped input + promptHash);
+      // the context only affects calls that are NOT memo hits. The transport
+      // appends it to the user message at the wire level.
+      const mm161fContext =
+        req && typeof req.mm161fContext === 'string' && req.mm161fContext ? req.mm161fContext : '';
       result = await transport.call(
         Array.isArray(req.messages) && req.messages.length
-          ? { tier, model, input: shaped, key, messages: req.messages }
-          : { tier, model, input: shaped, key },
+          ? { tier, model, input: shaped, key, messages: req.messages, mm161fContext }
+          : { tier, model, input: shaped, key, mm161fContext },
       );
     } catch (_) {
       // A transport failure must not abort the run: degrade to a disabled

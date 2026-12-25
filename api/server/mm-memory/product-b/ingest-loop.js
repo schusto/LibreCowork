@@ -79,6 +79,15 @@ const hygiene = require('./hygiene.js');
 // MM-104: the combined extraction+personal call (MM-103 design).
 const { buildCombinedMessages, combinedPromptHash } = require('./combined-prompt.js');
 const { _userQuoteOk } = require('./ingest-passes.js');
+// MM-161f: the ENTITY-REUSE CONTEXT feeders (design §2.6/§4.6). The original
+// memory MCP feeds the extractor the existing entities/subjects before the
+// call so the model can REUSE what already exists; the port fed it nothing.
+// Read-only over the store; an empty catalogue renders "" (nothing appended).
+const {
+  ledgerEntities,
+  formatEntityContext,
+  subjectCatalogue,
+} = require('./entity-context.js');
 // MM-161e: the EVIDENCE GATES port (design §2.5/§4.5). The original memory
 // MCP verifies every extracted lesson before it becomes a row (verbatim
 // quote containment, log-shape, work-graph-self, subject_free). The gate
@@ -510,6 +519,26 @@ function createIngestionLoop({
   const toggle = (key) => {
     if (passes && typeof passes[key] === 'boolean') return passes[key];
     return passesCfg[key] !== false;
+  };
+
+  // MM-161f: per-user entity-reuse context, built ONCE per runPass user
+  // (the ledger only grows via this same loop's persistRow, so a per-run
+  // snapshot is consistent within a run; the next run sees the new rows).
+  // Both feeders are read-only and never throw: a failed read yields ""
+  // (the prompt instruction stands alone; nothing is fabricated).
+  const entityContextFor = async (uid) => {
+    try {
+      return formatEntityContext(await ledgerEntities(store, uid));
+    } catch (_) {
+      return '';
+    }
+  };
+  const subjectCatalogueFor = async (uid) => {
+    try {
+      return await subjectCatalogue(store, uid);
+    } catch (_) {
+      return '';
+    }
   };
 
   // MM-140 Layer 1: the ingest-time similarity gate threshold. Default the
@@ -1356,11 +1385,19 @@ function createIngestionLoop({
               break;
             }
             const convTurns = turns.filter((t) => t.conversationId === cid);
+            // MM-161f: the entity-reuse catalogue is built PER CONVERSATION
+            // (the original's processBlock calls entityListFor inside the
+            // per-block loop): a conversation processed earlier THIS run is
+            // visible to the next one. Read-only, never throws ("" on
+            // failure); empty catalogue => "" => byte-identical pre-MM-161f
+            // construction.
+            const mm161fEntityContext = await entityContextFor(uid);
             const res = await ingestAdapter.proposeLessons({
               modelLayer,
               userId: uid,
               conversations: convTurns,
               promptHash: extractionPromptHash,
+              mm161fContext: mm161fEntityContext,
             });
             results.push(...res);
             // MM-149: the transport's quality gate drops clear mid-sentence
@@ -1472,6 +1509,21 @@ function createIngestionLoop({
           const extractionText = await promptStore.getEffectiveText(uid, 'memory-extraction');
           const personalText = await promptStore.getEffectiveText(uid, 'personal-learning');
           const promptHash = combinedPromptHash(extractionText, personalText); // D6
+          // MM-161f MEMO-IDENTITY DECISION: the per-conversation context
+          // rides OUTSIDE the hashed material. combinedPromptHash stays the
+          // two-text construction (prompt identity); the context is appended
+          // to the assembled SYSTEM message (per-conversation data), and the
+          // model-layer memo key still distinguishes calls because the
+          // shaped INPUT (req.input) carries the context. A prompt edit
+          // rotates the hash; a growing catalogue never invalidates the
+          // prompt memo identity, it only changes the per-conversation key.
+          // The catalogues are built ONCE per runPass user: a stable memo
+          // key is the D6 contract the replay tests lock (test-mm104 "memo
+          // cache serves the replay", test-ingest-loop "memoisation:
+          // re-running the same transcript"). The catalogue reflects the
+          // ledger at the START of the run; rows this run persists join it
+          // on the NEXT run (the original's nightly cadence: the catalogue
+          // is a run input, not a live view).
           const hygieneOpts = { maxTurnChars: hygiene.DEFAULT_MAX_TURN_CHARS };
           for (const [cid, rawTurns] of byConv) {
             // MM-109: the budget is checked BETWEEN conversations, never
@@ -1482,6 +1534,11 @@ function createIngestionLoop({
               summary.budgetExhausted = true;
               continue;
             }
+            // MM-161f: per-conversation catalogues (same discipline as the
+            // extraction block: the original rebuilds the entity list per
+            // block; a conversation processed earlier THIS run is visible).
+            const mm161fEntityContext = await entityContextFor(uid);
+            const mm161fSubjectContext = await subjectCatalogueFor(uid);
             // MM-101 ordering guardrail: clean each turn BEFORE shaping, so
             // the combined call benefits from paste-stripping.
             const cleanedTurns = rawTurns.map((t) => ({
@@ -1494,9 +1551,29 @@ function createIngestionLoop({
                   `[${t.role === 'user' ? 'User' : 'Agent'}]: ${String(t.content).replace(/\s+/g, ' ').trim()}`,
               )
               .join('\n');
+            // MM-161f: the entity-reuse sections (built once per runPass
+            // user above). Empty catalogue => "" => the assembly is
+            // byte-identical to the pre-MM-161f construction.
+            //   - the ENTITY section rides on the USER message (appended to
+            //     the shaped transcript): the extraction prompt's "Reuse an
+            //     existing entity from the list" reads against the data
+            //     beside it;
+            //   - the SUBJECT catalogue rides on the SYSTEM message
+            //     (personalText extension): the personal prompt's "A section
+            //     ## EXISTING SUBJECTS is appended after these instructions"
+            //     is made literally true.
+            // MEMO IDENTITY (D6): the memo key is (tier + shaped input +
+            // promptHash). The entity section must NOT ride inside the
+            // memo-keyed input: a replay of the same transcript must serve
+            // the memo hit (zero calls), even though the ledger grew between
+            // runs. The entity section rides as a SEPARATE field the
+            // transport appends to the USER message at the WIRE level (a memo
+            // HIT never reaches the transport). The subject catalogue rides on
+            // the SYSTEM message (personalText extension), which the memo key
+            // does not read; combinedPromptHash stays pure prompt identity.
             const messages = buildCombinedMessages({
               extractionText,
-              personalText,
+              personalText: personalText + (mm161fSubjectContext || ''),
               transcript: shaped,
             });
             const res = await callCombinedOnce(modelLayer, {
@@ -1504,6 +1581,7 @@ function createIngestionLoop({
               messages,
               userId: uid,
               promptHash,
+              mm161fContext: mm161fEntityContext || '',
             });
             const verdict = res && res.verdict;
             if (verdict && verdict.disabled) {

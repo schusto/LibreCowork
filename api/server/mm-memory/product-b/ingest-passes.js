@@ -490,7 +490,11 @@ function createAgentImprovementPass({ promptStore } = {}) {
 }
 
 /**
- * createPersonalLearningPass({ promptStore }) -> pass
+ * createPersonalLearningPass({ promptStore, store? }) -> pass
+ *
+ * store (MM-161f, OPTIONAL): the ledger store for the existing-subject
+ * catalogue (entity-context.js subjectCatalogue), appended to the prompt at
+ * call time. Absent => no catalogue (the prompt instruction stands alone).
  *
  * pass.run({ userId, conversationId, turns, modelLayer }) ->
  *   { proposals: [contract Proposal], reasons: [{ phase, reason }] }
@@ -501,7 +505,7 @@ function createAgentImprovementPass({ promptStore } = {}) {
  * scope }; each becomes a contract Proposal whose lesson is the statement,
  * quote verbatim, entity_hint { name: subject, type: 'fact', scope }.
  */
-function createPersonalLearningPass({ promptStore, maxTurnChars } = {}) {
+function createPersonalLearningPass({ promptStore, maxTurnChars, store } = {}) {
   if (
     !promptStore ||
     typeof promptStore.getEffectiveText !== 'function' ||
@@ -544,7 +548,22 @@ function createPersonalLearningPass({ promptStore, maxTurnChars } = {}) {
     const shaped = cleanedTurns
       .map((t) => `[${t.role === 'user' ? 'User' : 'Agent'}]: ${clean(t.content)}`)
       .join('\n');
-    const input = `${promptText}\n\n${PERSONAL_OUTPUT_SHAPE}\n\nTranscript:\n\n${shaped}`;
+    // MM-161f: the existing-subject catalogue (design §4.6) appended after
+    // the instructions — the prompt's "A section ## EXISTING SUBJECTS is
+    // appended after these instructions" made true. Per-conversation data:
+    // it rides in the shaped input (the memo key), never in the promptHash.
+    // Read-only over the injected store; no store => no catalogue (the
+    // prompt instruction stands alone; nothing is fabricated).
+    let subjectCatalogueText = '';
+    if (store && typeof store.listRows === 'function') {
+      try {
+        const { subjectCatalogue } = require('./entity-context.js');
+        subjectCatalogueText = await subjectCatalogue(store, userId);
+      } catch (_) {
+        subjectCatalogueText = ''; // conservative: a failed read feeds nothing
+      }
+    }
+    const input = `${promptText}\n\n${PERSONAL_OUTPUT_SHAPE}${subjectCatalogueText}\n\nTranscript:\n\n${shaped}`;
 
     const { verdict } = await modelLayer.call('personal', { input, userId, promptHash });
     if (verdict && verdict.disabled) {

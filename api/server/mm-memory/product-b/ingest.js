@@ -380,6 +380,12 @@ function createIngestAdapter(opts = {}) {
    * rotate the memo key and invalidate cached verdicts. Absent => the key is
    * byte-identical to the pre-MM-58 construction (backward compatible).
    *
+   * mm161fContext (MM-161f, OPTIONAL): the existing-entity prompt section
+   * (entity-context.js formatEntityContext output), appended to the shaped
+   * transcript at the call site. Per-conversation data: it joins the memo
+   * key through the shaped input, never through the promptHash. Absent =>
+   * the input is byte-identical to the pre-MM-161f construction.
+   *
    * With a transport: the verdict's proposals are mapped to contract-shaped
    * proposed rows, verification_status 'unverified' until attested.
    *
@@ -388,7 +394,7 @@ function createIngestAdapter(opts = {}) {
    * caller's job via store.appendRow.
    */
   async function proposeLessons(opts = {}) {
-    const { modelLayer, userId, conversations, promptHash } = opts;
+    const { modelLayer, userId, conversations, promptHash, mm161fContext } = opts;
     if (!modelLayer || typeof modelLayer.call !== 'function') {
       throw new Error('proposeLessons: modelLayer with a call() method is required');
     }
@@ -446,10 +452,20 @@ function createIngestAdapter(opts = {}) {
         gate_reasons: [],
       };
 
+      // MM-161f: the existing-entity section (design §4.6) rides as a
+      // SEPARATE request field, NOT inside the memo-keyed input. The memo key
+      // is (tier + shaped input + promptHash); a replay of the same
+      // transcript must serve the memo hit (the D6 contract test-ingest-loop
+      // locks: zero calls on replay). The catalogue is per-conversation
+      // context that only affects calls that are NOT memo hits, so the
+      // transport appends it to the user message at the WIRE level. Empty
+      // context => the wire message is byte-identical to the pre-MM-161f
+      // construction.
       const { verdict } = await modelLayer.call('extraction', {
         input: shaped,
         userId,
         promptHash,
+        mm161fContext: mm161fContext || '',
       });
 
       let reason = null;
@@ -507,6 +523,18 @@ function createIngestAdapter(opts = {}) {
       };
       if (typeof p.entity_hint.subject === 'string')
         proposal.entity_hint.subject = p.entity_hint.subject;
+      // MM-161f: the entity's slug/applies_when/keywords ride additively so
+      // the exact-slug reuse (the transport's MM-161 flattening and the
+      // original's entity output) survives the adapter boundary. Absent =>
+      // the pre-MM-161f hint shape, byte-identical.
+      if (typeof p.entity_hint.slug === 'string' && p.entity_hint.slug.trim())
+        proposal.entity_hint.slug = p.entity_hint.slug.trim();
+      if (typeof p.entity_hint.applies_when === 'string' && p.entity_hint.applies_when.trim())
+        proposal.entity_hint.applies_when = p.entity_hint.applies_when.trim();
+      if (Array.isArray(p.entity_hint.keywords)) {
+        const kw = p.entity_hint.keywords.filter((k) => typeof k === 'string' && k.trim());
+        if (kw.length) proposal.entity_hint.keywords = kw;
+      }
     }
     return proposal;
   }

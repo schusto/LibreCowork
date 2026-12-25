@@ -311,6 +311,23 @@ function createExtractionTransport(opts = {}) {
       messages = buildMessages(req.input);
     }
 
+    // MM-161f: the existing-entity section rides OUTSIDE the memo key (the
+    // key is built in core/model.js from tier + shaped input + promptHash).
+    // The transport appends it to the USER message at the wire level: a memo
+    // HIT never reaches here (the cached verdict is served), so the context
+    // only affects calls that are NOT memo hits — exactly the semantics the
+    // D6 replay contract needs. Empty context => byte-identical construction.
+    const mm161fContext =
+      typeof req.mm161fContext === 'string' && req.mm161fContext ? req.mm161fContext : '';
+    if (mm161fContext && (req.tier === 'extraction' || req.tier === 'combined')) {
+      const userIdx = messages.findIndex((m) => m && m.role === 'user');
+      if (userIdx !== -1) {
+        messages = messages.map((m, i) =>
+          i === userIdx ? { ...m, content: `${String(m.content || '')}\n\n${mm161fContext}` } : m,
+        );
+      }
+    }
+
     // MM-161 §6.5: the thinking-off marker + structured switch ride on EVERY
     // tier at the wire level (idempotent; see mm161MarkNoThink).
     messages = mm161MarkNoThink(messages);
