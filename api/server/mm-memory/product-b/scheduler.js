@@ -7,6 +7,11 @@
 // Config: memory.mm.ingest.intervalHours (number, default 24). Documented
 // choice: intervalHours over a cron expression — one lever, no parser, and
 // "nightly" is the only cadence the locked decision names.
+// MM-176 note: cadence does not widen the reader window. Each tick reads at
+// most memory.mm.ingest.convLimit conversations sorted {updatedAt:-1}; below
+// convLimit >= total non-archived conversations the tail of any long history
+// stays outside every pass, however many nights run (window semantics live in
+// ingest.js readConversations, not here).
 //
 // MM-138 (nightly relink, docs/design/2026-12-18-mm-129-nightly-relink-
 // design.md, Erik ruling 2026-12-18): a SECOND timer for the standalone

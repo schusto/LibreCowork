@@ -205,6 +205,22 @@ function printVerdict(summary) {
       `[mm-admin] WARNING: ${v.disabledCalls} disabled call(s) — tiers may not be live (check memory.mm.tiers / extraction config). Exiting 0; the operator judges.`,
     );
   }
+  // MM-176 (preflight lesson ported from the interim drainer): a bulk run
+  // that walked conversations but completed ZERO llm calls did nothing,
+  // however clean its exit code. Measured 2026-12-26: an mlx-proxy lazy-load
+  // window turned a whole backfill into 0-llm work finishing in ~0.3s with
+  // exit 0. Zero-proposal passes correctly advance no ledger rows, but they
+  // DO advance pointers, so silence here is how starvation hides. Print-only
+  // liveness net; computeVerdict's pinned shape stays untouched
+  // (test-mm94-admin-cli asserts it byte-for-byte). An all-memo-hit run is
+  // NOT flagged: cacheHits > 0 means the layer answered from cache, not died.
+  const m = (summary && summary.meter) || {};
+  const walked = (summary && summary.conversationsProcessed) || 0;
+  if (v.llmCalls === 0 && !(m.cacheHits > 0) && walked > 0) {
+    console.error(
+      `[mm-admin] LIVENESS WARNING: conversations processed=${walked} but llmCalls=0 - the model layer did nothing this run (endpoint down/lazy-loading?). Exit code will still say success; believe this line instead.`,
+    );
+  }
   return v;
 }
 

@@ -618,10 +618,17 @@ function buildIngestionStack({ mmCfg, store, modelLayer, _appConfig }) {
   const { createIngestAdapter } = require('../mm-memory/product-b/ingest');
   const conn =
     (mmCfg && mmCfg.connectionString) || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
+  // MM-176: memory.mm.ingest.convLimit threads the reader window through the
+  // SAME mmCfg block the scheduler reads intervalHours from. Absent or
+  // non-finite: the adapter's own 300 default stands (unchanged behavior).
+  // Window semantics: conversations sort {updatedAt:-1}; history beyond
+  // convLimit is NEVER reachable by any pass — full coverage needs
+  // convLimit >= total conversations (see docs/handover MM-176).
   const ingestAdapter = createIngestAdapter({
     connectionString: conn,
     dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
     stateDbName: (mmCfg && mmCfg.dbName) || 'mm_memory',
+    limit: mmCfg && mmCfg.ingest ? mmCfg.ingest.convLimit : undefined,
   });
   ingestAdapter
     .initState()
@@ -1000,6 +1007,12 @@ function ensureRebuild(req) {
     connectionString: conn,
     dbName: process.env.MM_LIBRECHAT_DB || 'LibreChat',
     stateDbName: dbName,
+    // MM-176: the rebuild path constructs its OWN adapter (not through
+    // buildIngestionStack), so the same convLimit knob must be threaded here
+    // or an admin rebuild silently re-truncates to 300 while the nightly runs
+    // raised. Same source (memory.mm.ingest.convLimit), same undefined-means-
+    // default semantics as the builder above.
+    limit: mm && mm.ingest ? mm.ingest.convLimit : undefined,
   });
   const {
     createAgentImprovementPass,
