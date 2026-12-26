@@ -16,6 +16,9 @@
 //       --min-containment gates APPLY to judge-ok clusters whose conservative
 //       (min-pairwise) containment >= threshold; lower ones are reported as
 //       skipped for human review (owner ruling M-R2, 2026-12-26).
+//       --allow-clusters <csv-keys>|@<file.json> restricts APPLY to exactly
+//       these cluster keys (the owner-review band carrier); other judge-ok
+//       clusters skip visibly. Unset: no restriction.
 //       Layer 2: judge, then confirm each confirmed cluster (>= 2 distinct
 //       convs) through the EXISTING lifecycle path (createResolveRunner ->
 //       core/lifecycle.js two-source rule) + a recurrence-confirm audit row.
@@ -209,6 +212,36 @@ async function run(flags) {
         process.exit(2);
       }
     }
+    let allowClusterKeys;
+    if (typeof flags['allow-clusters'] === 'string' && flags['allow-clusters']) {
+      let raw = flags['allow-clusters'];
+      if (raw.startsWith('@')) raw = fs.readFileSync(raw.slice(1), 'utf8');
+      const pickArray = (obj) => {
+        // Accepted JSON shapes: a bare array, or an object carrying one of
+        // cluster_keys / auto / review (the S3b review-band artifact shape).
+        if (Array.isArray(obj)) return obj;
+        for (const k of ['cluster_keys', 'auto', 'review']) {
+          if (obj && Array.isArray(obj[k])) return obj[k];
+        }
+        return null;
+      };
+      let keys = null;
+      try {
+        keys = pickArray(JSON.parse(raw));
+      } catch (_) {
+        /* not JSON -> CSV below */
+      }
+      if (!keys)
+        keys = raw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      if (!Array.isArray(keys) || !keys.length) {
+        console.error('error: --allow-clusters wants CSV keys, JSON array, @file');
+        process.exit(2);
+      }
+      allowClusterKeys = keys.map(String);
+    }
     const result = await require('../product-b/recurrence-judge.js').applyConfirmed({
       store,
       resolveRunner: tools,
@@ -217,6 +250,7 @@ async function run(flags) {
       ...(typeof flags.date === 'string' ? { date: flags.date } : {}),
       ...(grouping ? { grouping } : {}),
       ...(typeof minContainment === 'number' ? { minContainment } : {}),
+      ...(allowClusterKeys ? { allowClusterKeys } : {}),
       dryRun,
     });
     if (flags.json === true || process.argv.includes('--json')) {

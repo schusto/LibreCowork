@@ -30,6 +30,11 @@
 // judgedKeys and applyConfirmed's seenKeys). Assertions therefore speak in
 // DISTINCT CLUSTER KEYS.
 //   D. unknownGroupingThrows: planClusters rejects typos loudly.
+//   E. allowClusterKeysGate: with a confirm-everything judge over TWO
+//      eligible exact-text clusters, apply with allowClusterKeys=[one key]
+//      confirms ONLY that cluster; the other skips with 'not on owner-approved
+//      allowlist'. Unset threshold-free apply then confirms the second (the
+//      counter-proof direction: option absent -> pre-option behavior).
 //
 // DATA SAFETY: isolated db mm_mm175_s3a_eval ONLY; teardown drops it and
 // asserts the database list deep-equals the pre-test list (mm144 pattern).
@@ -311,6 +316,95 @@ test('C minContainmentGateSkipsLowContainmentCluster: exact-floor applies, low p
     'C-gate-off: without the threshold the low pair confirms normally (got ' +
       JSON.stringify(ungated.applied) +
       ')',
+  );
+});
+
+test('E allowClusterKeysGate: only listed clusters apply; unset applies everything', async () => {
+  // Two independent exact-text pairs, distinct slugs -> two clean cluster keys.
+  const EA = 'Archive every retired branch pointer before deleting the local clone.';
+  const EB = 'Snapshot the dashboard layout before refactoring the widget grid.';
+  await store.appendRow(
+    USER_A,
+    row('cc175a0000000007', CONV_1, EA, 'Clean branches before deletion'),
+  );
+  await store.appendRow(
+    USER_A,
+    row('cc175a0000000008', CONV_2, EA.toLowerCase(), 'Delete clones after archiving pointers'),
+  );
+  await store.appendRow(
+    USER_A,
+    row('cc175a0000000009', CONV_1, EB, 'Save the board design before grid changes'),
+  );
+  await store.appendRow(
+    USER_A,
+    row(
+      'cc175a000000000a',
+      CONV_2,
+      EB.toLowerCase(),
+      'Store the board design before changing the grid',
+    ),
+  );
+  const groups = rj.planClusters(await store.listRows(USER_A, {}), { grouping: 'entitySlug' });
+  const seen = new Map();
+  for (const g of groups)
+    for (const c of g.clusters) {
+      const convs = new Set(c.rows.map((r) => r.conv));
+      if (convs.size < 2 || c.rows.length !== 2) continue;
+      const ids = c.rows
+        .map((r) => r.id)
+        .sort()
+        .join(',');
+      if (/cc175a0000000007/.test(ids)) seen.set('EA', c.key);
+      if (/cc175a0000000009/.test(ids)) seen.set('EB', c.key);
+    }
+  ok(
+    seen.get('EA') && seen.get('EB') && seen.get('EA') !== seen.get('EB'),
+    'E-setup: two distinct eligible cluster keys planned (got ' + JSON.stringify([...seen]) + ')',
+  );
+  const yesJudge = {
+    zeroLLM: false,
+    async call() {
+      return {
+        verdict: { verdict: 'ok', text: '{"confirm": true, "reason": "stub yes"}' },
+        cached: false,
+      };
+    },
+  };
+  const gated = await rj.applyConfirmed({
+    store,
+    resolveRunner: tools,
+    modelLayer: yesJudge,
+    userId: USER_A,
+    date: '2026-12-26',
+    grouping: 'entitySlug',
+    allowClusterKeys: [seen.get('EA')],
+  });
+  const gIds = gated.applied.flatMap((a) => a.member_ids);
+  ok(
+    gIds.includes('cc175a0000000007') && gIds.includes('cc175a0000000008'),
+    'E-gate-on: allowlisted cluster applied',
+  );
+  ok(
+    !gIds.includes('cc175a0000000009') && !gIds.includes('cc175a000000000a'),
+    'E-gate-on: non-listed cluster NOT applied',
+  );
+  ok(
+    gated.skipped.some((s) => s.cluster_key === seen.get('EB') && /allowlist/.test(String(s.why))),
+    'E-gate-on: skip names the allowlist reason',
+  );
+  // Counter-proof direction: option ABSENT -> every judge-ok cluster applies.
+  const ungated = await rj.applyConfirmed({
+    store,
+    resolveRunner: tools,
+    modelLayer: yesJudge,
+    userId: USER_A,
+    date: '2026-12-26',
+    grouping: 'entitySlug',
+  });
+  const uIds = ungated.applied.flatMap((a) => a.member_ids);
+  ok(
+    uIds.includes('cc175a0000000009') && uIds.includes('cc175a000000000a'),
+    'E-gate-off: without the option the second cluster confirms normally',
   );
 });
 

@@ -538,6 +538,14 @@ async function applyConfirmed(opts) {
     typeof o.minContainment === 'number' && Number.isFinite(o.minContainment)
       ? o.minContainment
       : null;
+  // MM-175 S3b owner-review gate (band approval, 2026-12-26): when set, ONLY
+  // these cluster keys may flow to doConfirm; every other judge-ok cluster
+  // lands in skipped[] with a named reason. Unset = behavior byte-identical
+  // to before this option existed. This is the carrier for Erik's written
+  // word on the REVIEW band: the allowlist IS the ruling artifact.
+  const allowClusterKeys = Array.isArray(o.allowClusterKeys)
+    ? new Set(o.allowClusterKeys.map(String))
+    : null;
 
   const rows = await store.listRows(o.userId, {});
   const groups = planClusters(rows, { grouping });
@@ -567,6 +575,14 @@ async function applyConfirmed(opts) {
       const convs = [...new Set(cluster.rows.map((r) => r.conv).filter(Boolean))];
       if (convs.length < 2) {
         skipped.push({ cluster_key: v.cluster_key, why: 'fewer than 2 distinct convs' });
+        continue;
+      }
+      if (allowClusterKeys !== null && !allowClusterKeys.has(v.cluster_key)) {
+        skipped.push({
+          cluster_key: v.cluster_key,
+          subject: v.subject,
+          why: 'not on owner-approved allowlist',
+        });
         continue;
       }
       // Owner ruling M-R2 (2026-12-26): pre-delegated auto-apply ONLY for
