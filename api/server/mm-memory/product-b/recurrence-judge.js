@@ -71,6 +71,27 @@ const { subjectKey } = require(path.resolve(__dirname, '..', 'core', 'subject-ke
 const { lessonSimilarity, lessonTokenSet } = require(path.resolve(__dirname, 'republish.js'));
 const { cleanTurn } = require(path.resolve(__dirname, 'hygiene.js'));
 
+// MM-175 S3a: grouping units. 'subjectKey' is THE DEFAULT and stays
+// byte-identical (MM-141 key via core/subject-key.js). 'entitySlug' partitions
+// by (userId, entity.slug): the measured reality (handover 2026-12-26) is that
+// the paraphrasing model reuses ENTITIES reliably (611/1,209 fresh rows landed
+// on pre-existing slugs) and SUBJECT KEYS never (4/1,209; 7 subject groups
+// spanning >=2 convs vs 86 slug groups). The grouping unit is retrieval-shaped
+// looseness ONLY: promotion stays PER-STATEMENT through doConfirm, and the
+// JUDGE decides - clustering looseness never tombstones anything
+// (MM-144 principle, hub trap: top slug holds 230 conversations of DISTINCT
+// lessons).
+const GROUPING_SUBJECT_KEY = 'subjectKey';
+const GROUPING_ENTITY_SLUG = 'entitySlug';
+
+function rowGroupKey(row, grouping) {
+  if (grouping === GROUPING_ENTITY_SLUG) {
+    const s = (row.entity || {}).slug;
+    return typeof s === 'string' && s.trim() ? s.trim().toLowerCase() : null;
+  }
+  return subjectKey(row);
+}
+
 // MM-140 provenance pattern: the similarity floor for candidate clustering.
 // Same constant as republish.js collapseSimilarFacts (imported math, local
 // threshold reference: the candidate pass may be conservative; the JUDGE is
@@ -99,12 +120,16 @@ function isLiveAssumption(row) {
  *   { userId, subject, rows: [...], clusters: [ { key, rows: [...] } ] }
  * A cluster key is content-derived: md5('rec|<subject>|<sorted member ids>').
  */
-function planClusters(rows) {
+function planClusters(rows, opts) {
+  const grouping = (opts && opts.grouping) || GROUPING_SUBJECT_KEY;
+  if (grouping !== GROUPING_SUBJECT_KEY && grouping !== GROUPING_ENTITY_SLUG) {
+    throw new Error('planClusters: unknown grouping ' + String(grouping));
+  }
   const byUser = new Map();
   for (const r of rows || []) {
     if (!isLiveAssumption(r)) continue;
-    const key = subjectKey(r);
-    if (!key) continue; // subjectless rows never fuzzy-group (MM-141 conservative floor)
+    const key = rowGroupKey(r, grouping);
+    if (!key) continue; // keyless rows never fuzzy-group (conservative floor)
     if (!byUser.has(r.userId)) byUser.set(r.userId, new Map());
     const bySubject = byUser.get(r.userId);
     if (!bySubject.has(key)) bySubject.set(key, []);
@@ -115,7 +140,7 @@ function planClusters(rows) {
     for (const [subject, sRows] of bySubject) {
       if (sRows.length < 2) continue; // the card: >= 2 live assumption rows
       const clusters = buildClusters(subject, sRows);
-      out.push({ userId, subject, rows: sRows, clusters });
+      out.push({ userId, subject, grouping, rows: sRows, clusters });
     }
   }
   return out;
@@ -179,8 +204,27 @@ function buildClusters(subject, sRows) {
   }
   for (const c of clusters) {
     c.key = clusterKey(sRows[0].userId, subject, c.rows.map((r) => r.id));
+    c.containment = clusterContainment(c.rows);
   }
   return clusters;
+}
+
+// MM-175 S3b (owner ruling M-R2): conservative per-cluster containment = MIN
+// pairwise token-overlap (lessonSimilarity, the shared/min-side ratio already
+// used for candidates) over ALL member pairs. One dissimilar member drags the
+// whole cluster below any threshold - never a mean that hides it. null when
+// fewer than 2 members. Exact-text floor pairs score 1.0.
+function clusterContainment(rows) {
+  if (!rows || rows.length < 2) return null;
+  const tok = rows.map((r) => lessonTokenSet(r.lesson));
+  let min = null;
+  for (let i = 0; i < tok.length; i++) {
+    for (let j = i + 1; j < tok.length; j++) {
+      const s = lessonSimilarity(tok[i], tok[j]);
+      if (min === null || s < min) min = s;
+    }
+  }
+  return min === null ? null : Math.round(min * 1000) / 1000;
 }
 
 // ── The judge input (Layer 1) ────────────────────────────────────────────────
@@ -210,6 +254,18 @@ function judgePrompt(subject, rows) {
   ].join('\n');
   const input = `SUBJECT: ${subject}\n\nSTATEMENTS:\n${statements}`;
   return { input, promptText };
+}
+
+// Operator-review view (MM-175 S3b): cleaned short forms of the cluster
+// statements ride in the verdict record so the exported dry-run artifact can
+// be reviewed WITHOUT re-querying the store. Hygiene-cleaned like the model
+// input (pasted output becomes an omission marker, never raw logs).
+function verdictStatements(rows) {
+  return rows.slice(0, MAX_STATEMENTS_PER_CLUSTER).map((r) => ({
+    row_id: r.id,
+    conv: r.conv || null,
+    lesson: cleanTurn(String(r.lesson), { maxTurnChars: 1000 }).trim().slice(0, 300),
+  }));
 }
 
 // ── Verdict parsing (strict; garbage degrades to not-confirmed) ─────────────
@@ -285,20 +341,26 @@ async function judgeClusters(opts) {
         report.degraded++;
         report.verdicts.push({
           subject: g.subject,
+          grouping: g.grouping || GROUPING_SUBJECT_KEY,
           cluster_key: c.key,
           confirm: false,
           reason: `degraded: ${degradedReason}`,
           convs,
+          containment: c.containment == null ? null : c.containment,
+          statements: verdictStatements(c.rows),
           row_ids: c.rows.map((r) => r.id),
         });
         continue;
       }
       report.verdicts.push({
         subject: g.subject,
+        grouping: g.grouping || GROUPING_SUBJECT_KEY,
         cluster_key: c.key,
         confirm: verdict.confirm,
         reason: verdict.reason,
         convs,
+        containment: c.containment == null ? null : c.containment,
+        statements: verdictStatements(c.rows),
         row_ids: c.rows.map((r) => r.id),
       });
       if (verdict.confirm) {
@@ -454,9 +516,19 @@ async function applyConfirmed(opts) {
   const date =
     typeof o.date === 'string' && o.date ? o.date : new Date().toISOString().slice(0, 10);
   const dryRun = o.dryRun === true;
+  // MM-175 S3a/S3b: optional grouping unit and owner-delegated apply
+  // threshold. Both UNSET reproduce the pre-MM-175 behavior exactly.
+  const grouping = o.grouping || GROUPING_SUBJECT_KEY;
+  if (grouping !== GROUPING_SUBJECT_KEY && grouping !== GROUPING_ENTITY_SLUG) {
+    throw new Error('applyConfirmed: unknown grouping ' + String(grouping));
+  }
+  const minContainment =
+    typeof o.minContainment === 'number' && Number.isFinite(o.minContainment)
+      ? o.minContainment
+      : null;
 
   const rows = await store.listRows(o.userId, {});
-  const groups = planClusters(rows);
+  const groups = planClusters(rows, { grouping });
   const judge = await judgeClusters({ modelLayer: o.modelLayer, groups });
 
   // Dedupe by cluster key: the same cluster can appear under several subject
@@ -484,6 +556,21 @@ async function applyConfirmed(opts) {
       if (convs.length < 2) {
         skipped.push({ cluster_key: v.cluster_key, why: 'fewer than 2 distinct convs' });
         continue;
+      }
+      // Owner ruling M-R2 (2026-12-26): pre-delegated auto-apply ONLY for
+      // judge-ok clusters whose conservative containment meets the bar;
+      // everything else lands in `skipped` for the human review artifact.
+      if (minContainment !== null) {
+        const ct = cluster.containment;
+        if (ct === null || ct < minContainment) {
+          skipped.push({
+            cluster_key: v.cluster_key,
+            subject: v.subject,
+            why: `below min-containment ${minContainment} (cluster ${ct})`,
+            containment: ct,
+          });
+          continue;
+        }
       }
       const memberIds = [];
       let ok = true;

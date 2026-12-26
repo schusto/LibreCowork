@@ -7,10 +7,15 @@
 //   docker exec LibreCowork node /app/api/server/mm-memory/scripts/mm145-recurrence.js <subcommand> [flags]
 //
 // Subcommands:
-//   dry-run --user <userId> [--json] [--out <path>]
+//   dry-run --user <userId> [--json] [--out <path>] [--grouping subjectKey|entity-slug] [--min-containment 0.9]
 //       Layer 0: plan subject-group clusters, run the judge, report what
 //       WOULD be confirmed. READ-ONLY: zero writes on any collection.
-//   apply --user <userId> [--json] [--date YYYY-MM-DD]
+//   apply --user <userId> [--json] [--date YYYY-MM-DD] [--grouping ...] [--min-containment 0.9]
+//       MM-175 S3a/S3b: --grouping entity-slug clusters within entity.slug
+//       instead of the MM-141 subject key (default stays subjectKey).
+//       --min-containment gates APPLY to judge-ok clusters whose conservative
+//       (min-pairwise) containment >= threshold; lower ones are reported as
+//       skipped for human review (owner ruling M-R2, 2026-12-26).
 //       Layer 2: judge, then confirm each confirmed cluster (>= 2 distinct
 //       convs) through the EXISTING lifecycle path (createResolveRunner ->
 //       core/lifecycle.js two-source rule) + a recurrence-confirm audit row.
@@ -186,12 +191,32 @@ async function run(flags) {
   // one lifecycle path, no hand-wiring (MM-87 lesson).
   const tools = createResolveTools({ store, libDb: () => null });
   try {
+    let grouping;
+    if (typeof flags.grouping === 'string' && flags.grouping) {
+      const g = flags.grouping.trim();
+      if (/^(entity[-_]?slug)$/i.test(g)) grouping = 'entitySlug';
+      else if (/^subject[-_]?key$/i.test(g)) grouping = 'subjectKey';
+      else {
+        console.error('error: --grouping must be subject-key or entity-slug');
+        process.exit(2);
+      }
+    }
+    let minContainment;
+    if (typeof flags['min-containment'] === 'string') {
+      minContainment = Number(flags['min-containment']);
+      if (!Number.isFinite(minContainment) || minContainment <= 0 || minContainment > 1) {
+        console.error('error: --min-containment must be a number in (0,1]');
+        process.exit(2);
+      }
+    }
     const result = await require('../product-b/recurrence-judge.js').applyConfirmed({
       store,
       resolveRunner: tools,
       modelLayer,
       userId: flags.user,
       ...(typeof flags.date === 'string' ? { date: flags.date } : {}),
+      ...(grouping ? { grouping } : {}),
+      ...(typeof minContainment === 'number' ? { minContainment } : {}),
       dryRun,
     });
     if (flags.json === true || process.argv.includes('--json')) {
