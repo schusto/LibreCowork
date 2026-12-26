@@ -190,6 +190,16 @@ function createMcpTools(opts) {
     // group count, so a 50-conversation subject group ranks above a 1-conversation
     // group even when no single lesson text repeats.
     const subjectRecurrence = new Map(); // subject key -> distinct conv ids
+    // MM-174 A2: entity-slug corroboration, the THIRD max() input below. Under
+    // the entity model the prompts mint clause-shaped subjects per conversation
+    // (measured live 2026-12-29: 587 subject-keys for 594 rows, only ~6 groups
+    // spanning >=2 convs), which starves the MM-157 subject map for ranking
+    // while the ENTITY-SLUG dimension carries the real evidence (top hubs span
+    // 82/30/21 conversations). Retrieval may use the loosest unit (MM-157
+    // principle); promotion stays per-statement (MM-144 principle): this map
+    // feeds RANKING ONLY, persistRowInner is untouched, nothing confirms on a
+    // slug group.
+    const slugRecurrence = new Map(); // entity slug -> distinct conv ids
     for (const row of rows) {
       if (row.kind !== undefined || !row.entity) continue; // bookkeeping only
       // MM-119: a forgotten row is deleted from the live view (no veto, no
@@ -208,6 +218,14 @@ function createMcpTools(opts) {
       if (subjKey) {
         if (!subjectRecurrence.has(subjKey)) subjectRecurrence.set(subjKey, new Set());
         if (row.conv) subjectRecurrence.get(subjKey).add(row.conv);
+      }
+      // MM-174 A2: the same sighting counted per entity slug. Pre-canonical
+      // slug by design: recurrence counts observations of the SAME projected
+      // identity; alias folding applies to doc.slug above, not to evidence.
+      const rowSlug = row.entity.slug || null;
+      if (rowSlug) {
+        if (!slugRecurrence.has(rowSlug)) slugRecurrence.set(rowSlug, new Set());
+        if (row.conv) slugRecurrence.get(rowSlug).add(row.conv);
       }
     }
     // Page projections refine the rows: sources counts, superseded lifecycle,
@@ -276,7 +294,15 @@ function createMcpTools(opts) {
       // above a single-conversation group even without exact text recurrence.
       const subjKey = subjectKey(row);
       const subjConvs = subjKey ? subjectRecurrence.get(subjKey) : null;
-      const corroboration = Math.max(convs ? convs.size : 1, subjConvs ? subjConvs.size : 1);
+      // MM-174 A2: third input. The rankWeight curve saturates at s>=3 and is
+      // log-capped (core/search.js rankWeight), so large hub counts raise
+      // safely toward the cap, never unboundedly.
+      const slugConvs = row.entity && row.entity.slug ? slugRecurrence.get(row.entity.slug) : null;
+      const corroboration = Math.max(
+        convs ? convs.size : 1,
+        subjConvs ? subjConvs.size : 1,
+        slugConvs ? slugConvs.size : 1,
+      );
       if (corroboration >= 2) {
         const doc = documents[(row.entity || {}).slug || row.id];
         if (doc) {
