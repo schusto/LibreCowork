@@ -141,6 +141,21 @@ function createAliasMerge({ store } = {}) {
       return set ? set.size : 0;
     };
 
+    // MM-175 arbitration hardening (owner ruling M-R3 expansion, 2026-12-26):
+    // an ATTESTED side never rides a subject-coincidence merge. Same doctrine
+    // as merge.js (whose page-side AND row-side guards this mirrors): the
+    // wording of an attested statement is contractual (verbatim quote verified
+    // or the owner's hand); auto-merging it away on normalized-subject equality
+    // would erase contract language by coincidence. Before this guard existed,
+    // attested rows arriving via the MM-161 step-3 quote transfer would have
+    // been silently absorbable here.
+    const attestedBySlug = new Set();
+    for (const r of allRows) {
+      if (!r || r.kind !== undefined || !r.entity || !r.entity.slug) continue;
+      if (r.lifecycle === 'tombstone' || r.lifecycle === 'forgotten') continue;
+      if (r.attested === true) attestedBySlug.add(r.entity.slug);
+    }
+
     // Negative memory + stability: every pair that already has ANY verdict
     // row (merge or revoke, either direction) is decided and never re-checked.
     const decided = new Set(aliasVerdicts(allRows).keys());
@@ -188,6 +203,10 @@ function createAliasMerge({ store } = {}) {
           const x = ordered[i].slug,
             y = ordered[j].slug;
           if (canonical(x) === canonical(y)) continue; // same live cluster already
+          if (attestedBySlug.has(x) || attestedBySlug.has(y)) {
+            summary.skippedAttested = (summary.skippedAttested || 0) + 1;
+            continue; // attested wording is contractual: never subject-merged
+          }
           const pk = pairKey(x, y);
           if (!pk || decided.has(pk)) continue; // decided: negative memory, free forever
           const [lo, hi] = pk.split('|'); // lo < hi: the deterministic survivor

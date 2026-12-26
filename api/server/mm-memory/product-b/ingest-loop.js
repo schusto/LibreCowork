@@ -2013,35 +2013,13 @@ function createIngestionLoop({
       };
     }
 
-    // MM-67 (BE-13): the nightly alias-merge sub-pass (all requested users).
-    // Append-only ledger writes through store.appendRow; idempotent replays.
-    // Default off: disabled runs record the reason and touch nothing.
-    if (users.length && aliasMergeEnabled()) {
-      summary.aliasMerge = [];
-      for (const uid of [...new Set(users)]) {
-        try {
-          const am = await ensureAliasMerge();
-          const r = await am.runPass({ userId: uid });
-          summary.aliasMerge.push({
-            userId: uid,
-            proposed: r.proposed,
-            merged: r.merged,
-            skipped: r.skipped,
-            // MM-110: the slugs this pass appended alias rows for.
-            slugs: r.slugs || [],
-            errors: r.errors,
-          });
-        } catch (e) {
-          summary.aliasMerge.push({ userId: uid, error: e.message });
-        }
-      }
-    } else if (users.length) {
-      summary.aliasMerge = {
-        enabled: false,
-        reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)',
-      };
-    }
-
+    // MM-175 ARBITRATION RULING (owner, 2026-12-26, M-R3 expanded): entityMerge
+    // (evidence: identity+lesson cosine) now runs BEFORE aliasMerge (heuristic:
+    // subject equality), so strong evidence stamps every pair both mechanisms
+    // could propose (shared content-derived alias ids dedupe at appendRow; the
+    // heuristic's negative memory then refuses re-proposal). Operator path with
+    // capture-and-attribution: product-b/merge-arbitration.js via
+    // scripts/mm175-s4-merge.js. Both toggles remain DEFAULT OFF.
     // MM-161d: the nightly entity-merge sub-pass (all requested users).
     // Appends kind:"alias" rows through store.appendRow; idempotent replays
     // (deterministic row ids + decided-pair negative memory). Default off:
@@ -2071,6 +2049,35 @@ function createIngestionLoop({
       summary.entityMerge = {
         enabled: false,
         reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.entityMerge)',
+      };
+    }
+
+    // MM-67 (BE-13): the nightly alias-merge sub-pass (all requested users).
+    // Runs SECOND per the MM-175 arbitration ruling (consumes entityMerge verdicts
+    // through its own decided-pair filter). Append-only; idempotent; default off.
+    if (users.length && aliasMergeEnabled()) {
+      summary.aliasMerge = [];
+      for (const uid of [...new Set(users)]) {
+        try {
+          const am = await ensureAliasMerge();
+          const r = await am.runPass({ userId: uid });
+          summary.aliasMerge.push({
+            userId: uid,
+            proposed: r.proposed,
+            merged: r.merged,
+            skipped: r.skipped,
+            // MM-110: the slugs this pass appended alias rows for.
+            slugs: r.slugs || [],
+            errors: r.errors,
+          });
+        } catch (e) {
+          summary.aliasMerge.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (users.length) {
+      summary.aliasMerge = {
+        enabled: false,
+        reason: 'pass-disabled (default off; enable via memory.mm.ingest.passes.aliasMerge)',
       };
     }
 
