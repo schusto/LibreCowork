@@ -124,93 +124,194 @@ test('A partitionByEntitySlug: default groups find nothing, entitySlug forms one
     row('cc175a0000000002', CONV_2, REW_B, 'If a refactor looks finished run the test suite again'),
   ];
   const def = rj.planClusters(rows);
-  ok(multiConv(def).length === 0,
-     'A-default: clause-shaped subjects must NOT yield a multi-conv cluster (got ' + multiConv(def).length + ')');
+  ok(
+    multiConv(def).length === 0,
+    'A-default: clause-shaped subjects must NOT yield a multi-conv cluster (got ' +
+      multiConv(def).length +
+      ')',
+  );
   const esg = rj.planClusters(rows, { grouping: 'entitySlug' });
   ok(esg.length === 1, 'A-entitySlug: one shared-slug group (got ' + esg.length + ')');
   ok(esg[0].grouping === 'entitySlug', 'A-entitySlug: group carries its grouping tag');
   const mc = multiConv(esg);
   const keys = [...new Set(mc.map((m) => m.c.key))];
-  ok(keys.length === 1, 'A-entitySlug: exactly one DISTINCT multi-conv cluster key (got ' + keys.length + ': ' + JSON.stringify(keys) + ')');
-  ok(mc.every((m) => m.c.rows.length === 2), 'A-entitySlug: every view of the cluster holds both members');
-  ok(mc.every((m) => typeof m.c.containment === 'number'), 'A-entitySlug: cluster views carry a numeric containment');
+  ok(
+    keys.length === 1,
+    'A-entitySlug: exactly one DISTINCT multi-conv cluster key (got ' +
+      keys.length +
+      ': ' +
+      JSON.stringify(keys) +
+      ')',
+  );
+  ok(
+    mc.every((m) => m.c.rows.length === 2),
+    'A-entitySlug: every view of the cluster holds both members',
+  );
+  ok(
+    mc.every((m) => typeof m.c.containment === 'number'),
+    'A-entitySlug: cluster views carry a numeric containment',
+  );
 });
 
 test('B judgedApplyUnderEntitySlug: lifecycle-confirm WITH audit row; default grouping confirms nothing', async () => {
-  await store.appendRow(USER_A, row('cc175a0000000001', CONV_1, REW_A, 'When refactoring code the developer should run tests'));
-  await store.appendRow(USER_A, row('cc175a0000000002', CONV_2, REW_B, 'If a refactor looks finished run the test suite again'));
+  await store.appendRow(
+    USER_A,
+    row('cc175a0000000001', CONV_1, REW_A, 'When refactoring code the developer should run tests'),
+  );
+  await store.appendRow(
+    USER_A,
+    row('cc175a0000000002', CONV_2, REW_B, 'If a refactor looks finished run the test suite again'),
+  );
   const yesJudge = {
     zeroLLM: false,
     async call(tier) {
       assert.strictEqual(tier, 'recurrence');
-      return { verdict: { verdict: 'ok', text: '{"confirm": true, "reason": "same test-suite lesson"}' }, cached: false };
+      return {
+        verdict: { verdict: 'ok', text: '{"confirm": true, "reason": "same test-suite lesson"}' },
+        cached: false,
+      };
     },
   };
   // Default grouping first: the same data must confirm NOTHING (guard against
   // accidental default-path changes).
-  const defRes = await rj.applyConfirmed({ store, resolveRunner: tools, modelLayer: yesJudge, userId: USER_A, date: '2026-12-26', dryRun: true });
+  const defRes = await rj.applyConfirmed({
+    store,
+    resolveRunner: tools,
+    modelLayer: yesJudge,
+    userId: USER_A,
+    date: '2026-12-26',
+    dryRun: true,
+  });
   ok(defRes.totals.clustersJudged === 0, 'B-default: subjectKey mode judges nothing here');
-  const res = await rj.applyConfirmed({ store, resolveRunner: tools, modelLayer: yesJudge, userId: USER_A, date: '2026-12-26', grouping: 'entitySlug' });
-  ok(res.applied.length === 1, 'B-entitySlug: one cluster applied (got ' + res.applied.length + ')');
+  const res = await rj.applyConfirmed({
+    store,
+    resolveRunner: tools,
+    modelLayer: yesJudge,
+    userId: USER_A,
+    date: '2026-12-26',
+    grouping: 'entitySlug',
+  });
+  ok(
+    res.applied.length === 1,
+    'B-entitySlug: one cluster applied (got ' + res.applied.length + ')',
+  );
   const allRows = await store.listRows(USER_A, {});
   for (const id of ['cc175a0000000001', 'cc175a0000000002']) {
     const r = allRows.find((x) => x.id === id);
-    ok(r.lifecycle === 'confirmed', 'B-entitySlug: row ' + id + ' lifecycle=confirmed (got ' + r.lifecycle + ')');
+    ok(
+      r.lifecycle === 'confirmed',
+      'B-entitySlug: row ' + id + ' lifecycle=confirmed (got ' + r.lifecycle + ')',
+    );
     ok(r.attested !== true, 'B-entitySlug: row ' + id + ' attested stays false');
   }
-  const audits = allRows.filter((r) => r.kind === 'status-decision' && r.source === 'recurrence-judge');
+  const audits = allRows.filter(
+    (r) => r.kind === 'status-decision' && r.source === 'recurrence-judge',
+  );
   ok(audits.length === 1, 'B-entitySlug: exactly one audit row (got ' + audits.length + ')');
   ok(/recurrence judge/.test(audits[0].why), 'B-entitySlug: audit why marks the judge');
   // Verdict records carry operator-review enrichment (handover step 3 export).
   const v = res.judge.verdicts.find((x) => x.confirm === true);
-  ok(v && Array.isArray(v.statements) && v.statements.length === 2, 'B-enrich: verdict carries cleaned statements');
+  ok(
+    v && Array.isArray(v.statements) && v.statements.length === 2,
+    'B-enrich: verdict carries cleaned statements',
+  );
   ok(v.grouping === 'entitySlug', 'B-enrich: verdict names its grouping');
 });
 
 test('C minContainmentGateSkipsLowContainmentCluster: exact-floor applies, low pair skipped, ungated applies', async () => {
-  await store.appendRow(USER_A, row('cc175a0000000003', CONV_1, EXACT, 'Do not believe pipelines you did not start'));
-  await store.appendRow(USER_A, row('cc175a0000000004', CONV_2, EXACT.toLowerCase(), 'Trust only pipelines that you triggered yourself'));
+  await store.appendRow(
+    USER_A,
+    row('cc175a0000000003', CONV_1, EXACT, 'Do not believe pipelines you did not start'),
+  );
+  await store.appendRow(
+    USER_A,
+    row(
+      'cc175a0000000004',
+      CONV_2,
+      EXACT.toLowerCase(),
+      'Trust only pipelines that you triggered yourself',
+    ),
+  );
   // Low pair: same sentence except one trailing word -> candidate similarity
   // comfortably >= 0.6 while min-pairwise containment is (k-1)/k < 1.
   const LOW_A = 'Log every decision that changes the agreed scope before closing the ticket.';
   const LOW_B = 'Log every decision that changes the agreed scope before closing the sprint.';
-  await store.appendRow(USER_A, row('cc175a0000000005', CONV_1, LOW_A, 'Record scope decisions before closure'));
-  await store.appendRow(USER_A, row('cc175a0000000006', CONV_2, LOW_B, 'Document scope changes before wrapping up'));
+  await store.appendRow(
+    USER_A,
+    row('cc175a0000000005', CONV_1, LOW_A, 'Record scope decisions before closure'),
+  );
+  await store.appendRow(
+    USER_A,
+    row('cc175a0000000006', CONV_2, LOW_B, 'Document scope changes before wrapping up'),
+  );
   const yesJudge = {
     zeroLLM: false,
     async call() {
-      return { verdict: { verdict: 'ok', text: '{"confirm": true, "reason": "stub yes"}' }, cached: false };
+      return {
+        verdict: { verdict: 'ok', text: '{"confirm": true, "reason": "stub yes"}' },
+        cached: false,
+      };
     },
   };
   const gated = await rj.applyConfirmed({
-    store, resolveRunner: tools, modelLayer: yesJudge, userId: USER_A,
-    date: '2026-12-26', grouping: 'entitySlug', minContainment: 1,
+    store,
+    resolveRunner: tools,
+    modelLayer: yesJudge,
+    userId: USER_A,
+    date: '2026-12-26',
+    grouping: 'entitySlug',
+    minContainment: 1,
   });
   const appliedIds = gated.applied.flatMap((a) => a.member_ids);
-  ok(appliedIds.includes('cc175a0000000003') && appliedIds.includes('cc175a0000000004'),
-     'C-gate-on: exact-text cluster (containment 1.0) applies under the gate');
-  ok(!appliedIds.includes('cc175a0000000005') && !appliedIds.includes('cc175a0000000006'),
-     'C-gate-on: low-containment pair NOT applied');
+  ok(
+    appliedIds.includes('cc175a0000000003') && appliedIds.includes('cc175a0000000004'),
+    'C-gate-on: exact-text cluster (containment 1.0) applies under the gate',
+  );
+  ok(
+    !appliedIds.includes('cc175a0000000005') && !appliedIds.includes('cc175a0000000006'),
+    'C-gate-on: low-containment pair NOT applied',
+  );
   const skiplike = gated.skipped.filter((s) => /below min-containment/.test(String(s.why)));
-  ok(skiplike.length === 1, 'C-gate-on: exactly one skip entry naming the bar (got ' + JSON.stringify(gated.skipped) + ')');
-  ok(typeof skiplike[0].containment === 'number' && skiplike[0].containment < 1,
-     'C-gate-on: skip reports numeric containment below the bar (got ' + skiplike[0].containment + ')');
+  ok(
+    skiplike.length === 1,
+    'C-gate-on: exactly one skip entry naming the bar (got ' + JSON.stringify(gated.skipped) + ')',
+  );
+  ok(
+    typeof skiplike[0].containment === 'number' && skiplike[0].containment < 1,
+    'C-gate-on: skip reports numeric containment below the bar (got ' +
+      skiplike[0].containment +
+      ')',
+  );
   let allRows = await store.listRows(USER_A, {});
   for (const id of ['cc175a0000000005', 'cc175a0000000006']) {
     const r = allRows.find((x) => x.id === id);
     ok(r.lifecycle === 'assumption', 'C-gate-on: skipped row ' + id + ' stays an assumption');
   }
-  ok(!allRows.some((r) => r.kind === 'status-decision' && ['cc175a0000000005', 'cc175a0000000006'].includes(r.fact_id)),
-     'C-gate-on: skipped cluster wrote NO audit row');
+  ok(
+    !allRows.some(
+      (r) =>
+        r.kind === 'status-decision' &&
+        ['cc175a0000000005', 'cc175a0000000006'].includes(r.fact_id),
+    ),
+    'C-gate-on: skipped cluster wrote NO audit row',
+  );
   // COUNTER-PROOF DIRECTION: threshold unset keeps pre-MM-175 behavior -
   // the very same low pair confirms through the lifecycle path.
   const ungated = await rj.applyConfirmed({
-    store, resolveRunner: tools, modelLayer: yesJudge, userId: USER_A,
-    date: '2026-12-26', grouping: 'entitySlug',
+    store,
+    resolveRunner: tools,
+    modelLayer: yesJudge,
+    userId: USER_A,
+    date: '2026-12-26',
+    grouping: 'entitySlug',
   });
   const uIds = ungated.applied.flatMap((a) => a.member_ids);
-  ok(uIds.includes('cc175a0000000005') && uIds.includes('cc175a0000000006'),
-     'C-gate-off: without the threshold the low pair confirms normally (got ' + JSON.stringify(ungated.applied) + ')');
+  ok(
+    uIds.includes('cc175a0000000005') && uIds.includes('cc175a0000000006'),
+    'C-gate-off: without the threshold the low pair confirms normally (got ' +
+      JSON.stringify(ungated.applied) +
+      ')',
+  );
 });
 
 test('D unknownGroupingThrows: typo in grouping fails loudly', () => {

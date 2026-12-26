@@ -323,9 +323,21 @@ async function judgeClusters(opts) {
         degradedReason = 'no model layer (zero-LLM)';
       } else {
         const { input, promptText } = judgePrompt(g.subject, c.rows);
+        // MM-175 S3b: PREBUILT MESSAGES (the MM-104 seam, like the combined
+        // tier). Required because core/model.js uses promptText ONLY for the
+        // memo-key hash and does not forward it to the transport; without
+        // prebuilt messages the judge's own instruction never reaches the
+        // wire (measured on the first live dry-run: the model answered with
+        // the transport's fallback link-judge vocabulary, every verdict
+        // unparseable, exit 0). input/promptText stay in the request: they
+        // drive shaping and memo identity exactly as before.
         const result = await modelLayer.call('recurrence', {
           input,
           promptText,
+          messages: [
+            { role: 'system', content: promptText },
+            { role: 'user', content: input },
+          ],
           userId: g.userId,
         });
         const v = result && result.verdict;

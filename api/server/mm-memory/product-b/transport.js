@@ -281,6 +281,13 @@ function createExtractionTransport(opts = {}) {
     // prefix). Every other tier keeps the byte-identical pre-MM-113
     // construction: extraction-prompt buildMessages(req.input).
     let messages;
+    // NOTE (MM-175 S3b, measured defect): the recurrence tier's OWN prompt
+    // reaches the wire as PREBUILT req.messages (constructed in
+    // recurrence-judge.js judgeClusters, the MM-104 seam above this chain —
+    // core/model.js hashes req.promptText for the memo key but does NOT
+    // forward it here, so a promptText-based branch would silently run the
+    // fallback prompt: the exact first-dry-run failure, every cluster
+    // answering in link-judge vocabulary). Response side: raw text below.
     if (Array.isArray(req.messages) && req.messages.length) {
       messages = req.messages;
     } else if (req.tier === 'link') {
@@ -288,24 +295,6 @@ function createExtractionTransport(opts = {}) {
         typeof req.promptText === 'string' && req.promptText.trim()
           ? req.promptText
           : LINK_JUDGE_FALLBACK_SYSTEM_PROMPT;
-      messages = [
-        { role: 'system', content: system },
-        { role: 'user', content: String(req.input == null ? '' : req.input) },
-      ];
-    } else if (req.tier === 'recurrence') {
-      // MM-175 S3b DEFECT FIX (measured on the first live dry-run, 2026-12-26):
-      // the recurrence tier rode the generic extraction-envelope construction,
-      // so the extraction SYSTEM_PROMPT demanded entity/bare-array output and
-      // the judge's '{"confirm":…,"reason":…}' contract was structurally
-      // unreachable: every cluster degraded to 'unparseable verdict output'
-      // while the process exited 0. Same precedent as the personal tier below:
-      // a tier with its OWN complete prompt must not be wrapped. system =
-      // req.promptText (recurrence-judge judgePrompt()'s instruction), user =
-      // req.input VERBATIM (the side-by-side statements).
-      const system =
-        typeof req.promptText === 'string' && req.promptText.trim()
-          ? req.promptText
-          : LINK_JUDGE_FALLBACK_SYSTEM_PROMPT; // only reachable on misuse; harmless shape guard
       messages = [
         { role: 'system', content: system },
         { role: 'user', content: String(req.input == null ? '' : req.input) },
