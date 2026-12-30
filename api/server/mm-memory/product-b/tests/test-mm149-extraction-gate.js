@@ -145,8 +145,10 @@ test('1: gate predicate — clear cuts rejected, complete/uppercase/punct pass',
   ok(!mm149LooksTruncated('Stop!'), 'exclamation passes');
   // Word-final UPPERCASE letter: the handover rule is lowercase-only;
   // the live store holds confirmed facts of this shape ("för lokal AI").
-  ok(!mm149LooksTruncated('2026 har Mac kommit till pga av dess prestanda för lokal AI'),
-    'word-final uppercase passes');
+  ok(
+    !mm149LooksTruncated('2026 har Mac kommit till pga av dess prestanda för lokal AI'),
+    'word-final uppercase passes',
+  );
   // Punctuation-terminated fragments pass.
   ok(!mm149LooksTruncated('tail (see notes)'), 'closing paren passes');
   // KNOWN false rejection (documented in transport.js): a lesson ending on
@@ -184,7 +186,11 @@ test('2: transport old path — truncated lesson dropped, reason surfaced', asyn
         ),
       ),
   });
-  const res = await transport.call({ tier: 'extraction', model: 'test-model', input: 'x'.repeat(100) });
+  const res = await transport.call({
+    tier: 'extraction',
+    model: 'test-model',
+    input: 'x'.repeat(100),
+  });
   assert.strictEqual(res.verdict.verdict, 'ok');
   assert.strictEqual(res.verdict.proposals.length, 1, 'only the complete lesson survives');
   assert.strictEqual(res.verdict.proposals[0].lesson, GOOD);
@@ -249,8 +255,14 @@ test('4: proposeLessons — batch.gate_reasons carries the transport reasons', a
   const client = new MongoClient(URI, { serverSelectionTimeoutMS: 5000 });
   await client.connect();
   try {
-    await client.db(DB_NAME).collection('conversations').deleteMany({ conversationId: 'conv-b149-gate' });
-    await client.db(DB_NAME).collection('messages').deleteMany({ conversationId: 'conv-b149-gate' });
+    await client
+      .db(DB_NAME)
+      .collection('conversations')
+      .deleteMany({ conversationId: 'conv-b149-gate' });
+    await client
+      .db(DB_NAME)
+      .collection('messages')
+      .deleteMany({ conversationId: 'conv-b149-gate' });
     await client.db(DB_NAME).collection('conversations').insertOne(convoDoc('conv-b149-gate'));
     await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b149-gate', 1));
     const adapter = createIngestAdapter({
@@ -276,7 +288,11 @@ test('4: proposeLessons — batch.gate_reasons carries the transport reasons', a
       ),
     });
     const layer = createModelLayer({ transport, tiers: { extractionModel: 'stub-model' } });
-    const batches = await adapter.proposeLessons({ modelLayer: layer, userId: USER, conversations: turns });
+    const batches = await adapter.proposeLessons({
+      modelLayer: layer,
+      userId: USER,
+      conversations: turns,
+    });
     assert.strictEqual(batches.length, 1, 'one batch');
     const batch = batches[0].batch;
     assert.strictEqual(batch.proposals.length, 1, 'only the complete proposal mapped');
@@ -336,8 +352,23 @@ async function runLoop({ passes, fetchImpl }) {
     model: 'stub-model',
     fetchImpl,
   });
-  const modelLayer = createModelLayer({ transport, tiers: { extractionModel: 'stub-model', combinedModel: 'stub-model', personalModel: 'stub-model', momentModel: 'stub-model', baselineModel: 'stub-model', topicModel: 'stub-model', distillModel: 'stub-model' } });
-  const promptStore = promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME, adminEditable: true });
+  const modelLayer = createModelLayer({
+    transport,
+    tiers: {
+      extractionModel: 'stub-model',
+      combinedModel: 'stub-model',
+      personalModel: 'stub-model',
+      momentModel: 'stub-model',
+      baselineModel: 'stub-model',
+      topicModel: 'stub-model',
+      distillModel: 'stub-model',
+    },
+  });
+  const promptStore = promptStoreMod.createPromptStore({
+    mongoClient: client,
+    dbName: DB_NAME,
+    adminEditable: true,
+  });
   await promptStore.init();
   const loop = createIngestionLoop({
     store,
@@ -368,7 +399,11 @@ test('5: old path e2e — truncated lesson produces no row, reason in summary', 
   // Rows from THIS conversation only: earlier tests' rows persist (pointers
   // advance per conversation, the store is shared within the test run).
   const oldRows = rows.filter((r) => r.conv === 'conv-b149-old');
-  assert.strictEqual(oldRows.length, 1, `exactly one row from conv-b149-old, got ${oldRows.length}`);
+  assert.strictEqual(
+    oldRows.length,
+    1,
+    `exactly one row from conv-b149-old, got ${oldRows.length}`,
+  );
   assert.strictEqual(oldRows[0].lesson, GOOD);
   ok(
     rows.every((r) => r.lesson !== TRUNCATED),
@@ -385,13 +420,32 @@ test('6: combined path e2e — extraction section gated, reason carries section'
   await client.db(DB_NAME).collection('conversations').insertOne(convoDoc('conv-b149-comb'));
   // The personal-section quote gate requires the quote VERBATIM in a user
   // turn: this conversation's third user turn carries Q_SELF verbatim.
-  await client.db(DB_NAME).collection('messages').insertMany([
-    userMsg('conv-b149-comb', `please always verify the build before you claim it is fixed (conv-b149-comb)`, ts(5)),
-    userMsg('conv-b149-comb', `also write the migration script before touching the schema (conv-b149-comb)`, ts(6)),
-    userMsg('conv-b149-comb', `${Q_SELF}, and I prefer intervalHours over cron for scheduled jobs (conv-b149-comb)`, ts(7)),
-    agentMsg('conv-b149-comb', 'Understood (conv-b149-comb).', ts(8)),
-  ]);
-  const promptStore = promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME, adminEditable: true });
+  await client
+    .db(DB_NAME)
+    .collection('messages')
+    .insertMany([
+      userMsg(
+        'conv-b149-comb',
+        `please always verify the build before you claim it is fixed (conv-b149-comb)`,
+        ts(5),
+      ),
+      userMsg(
+        'conv-b149-comb',
+        `also write the migration script before touching the schema (conv-b149-comb)`,
+        ts(6),
+      ),
+      userMsg(
+        'conv-b149-comb',
+        `${Q_SELF}, and I prefer intervalHours over cron for scheduled jobs (conv-b149-comb)`,
+        ts(7),
+      ),
+      agentMsg('conv-b149-comb', 'Understood (conv-b149-comb).', ts(8)),
+    ]);
+  const promptStore = promptStoreMod.createPromptStore({
+    mongoClient: client,
+    dbName: DB_NAME,
+    adminEditable: true,
+  });
   await promptStore.init();
   // The combined path needs an injected personalLearningPass + promptStore.
   const passes = {
@@ -424,29 +478,50 @@ test('6: combined path e2e — extraction section gated, reason carries section'
   // Rows from THIS conversation only (the store is shared within the run;
   // test 5's row persists).
   const rows = allRows.filter((r) => r.conv === 'conv-b149-comb');
-  assert.strictEqual(rows.length, 2, `two rows from conv-b149-comb (good + personal), got ${rows.length}`);
+  assert.strictEqual(
+    rows.length,
+    2,
+    `two rows from conv-b149-comb (good + personal), got ${rows.length}`,
+  );
   ok(
     rows.every((r) => r.lesson !== TRUNCATED),
     'the truncated extraction lesson produced NO row',
   );
   const goodRow = rows.find((r) => r.lesson === GOOD);
-  ok(goodRow, `the complete lesson persisted: ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 30)))}`);
-  const personalRow = rows.find((r) => r.lesson === 'The user has been a backend engineer for twelve years.');
-  ok(personalRow, `the personal section row persisted: ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 30)))}`);
+  ok(
+    goodRow,
+    `the complete lesson persisted: ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 30)))}`,
+  );
+  const personalRow = rows.find(
+    (r) => r.lesson === 'The user has been a backend engineer for twelve years.',
+  );
+  ok(
+    personalRow,
+    `the personal section row persisted: ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 30)))}`,
+  );
   const gateReason = summary.reasons.find(
     (r) =>
       String(r.reason || '').startsWith('malformed:incomplete-sentence') &&
       r.section === 'extraction',
   );
-  ok(gateReason, `summary.reasons carries section=extraction gate reason: ${JSON.stringify(summary.reasons)}`);
+  ok(
+    gateReason,
+    `summary.reasons carries section=extraction gate reason: ${JSON.stringify(summary.reasons)}`,
+  );
   assert.strictEqual(gateReason.conv, 'conv-b149-comb', 'reason points at the conversation');
 });
 
 // ── 7. prompt strengthening ─────────────────────────────────────────────────
 test('7: prompts — completeness + language rules in all three surfaces', () => {
-  ok(/COMPLETE|complete/i.test(SYSTEM_PROMPT), 'extraction-prompt.js carries the completeness rule');
+  ok(
+    /COMPLETE|complete/i.test(SYSTEM_PROMPT),
+    'extraction-prompt.js carries the completeness rule',
+  );
   ok(/transliterate/i.test(SYSTEM_PROMPT), 'extraction-prompt.js carries the language rule');
-  ok(/COMPLETE|complete/i.test(COMBINED_ENVELOPE_SPEC), 'envelope spec carries the completeness rule');
+  ok(
+    /COMPLETE|complete/i.test(COMBINED_ENVELOPE_SPEC),
+    'envelope spec carries the completeness rule',
+  );
   ok(/transliterate/i.test(COMBINED_ENVELOPE_SPEC), 'envelope spec carries the language rule');
   const fs = require('fs');
   const txt = fs.readFileSync(path.join(PRODUCT_B_DIR, 'prompts', 'memory-extraction.txt'), 'utf8');

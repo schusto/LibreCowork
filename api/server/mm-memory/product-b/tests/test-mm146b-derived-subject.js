@@ -33,7 +33,6 @@ const path = require('path');
 const assert = require('assert');
 
 const PRODUCT_B_DIR = path.resolve(__dirname, '..');
-const MM_DIR = path.resolve(PRODUCT_B_DIR, '..');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const republishMod = require(path.join(PRODUCT_B_DIR, 'republish.js'));
 
@@ -77,8 +76,7 @@ function lessonRow(id, slug, lesson, over) {
   );
 }
 
-const L_SUBJECTLESS =
-  'The nightly republish runs after the growth passes, never before it.';
+const L_SUBJECTLESS = 'The nightly republish runs after the growth passes, never before it.';
 // A lesson with no honest subject derivable: no content tokens at all
 // (digits and symbols only). A letter-run like 'zzz qqq xyz' DOES derive
 // (the rule is honest-derivation from content tokens, not a gibberish
@@ -87,7 +85,9 @@ const L_GARBAGE = '### 123 !! 456';
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
 
-let client, s, dbsBefore = [];
+let client,
+  s,
+  dbsBefore = [];
 
 (async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -132,7 +132,11 @@ let client, s, dbsBefore = [];
     // The stored page carries it too (the projection is rebuilt from the
     // ledger each republish, so this must hold from the ledger alone).
     const stored = await s.getPage(USER, { slug: 'alpha-team' });
-    assert.strictEqual(stored.subject, first.subject, 'the stored page carries the derived subject');
+    assert.strictEqual(
+      stored.subject,
+      first.subject,
+      'the stored page carries the derived subject',
+    );
   });
 
   // ── 2. derivation is deterministic from the row, independent of page state ─
@@ -140,10 +144,7 @@ let client, s, dbsBefore = [];
   await test('2: the derivation depends only on the row (fresh vs existing page state)', async () => {
     // Same lesson text, different slug/page: the derivation of the SAME row
     // text must be the same phrase wherever it appears.
-    await s.appendRow(
-      USER,
-      lessonRow('b146b0000004', 'other-team', L_SUBJECTLESS),
-    );
+    await s.appendRow(USER, lessonRow('b146b0000004', 'other-team', L_SUBJECTLESS));
     const other = await republishMod.republishPage(s, USER, 'other-team', null);
     const alpha = await republishMod.republishPage(s, USER, 'alpha-team', null);
     assert.strictEqual(
@@ -203,10 +204,16 @@ let client, s, dbsBefore = [];
 
   await test('teardown: drop mm_b146_eval, print db list AFTER, assert unchanged', async () => {
     await client.db(DB_NAME).dropDatabase();
-    const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
+    const dbsAfter = (await client.db().admin().listDatabases()).databases
+      .map((d) => d.name)
+      .sort();
     console.log(`DBS AFTER : ${JSON.stringify(dbsAfter)}`);
     await client.close();
-    assert.deepStrictEqual(dbsAfter, dbsBefore, 'no database created or destroyed outside teardown');
+    assert.deepStrictEqual(
+      dbsAfter,
+      dbsBefore,
+      'no database created or destroyed outside teardown',
+    );
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -53,7 +53,9 @@
 // Pure of model layers; store I/O only. stdlib + core discipline.
 
 const path = require('path');
-const { pairKey, aliasRowId, aliasVerdicts, aliasMap } = require(path.resolve(__dirname, '..', 'core', 'alias.js'));
+const { pairKey, aliasRowId, aliasVerdicts, aliasMap } = require(
+  path.resolve(__dirname, '..', 'core', 'alias.js'),
+);
 const { tokenize } = require(path.resolve(__dirname, '..', 'core', 'search.js')); // same tokenizer republish.js uses
 
 // ── thresholds (calibrated in the original, 2026-11-09, work-graph.js:1004) ──
@@ -90,7 +92,8 @@ function similar(a, b, threshold = 0.7) {
 
 /** Drop non-strings, exact duplicates and near-duplicates (the first wording wins). */
 function dedup(arr) {
-  const out = [], outTokens = [];
+  const out = [],
+    outTokens = [];
   for (const s of arr) {
     // LLM output may contain nulls, objects, or numbers — skip anything not a string.
     if (typeof s !== 'string') continue;
@@ -106,7 +109,8 @@ function dedup(arr) {
 
 /** Trimmed, comma-free, case-insensitively unique keywords; non-strings dropped. */
 function cleanKeywords(list) {
-  const seen = new Set(), out = [];
+  const seen = new Set(),
+    out = [];
   for (const k of Array.isArray(list) ? list : String(list || '').split(',')) {
     if (typeof k !== 'string') continue;
     const t = k
@@ -122,11 +126,18 @@ function cleanKeywords(list) {
 
 /** Union by slug, the first reason wins, capped. Entries are { slug, name, why }. */
 function mergeSeeAlsoEntries(a, b) {
-  const out = [], seen = new Set();
+  const out = [],
+    seen = new Set();
   for (const r of [...(a || []), ...(b || [])]) {
     if (!r || !r.slug || !r.name || seen.has(r.slug)) continue;
     seen.add(r.slug);
-    out.push({ slug: r.slug, name: r.name, why: String(r.why || '').replace(/\s+/g, ' ').trim() });
+    out.push({
+      slug: r.slug,
+      name: r.name,
+      why: String(r.why || '')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    });
   }
   return out.slice(0, MAX_SEE_ALSO);
 }
@@ -137,8 +148,14 @@ function appliesWhenFromLesson(lesson) {
 }
 
 const cosine = (a, b) => {
-  let d = 0, x = 0, y = 0;
-  for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; }
+  let d = 0,
+    x = 0,
+    y = 0;
+  for (let i = 0; i < a.length; i++) {
+    d += a[i] * b[i];
+    x += a[i] * a[i];
+    y += b[i] * b[i];
+  }
   return d / (Math.sqrt(x * y) || 1);
 };
 
@@ -169,7 +186,10 @@ function mergeEntity(existing, update, date) {
         ? update.applies_when.replace(/\s+/g, ' ').trim()
         : appliesWhenFromLesson((update.retrospective || [])[0]);
   }
-  existing.keywords = cleanKeywords([...(existing.keywords || []), ...cleanKeywords(update.keywords)]).slice(-MAX_KEYWORDS);
+  existing.keywords = cleanKeywords([
+    ...(existing.keywords || []),
+    ...cleanKeywords(update.keywords),
+  ]).slice(-MAX_KEYWORDS);
 
   existing.retrospective = dedup([...existing.retrospective, ...(update.retrospective || [])]);
   // Evidence layer: keep whichever quote is known per lesson (existing wins;
@@ -178,7 +198,10 @@ function mergeEntity(existing, update, date) {
   for (const l of existing.retrospective)
     if (!existing.quoteOf[l] && (update.quoteOf || {})[l]) existing.quoteOf[l] = update.quoteOf[l];
   existing.dead_ends = dedup([...existing.dead_ends, ...(update.dead_ends || [])]);
-  existing.key_files = dedup([...(existing.key_files || []), ...(update.key_files || [])]).slice(0, 5);
+  existing.key_files = dedup([...(existing.key_files || []), ...(update.key_files || [])]).slice(
+    0,
+    5,
+  );
   existing.seeAlso = mergeSeeAlsoEntries(existing.seeAlso, update.see_also || update.seeAlso);
 
   // Normalise user_improvements to "**YYYY-MM-DD**: text" strings, then
@@ -206,16 +229,28 @@ function mergePairPages(survivor, absorbed, date) {
   merged.sources = (survivor.sources || 0) + (absorbed.sources || 0);
   merged.retrospective = dedup([...survivor.retrospective, ...(absorbed.retrospective || [])]);
   merged.dead_ends = dedup([...(survivor.dead_ends || []), ...(absorbed.dead_ends || [])]);
-  merged.user_improvements = dedup([...(survivor.user_improvements || []), ...(absorbed.user_improvements || [])]);
-  merged.key_files = dedup([...(survivor.key_files || []), ...(absorbed.key_files || [])]).slice(0, 5);
+  merged.user_improvements = dedup([
+    ...(survivor.user_improvements || []),
+    ...(absorbed.user_improvements || []),
+  ]);
+  merged.key_files = dedup([...(survivor.key_files || []), ...(absorbed.key_files || [])]).slice(
+    0,
+    5,
+  );
   merged.seeAlso = mergeSeeAlsoEntries(survivor.seeAlso, absorbed.seeAlso);
-  merged.keywords = cleanKeywords([...(survivor.keywords || []), ...(absorbed.keywords || [])]).slice(-MAX_KEYWORDS);
+  merged.keywords = cleanKeywords([
+    ...(survivor.keywords || []),
+    ...(absorbed.keywords || []),
+  ]).slice(-MAX_KEYWORDS);
   merged.updated = [survivor.updated || '', absorbed.updated || '', date || ''].sort().pop();
   if (!merged.appliesWhen) merged.appliesWhen = absorbed.appliesWhen || '';
   // Two pages meeting here means the same lesson from two conversations: the
   // merge IS the recurrence, so a merged page with 2+ sources is no longer
   // an assumption.
-  if ((merged.lifecycle === 'assumption' || absorbed.lifecycle === 'assumption') && merged.sources >= 2) {
+  if (
+    (merged.lifecycle === 'assumption' || absorbed.lifecycle === 'assumption') &&
+    merged.sources >= 2
+  ) {
     merged.lifecycle = 'confirmed';
     merged.single_source = false;
   }
@@ -257,7 +292,12 @@ function overlapRatio(a, b) {
  *     follows the resolver; see header adaptation 2).
  */
 async function mergeDuplicateEntities({ store, userId, embedder } = {}) {
-  if (!store || typeof store.listRows !== 'function' || typeof store.listPages !== 'function' || typeof store.appendRow !== 'function') {
+  if (
+    !store ||
+    typeof store.listRows !== 'function' ||
+    typeof store.listPages !== 'function' ||
+    typeof store.appendRow !== 'function'
+  ) {
     throw new Error('merge: a store with listRows/listPages/appendRow is required');
   }
   if (typeof userId !== 'string' || !userId) {
@@ -290,7 +330,9 @@ async function mergeDuplicateEntities({ store, userId, embedder } = {}) {
     if (p.scope && p.scope !== 'collaboration') continue;
     if (p.attested === true) continue;
     if (canonMap.has(p.slug) && canonMap.get(p.slug) !== p.slug) continue; // absorbed side of a live cluster
-    const facts = (p.facts || []).filter((f) => f && f.lifecycle !== 'tombstone' && typeof f.text === 'string').map((f) => f.text);
+    const facts = (p.facts || [])
+      .filter((f) => f && f.lifecycle !== 'tombstone' && typeof f.text === 'string')
+      .map((f) => f.text);
     if (!facts.length) continue;
     eligible.push({ slug: p.slug, page: p, lessons: facts });
   }
@@ -309,14 +351,16 @@ async function mergeDuplicateEntities({ store, userId, embedder } = {}) {
 
   // Identity + lesson vectors. Embedding mode when the embedder is usable;
   // keyword mode (visible) when it is absent; visible skip when it throws.
-  const identityOf = (e) => pageIdentity({ name: e.page.name, appliesWhen: e.page.applies_when || e.page.subject || '' });
+  const identityOf = (e) =>
+    pageIdentity({ name: e.page.name, appliesWhen: e.page.applies_when || e.page.subject || '' });
   let mode = 'embedding';
   let idVec = null;
   let lessonVec = null;
   if (embedder && embedder.enabled !== false && typeof embedder.embed === 'function') {
     idVec = new Map();
     try {
-      for (const e of candidates) idVec.set(e.slug, await embedder.embed(`search_document: ${identityOf(e)}`));
+      for (const e of candidates)
+        idVec.set(e.slug, await embedder.embed(`search_document: ${identityOf(e)}`));
     } catch (err) {
       summary.skipped = `embeddings-unavailable: ${err.message}`;
       return summary;
@@ -331,7 +375,10 @@ async function mergeDuplicateEntities({ store, userId, embedder } = {}) {
     if (mode === 'keyword') return null; // keyword mode compares text directly
     if (!lessonVec.has(e.slug)) {
       try {
-        lessonVec.set(e.slug, await Promise.all(e.lessons.map((l) => embedder.embed(`search_document: ${l}`))));
+        lessonVec.set(
+          e.slug,
+          await Promise.all(e.lessons.map((l) => embedder.embed(`search_document: ${l}`))),
+        );
       } catch (_) {
         lessonVec.set(e.slug, []); // per-page degrade: no lesson vectors for this page
       }
@@ -354,11 +401,13 @@ async function mergeDuplicateEntities({ store, userId, embedder } = {}) {
   }
   const ageOf = (e) => firstDateBySlug.get(e.slug) || String(e.page.updated || '');
 
-  const idTokens = mode === 'keyword' ? new Map(candidates.map((e) => [e.slug, tokenSet(identityOf(e))])) : null;
+  const idTokens =
+    mode === 'keyword' ? new Map(candidates.map((e) => [e.slug, tokenSet(identityOf(e))])) : null;
 
   for (let i = 0; i < candidates.length; i++) {
     for (let j = i + 1; j < candidates.length; j++) {
-      const a = candidates[i], b = candidates[j];
+      const a = candidates[i],
+        b = candidates[j];
       if (absorbed.has(a.slug) || absorbed.has(b.slug)) continue;
       // A pair with ANY live verdict row (merge or revoke, either direction)
       // is decided: never re-litigated (negative memory).
@@ -367,22 +416,26 @@ async function mergeDuplicateEntities({ store, userId, embedder } = {}) {
       // Same resolver cluster already: nothing to merge. NOTE: canonMap.get
       // is undefined for a slug no alias touches — two undefineds are NOT
       // the same cluster (that bug skipped every pair).
-      const ca = canonMap.get(a.slug), cb = canonMap.get(b.slug);
+      const ca = canonMap.get(a.slug),
+        cb = canonMap.get(b.slug);
       if (ca && ca === cb) continue;
 
       // Identity gate.
       if (mode === 'keyword') {
-        if (overlapRatio(idTokens.get(a.slug), idTokens.get(b.slug)) < IDENTITY_MERGE_COSINE) continue;
+        if (overlapRatio(idTokens.get(a.slug), idTokens.get(b.slug)) < IDENTITY_MERGE_COSINE)
+          continue;
       } else {
         if (cosine(idVec.get(a.slug), idVec.get(b.slug)) < IDENTITY_MERGE_COSINE) continue;
         // Lesson gate: at least one near-identical lesson pair.
-        const la = await lessonsOf(a), lb = await lessonsOf(b);
+        const la = await lessonsOf(a),
+          lb = await lessonsOf(b);
         if (!la.length || !lb.length) continue;
         if (!la.some((x) => lb.some((y) => cosine(x, y) >= LESSON_MERGE_COSINE))) continue;
       }
 
       // Survivor: more sources; tie -> the OLDER page (original's rule).
-      const sa = a.page.sources || 0, sb = b.page.sources || 0;
+      const sa = a.page.sources || 0,
+        sb = b.page.sources || 0;
       let surv, abs;
       if (sa !== sb) {
         [surv, abs] = sa > sb ? [a, b] : [b, a];

@@ -12,7 +12,7 @@
 //   1. the envelope spec (combined-prompt.js) carries a subject field in the
 //      EXTRACTION item shape (same spirit as the personal section);
 //   2. transport normalizeItems: an extraction item carrying a subject keeps
-//      it (additive passthrough); a subjectless extraction item is untouched;
+//      keeps it (additive passthrough); a subjectless extraction item untouched;
 //   3. ingest.js mapProposal (via the real proposeLessons path with a fake
 //      transport): a proposal carrying entity_hint.subject forwards it onto
 //      the contract Proposal; a subjectless proposal still works (never
@@ -41,7 +41,9 @@ const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const MM_DIR = path.resolve(PRODUCT_B_DIR, '..');
 const { createIngestAdapter, resolveDriverPath } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
 const { createModelLayer } = require(path.join(MM_DIR, 'core', 'model.js'));
-const { proposalToRow, slugify, slugify60, normalizeExtractionHint } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
+const { proposalToRow, slugify, slugify60, normalizeExtractionHint } = require(
+  path.join(PRODUCT_B_DIR, 'ingest-loop.js'),
+);
 const { COMBINED_ENVELOPE_SPEC } = require(path.join(PRODUCT_B_DIR, 'combined-prompt.js'));
 
 const DB_NAME = 'mm_b146_eval'; // isolated test db, never anything else
@@ -118,7 +120,10 @@ function fakeExtractionTransport(items) {
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
 
-let client, evalDb, adapter, dbsBefore = [];
+let client,
+  evalDb,
+  adapter,
+  dbsBefore = [];
 
 (async () => {
   const { MongoClient } = require(resolveDriverPath());
@@ -132,9 +137,21 @@ let client, evalDb, adapter, dbsBefore = [];
   await evalDb
     .collection('messages')
     .insertMany([
-      userMsg('b146-conv-0001', 'The nightly republish runs after the growth passes, always.', new Date(T0.getTime() + 1000)),
-      userMsg('b146-conv-0001', 'Ledger rows are the source of truth; markdown is a generated export.', new Date(T0.getTime() + 2000)),
-      userMsg('b146-conv-0001', 'And remember: synthetic test data only, never real content.', new Date(T0.getTime() + 3000)),
+      userMsg(
+        'b146-conv-0001',
+        'The nightly republish runs after the growth passes, always.',
+        new Date(T0.getTime() + 1000),
+      ),
+      userMsg(
+        'b146-conv-0001',
+        'Ledger rows are the source of truth; markdown is a generated export.',
+        new Date(T0.getTime() + 2000),
+      ),
+      userMsg(
+        'b146-conv-0001',
+        'And remember: synthetic test data only, never real content.',
+        new Date(T0.getTime() + 3000),
+      ),
     ]);
   adapter = createIngestAdapter({
     mongoClient: client,
@@ -205,7 +222,15 @@ let client, evalDb, adapter, dbsBefore = [];
 
   await test('3: proposeLessons — mapProposal forwards entity_hint.subject', async () => {
     const transport = fakeExtractionTransport([
-      { ...EXTRACTION_WITH_SUBJECT, entity_hint: { name: 'nightly republish order', type: 'fact', scope: 'collaboration', subject: 'nightly republish order' } },
+      {
+        ...EXTRACTION_WITH_SUBJECT,
+        entity_hint: {
+          name: 'nightly republish order',
+          type: 'fact',
+          scope: 'collaboration',
+          subject: 'nightly republish order',
+        },
+      },
       { ...EXTRACTION_WITHOUT_SUBJECT },
     ]);
     const layer = createModelLayer({ transport, tiers: { extractionModel: 'test-model' } });
@@ -231,14 +256,22 @@ let client, evalDb, adapter, dbsBefore = [];
   // ── 4. proposalToRow: real subject -> entity.subject + stable slug ─────────
 
   await test('4: proposalToRow — a real subject sets entity.subject and the stable slug', () => {
-    const batch = { batch_id: 'combined-b146-0001', source: { conversation_id: 'b146-conv-0001', date: '2026-12-20' } };
+    const batch = {
+      batch_id: 'combined-b146-0001',
+      source: { conversation_id: 'b146-conv-0001', date: '2026-12-20' },
+    };
     const row = proposalToRow(
       {
         lesson: EXTRACTION_WITH_SUBJECT.lesson,
         kind: 'fact',
         quote: EXTRACTION_WITH_SUBJECT.quote,
         verification_status: 'unverified',
-        entity_hint: { name: 'nightly republish order', type: 'fact', scope: 'collaboration', subject: 'nightly republish order' },
+        entity_hint: {
+          name: 'nightly republish order',
+          type: 'fact',
+          scope: 'collaboration',
+          subject: 'nightly republish order',
+        },
       },
       batch,
       'world',
@@ -253,7 +286,10 @@ let client, evalDb, adapter, dbsBefore = [];
   });
 
   await test('4b: proposalToRow — a subjectless extraction proposal degrades gracefully', () => {
-    const batch = { batch_id: 'combined-b146-0001', source: { conversation_id: 'b146-conv-0001', date: '2026-12-20' } };
+    const batch = {
+      batch_id: 'combined-b146-0001',
+      source: { conversation_id: 'b146-conv-0001', date: '2026-12-20' },
+    };
     const row = proposalToRow(
       {
         lesson: EXTRACTION_WITHOUT_SUBJECT.lesson,
@@ -292,14 +328,22 @@ let client, evalDb, adapter, dbsBefore = [];
   // ── 5. LABELLED_SUBJECTS guard ─────────────────────────────────────────────
 
   await test('5: proposalToRow — labelled subjects are never real subjects (case-insensitive)', () => {
-    const batch = { batch_id: 'combined-b146-0001', source: { conversation_id: 'b146-conv-0001', date: '2026-12-20' } };
+    const batch = {
+      batch_id: 'combined-b146-0001',
+      source: { conversation_id: 'b146-conv-0001', date: '2026-12-20' },
+    };
     for (const label of ['concrete', 'general', 'disputed', 'Concrete', 'GENERAL']) {
       const row = proposalToRow(
         {
           lesson: 'When the agent runs tool output, wait for a summary before continuing.',
           kind: 'fact',
           verification_status: 'unverified',
-          entity_hint: { name: 'agent-improvement', type: 'task-type', scope: 'collaboration', subject: label },
+          entity_hint: {
+            name: 'agent-improvement',
+            type: 'task-type',
+            scope: 'collaboration',
+            subject: label,
+          },
         },
         batch,
         'world',
@@ -340,7 +384,10 @@ let client, evalDb, adapter, dbsBefore = [];
     // The combined path feeds transport-normalized section items (subject is
     // TOP-LEVEL) straight into proposalToRow. Without the lift, the subject
     // never reaches entity.subject and the row lands on the hash-slug bucket.
-    const batch = { batch_id: 'combined-b146-0002', source: { conversation_id: 'b146-conv-0002', date: '2026-12-20' } };
+    const batch = {
+      batch_id: 'combined-b146-0002',
+      source: { conversation_id: 'b146-conv-0002', date: '2026-12-20' },
+    };
     const item = {
       lesson: EXTRACTION_WITH_SUBJECT.lesson,
       kind: 'fact',
@@ -350,7 +397,11 @@ let client, evalDb, adapter, dbsBefore = [];
     };
     const row = proposalToRow(normalizeExtractionHint(item), batch, 'world');
     assert.ok(row, 'row produced');
-    assert.strictEqual(row.entity.subject, 'nightly republish order', 'entity.subject is set via the lift');
+    assert.strictEqual(
+      row.entity.subject,
+      'nightly republish order',
+      'entity.subject is set via the lift',
+    );
     assert.strictEqual(
       row.entity.slug,
       slugify('nightly republish order').slice(0, 60),
@@ -361,8 +412,15 @@ let client, evalDb, adapter, dbsBefore = [];
   await test('6b: normalizeExtractionHint — additive and safe: no subject, existing hint.subject, labelled subject', () => {
     // (a) no subject anywhere: the item passes through untouched semantics
     // (subjectless row, hash-slug bucket, never throws).
-    const batch = { batch_id: 'combined-b146-0003', source: { conversation_id: 'b146-conv-0003', date: '2026-12-20' } };
-    const bare = { lesson: EXTRACTION_WITHOUT_SUBJECT.lesson, kind: 'fact', quote: EXTRACTION_WITHOUT_SUBJECT.quote };
+    const batch = {
+      batch_id: 'combined-b146-0003',
+      source: { conversation_id: 'b146-conv-0003', date: '2026-12-20' },
+    };
+    const bare = {
+      lesson: EXTRACTION_WITHOUT_SUBJECT.lesson,
+      kind: 'fact',
+      quote: EXTRACTION_WITHOUT_SUBJECT.quote,
+    };
     const bareRow = proposalToRow(normalizeExtractionHint(bare), batch, 'world');
     assert.ok(bareRow, 'bare item still produces a row');
     // MM-161c: a bare item is a FALLBACK row. The MM-158 derivation may set
@@ -383,10 +441,17 @@ let client, evalDb, adapter, dbsBefore = [];
       entity_hint: { name: 'n', type: 'fact', scope: 'collaboration', subject: 'hint subject' },
     };
     const lifted = normalizeExtractionHint(withHint);
-    assert.strictEqual(lifted.entity_hint.subject, 'hint subject', 'entity_hint.subject is never overwritten');
+    assert.strictEqual(
+      lifted.entity_hint.subject,
+      'hint subject',
+      'entity_hint.subject is never overwritten',
+    );
 
     // (c) a LABELLED_SUBJECT top-level subject stays out of entity.subject.
-    const labelled = { lesson: 'When the agent runs tool output, wait for a summary before continuing.', subject: 'concrete' };
+    const labelled = {
+      lesson: 'When the agent runs tool output, wait for a summary before continuing.',
+      subject: 'concrete',
+    };
     const labelledRow = proposalToRow(normalizeExtractionHint(labelled), batch, 'world');
     assert.ok(labelledRow, 'row produced');
     // MM-146 guard: the LABEL itself never lands on entity.subject (MM-158
@@ -406,10 +471,16 @@ let client, evalDb, adapter, dbsBefore = [];
 
   await test('teardown: drop mm_b146_eval, print db list AFTER, assert unchanged', async () => {
     await evalDb.dropDatabase();
-    const dbsAfter = (await client.db().admin().listDatabases()).databases.map((d) => d.name).sort();
+    const dbsAfter = (await client.db().admin().listDatabases()).databases
+      .map((d) => d.name)
+      .sort();
     console.log(`DBS AFTER : ${JSON.stringify(dbsAfter)}`);
     await client.close();
-    assert.deepStrictEqual(dbsAfter, dbsBefore, 'no database created or destroyed outside teardown');
+    assert.deepStrictEqual(
+      dbsAfter,
+      dbsBefore,
+      'no database created or destroyed outside teardown',
+    );
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

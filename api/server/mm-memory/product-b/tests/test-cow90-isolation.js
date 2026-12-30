@@ -418,19 +418,26 @@ test('renderer: every field formatSearchHit/mmFreshnessBits reads is present', a
   ok(typeof alpha.name === 'string' && alpha.name.length > 0, 'renderer: name present');
   ok(typeof alpha.scope === 'string', 'renderer: scope present');
   ok(typeof alpha.summary === 'string' && alpha.summary.length > 0, 'renderer: summary present');
-  ok(typeof alpha.updated === 'string' || typeof alpha.valid_from === 'string',
-    'renderer: updated or valid_from present');
+  ok(
+    typeof alpha.updated === 'string' || typeof alpha.valid_from === 'string',
+    'renderer: updated or valid_from present',
+  );
   // mmFreshnessBits reads attested (=== false -> 'unattested') and invalid_at
   // (-> 'INVALIDATED'). attested is a boolean on the hit when the page carries
   // it; invalid_at is optional (absent here, which is the AGED case).
   if (alpha.attested !== undefined) ok(typeof alpha.attested === 'boolean', 'attested boolean');
   if (alpha.invalid_at !== undefined) ok(typeof alpha.invalid_at === 'string', 'invalid_at string');
   // The AGED branch requires factScope: scope 'person' or 'context'.
-  ok(alpha.scope === 'person' || alpha.scope === 'context',
-    `renderer AGED needs person|context scope, got: ${alpha.scope}`);
+  ok(
+    alpha.scope === 'person' || alpha.scope === 'context',
+    `renderer AGED needs person|context scope, got: ${alpha.scope}`,
+  );
   // The row-level hit shows invalid_at (the INVALIDATED bit) with the right shape.
   const fresh = res.hits.find((h) => h.slug === 'fresh-row');
-  ok(fresh && typeof fresh.invalid_at === 'string', 'row hit carries invalid_at for the INVALIDATED bit');
+  ok(
+    fresh && typeof fresh.invalid_at === 'string',
+    'row hit carries invalid_at for the INVALIDATED bit',
+  );
   assertValidHit(alpha, 'A/alpha-page');
 });
 

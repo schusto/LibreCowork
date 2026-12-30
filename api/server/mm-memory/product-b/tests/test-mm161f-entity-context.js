@@ -115,14 +115,56 @@ function lessonRow(id, entity) {
   };
 }
 const ROWS = [
-  lessonRow('r1', { name: ENTITY.name, type: ENTITY.type, slug: ENTITY.slug, scope: 'collaboration', applies_when: ENTITY.applies_when }),
-  lessonRow('r2', { name: ENTITY.name, type: ENTITY.type, slug: ENTITY.slug, scope: 'collaboration', applies_when: ENTITY.applies_when }),
-  lessonRow('r3', { name: 'Read The Governing Document', type: 'task-type', slug: 'read-the-governing-document', scope: 'collaboration' }),
-  lessonRow('r4', { name: SUBJECT_DURABLE, type: 'fact', slug: 'build-verification-practice', scope: 'person', subject: SUBJECT_DURABLE }),
-  lessonRow('r5', { name: SUBJECT_DURABLE, type: 'fact', slug: 'build-verification-practice', scope: 'person', subject: SUBJECT_DURABLE }),
-  lessonRow('r6', { name: SUBJECT_TITLE_SHAPED, type: 'fact', slug: 'matcha', scope: 'person', subject: SUBJECT_TITLE_SHAPED }),
+  lessonRow('r1', {
+    name: ENTITY.name,
+    type: ENTITY.type,
+    slug: ENTITY.slug,
+    scope: 'collaboration',
+    applies_when: ENTITY.applies_when,
+  }),
+  lessonRow('r2', {
+    name: ENTITY.name,
+    type: ENTITY.type,
+    slug: ENTITY.slug,
+    scope: 'collaboration',
+    applies_when: ENTITY.applies_when,
+  }),
+  lessonRow('r3', {
+    name: 'Read The Governing Document',
+    type: 'task-type',
+    slug: 'read-the-governing-document',
+    scope: 'collaboration',
+  }),
+  lessonRow('r4', {
+    name: SUBJECT_DURABLE,
+    type: 'fact',
+    slug: 'build-verification-practice',
+    scope: 'person',
+    subject: SUBJECT_DURABLE,
+  }),
+  lessonRow('r5', {
+    name: SUBJECT_DURABLE,
+    type: 'fact',
+    slug: 'build-verification-practice',
+    scope: 'person',
+    subject: SUBJECT_DURABLE,
+  }),
+  lessonRow('r6', {
+    name: SUBJECT_TITLE_SHAPED,
+    type: 'fact',
+    slug: 'matcha',
+    scope: 'person',
+    subject: SUBJECT_TITLE_SHAPED,
+  }),
   // Bookkeeping: carries a kind, must never count as a lesson.
-  { id: 'r7', kind: 'cooccur', conv: 'c', date: '2026-12-29', entity: { name: ENTITY.name, slug: ENTITY.slug }, lesson: undefined },
+  {
+    id: 'r7',
+    kind: 'cooccur',
+    conv: 'c',
+    date: '2026-12-29',
+    entity: { name: ENTITY.name, slug: ENTITY.slug },
+    lesson: undefined,
+  },
   // Entity-less lesson row: skipped before any .entity access.
   { id: 'r8', conv: 'c', date: '2026-12-29', lesson: 'no entity here' },
 ];
@@ -141,7 +183,11 @@ test('1: ledgerEntities returns existing entities, most lessons first, capped at
   assert.strictEqual(ents[0].slug, ENTITY.slug, `most lessons first: ${JSON.stringify(ents[0])}`);
   assert.strictEqual(ents[0].n, 2, `count n=2: ${ents[0].n}`);
   assert.strictEqual(ents[0].name, ENTITY.name);
-  assert.strictEqual(ents[0].appliesWhen, ENTITY.applies_when, 'appliesWhen carried from applies_when');
+  assert.strictEqual(
+    ents[0].appliesWhen,
+    ENTITY.applies_when,
+    'appliesWhen carried from applies_when',
+  );
   assert.strictEqual(ents[1].slug, 'read-the-governing-document');
   // The cap: limit 2 -> the top two, never more.
   const capped = await ec.ledgerEntities(stubStore(ROWS), USER, 1);
@@ -154,15 +200,29 @@ test('1: ledgerEntities returns existing entities, most lessons first, capped at
 
 test('2: formatEntityContext renders the section with exact slugs and the reuse instruction', () => {
   const section = ec.formatEntityContext([
-    { slug: ENTITY.slug, name: ENTITY.name, type: ENTITY.type, appliesWhen: ENTITY.applies_when, n: 2 },
-    { slug: 'read-the-governing-document', name: 'Read The Governing Document', type: 'task-type', n: 1 },
+    {
+      slug: ENTITY.slug,
+      name: ENTITY.name,
+      type: ENTITY.type,
+      appliesWhen: ENTITY.applies_when,
+      n: 2,
+    },
+    {
+      slug: 'read-the-governing-document',
+      name: 'Read The Governing Document',
+      type: 'task-type',
+      n: 1,
+    },
   ]);
   ok(section.includes('## EXISTING ENTITIES IN THE WIKI'), `section header: ${section}`);
   ok(section.includes(`slug "${ENTITY.slug}"`), `exact slug quoted: ${section}`);
   ok(section.includes(ENTITY.name), 'entity name rendered');
   ok(section.includes('applies when'), `applies-when line: ${section}`);
   ok(/Use the exact slug/.test(section), 'exact-slug instruction');
-  ok(/Only create a new entity when none of these is a reasonable match/.test(section), 'new-entity-only-when-no-match instruction');
+  ok(
+    /Only create a new entity when none of these is a reasonable match/.test(section),
+    'new-entity-only-when-no-match instruction',
+  );
   // Conservative on ambiguity: empty catalogue appends NOTHING.
   assert.strictEqual(ec.formatEntityContext([]), '', 'empty -> empty string');
   assert.strictEqual(ec.formatEntityContext(null), '', 'null -> empty string');
@@ -171,12 +231,12 @@ test('2: formatEntityContext renders the section with exact slugs and the reuse 
 test('3: subjectCatalogue clusters by subject, ranks by corroboration, EXCLUDES title-shaped subjects', async () => {
   const cat = await ec.subjectCatalogue(stubStore(ROWS), USER);
   ok(cat.includes('## EXISTING SUBJECTS'), `header: ${cat}`);
-  ok(cat.includes(`- ${SUBJECT_DURABLE} [person]`), `durable subject offered with scope: ${JSON.stringify(cat)}`);
-  ok(!cat.includes(SUBJECT_TITLE_SHAPED), `title-shaped subject excluded: ${cat}`);
   ok(
-    /never copy or re-create those shapes/.test(cat),
-    `the exclusion note names the rule: ${cat}`,
+    cat.includes(`- ${SUBJECT_DURABLE} [person]`),
+    `durable subject offered with scope: ${JSON.stringify(cat)}`,
   );
+  ok(!cat.includes(SUBJECT_TITLE_SHAPED), `title-shaped subject excluded: ${cat}`);
+  ok(/never copy or re-create those shapes/.test(cat), `the exclusion note names the rule: ${cat}`);
   // Empty store -> empty string (the prompt instruction stands alone).
   assert.strictEqual(await ec.subjectCatalogue(stubStore([]), USER), '', 'empty -> ""');
 });
@@ -206,20 +266,46 @@ test('4: wiring + memo identity — context rides OUTSIDE the hashed material', 
   // The deferral is DOCUMENTED in the module (the literal name would trip
   // this lock itself); the embedding-dependent feeder is absent.
   const ecSrc = fs.readFileSync(path.join(PRODUCT_B_DIR, 'entity-context.js'), 'utf8');
-  ok(/DEFERRAL/.test(ecSrc) && /embedding leg/.test(ecSrc), 'the relevantPagesFor deferral is documented');
+  ok(
+    /DEFERRAL/.test(ecSrc) && /embedding leg/.test(ecSrc),
+    'the relevantPagesFor deferral is documented',
+  );
   ok(!/embeddings?\.js|vector-search/.test(ecSrc), 'no embedding dependency in the feeders');
 });
 
 // ── 5-6. end-to-end through the ingestion loop (isolated db) ────────────────
 
 function userMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: true, sender: 'User', text, createdAt: when, messageId: `${convId}-u-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: true,
+    sender: 'User',
+    text,
+    createdAt: when,
+    messageId: `${convId}-u-${when.getTime()}`,
+  };
 }
 function agentMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: false, sender: 'Test Agent', text: '', content: [{ type: 'text', text }], createdAt: when, messageId: `${convId}-a-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: false,
+    sender: 'Test Agent',
+    text: '',
+    content: [{ type: 'text', text }],
+    createdAt: when,
+    messageId: `${convId}-a-${when.getTime()}`,
+  };
 }
 function convoDoc(convId) {
-  return { conversationId: convId, user: USER, title: 'synthetic', createdAt: T0, updatedAt: ts(60), isArchived: false, endpoint: 'test' };
+  return {
+    conversationId: convId,
+    user: USER,
+    title: 'synthetic',
+    createdAt: T0,
+    updatedAt: ts(60),
+    isArchived: false,
+    endpoint: 'test',
+  };
 }
 // Signal-rich conversation (>= 3 user turns, > 60 user chars). The first
 // user turn carries Q_USER verbatim (the quote gate requires it).
@@ -259,9 +345,7 @@ function extractionFetch() {
             slug: ENTITY.slug,
             applies_when: ENTITY.applies_when,
             keywords: ['verification'],
-            retrospective: [
-              { lesson: L_GOOD, quote: `${Q_USER} (${cid})` },
-            ],
+            retrospective: [{ lesson: L_GOOD, quote: `${Q_USER} (${cid})` }],
           },
         ]),
       ),
@@ -303,7 +387,10 @@ function combinedFetch() {
   };
 }
 
-let client, store, adapter, dbsBefore = [];
+let client,
+  store,
+  adapter,
+  dbsBefore = [];
 
 async function runLoop({ fetchImpl, passes }) {
   const transport = transportMod.createExtractionTransport({
@@ -313,15 +400,35 @@ async function runLoop({ fetchImpl, passes }) {
   });
   const modelLayer = createModelLayer({
     transport,
-    tiers: { extractionModel: 'stub-model', combinedModel: 'stub-model', personalModel: 'stub-model' },
+    tiers: {
+      extractionModel: 'stub-model',
+      combinedModel: 'stub-model',
+      personalModel: 'stub-model',
+    },
   });
-  const ps = promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME, adminEditable: true });
+  const ps = promptStoreMod.createPromptStore({
+    mongoClient: client,
+    dbName: DB_NAME,
+    adminEditable: true,
+  });
   await ps.init();
   const resolvedPasses = passes || {};
-  if (resolvedPasses.personalLearningPass === undefined && resolvedPasses.personalLearning === true) {
-    resolvedPasses.personalLearningPass = passesMod.createPersonalLearningPass({ promptStore: ps, store });
+  if (
+    resolvedPasses.personalLearningPass === undefined &&
+    resolvedPasses.personalLearning === true
+  ) {
+    resolvedPasses.personalLearningPass = passesMod.createPersonalLearningPass({
+      promptStore: ps,
+      store,
+    });
   }
-  const loop = createIngestionLoop({ store, modelLayer, ingestAdapter: adapter, promptStore: ps, passes: resolvedPasses });
+  const loop = createIngestionLoop({
+    store,
+    modelLayer,
+    ingestAdapter: adapter,
+    promptStore: ps,
+    passes: resolvedPasses,
+  });
   return loop.runPass({ userIds: [USER] });
 }
 function resetPointers() {
@@ -351,12 +458,15 @@ test('setup: connect, record db list BEFORE, drop and seed mm_b161f_eval', async
     msgCollection: 'messages',
   });
   await adapter.initState();
-  await client.db(DB_NAME).collection('conversations').insertMany([convoDoc('conv-b161f-first'), convoDoc('conv-b161f-second')]);
+  await client
+    .db(DB_NAME)
+    .collection('conversations')
+    .insertMany([convoDoc('conv-b161f-first'), convoDoc('conv-b161f-second')]);
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b161f-first', 1));
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b161f-second', 10));
 });
 
-test('5a: extraction path — the SECOND conversation\'s call carries the FIRST entity in the appended context', async () => {
+test("5a: extraction path — the SECOND conversation's call carries the FIRST entity in the appended context", async () => {
   wireCalls = [];
   const summary = await runLoop({
     fetchImpl: extractionFetch(),
@@ -370,13 +480,19 @@ test('5a: extraction path — the SECOND conversation\'s call carries the FIRST 
   const secondText = secondCall.body.messages.map((m) => String(m.content)).join('\n');
   // The first conversation runs against an EMPTY ledger: no section is
   // appended (conservative: never fabricate).
-  ok(!firstText.includes('## EXISTING ENTITIES'), `first call appends nothing on an empty ledger: ${firstText.slice(0, 200)}`);
+  ok(
+    !firstText.includes('## EXISTING ENTITIES'),
+    `first call appends nothing on an empty ledger: ${firstText.slice(0, 200)}`,
+  );
   // The second conversation's call SEES the first conversation's entity.
   ok(
     secondText.includes('## EXISTING ENTITIES IN THE WIKI'),
     `section appended on the second call: ${JSON.stringify(secondText.slice(-400))}`,
   );
-  ok(secondText.includes(`slug "${ENTITY.slug}"`), `the first conversation's entity is in the context: ${secondText.slice(0, 400)}`);
+  ok(
+    secondText.includes(`slug "${ENTITY.slug}"`),
+    `the first conversation's entity is in the context: ${secondText.slice(0, 400)}`,
+  );
   ok(secondText.includes(ENTITY.name), 'entity name in the context');
   // The row landed on the reused slug (the reuse is mechanical end to end).
   const rows = await store.listRows(USER, {});
@@ -394,9 +510,17 @@ test('5b: combined path — the second call carries the entity context; the memo
   // the EMPTY state the first-call assertion expects (the store is the
   // test's own isolated db; the reset is test hygiene, not a product path).
   const stale = await store.listRows(USER, {});
-  for (const r of stale) await client.db(DB_NAME).collection('mm_ledger').deleteOne({ userId: r.userId || USER, id: r.id });
+  for (const r of stale)
+    await client
+      .db(DB_NAME)
+      .collection('mm_ledger')
+      .deleteOne({ userId: r.userId || USER, id: r.id });
   const stalePages = await store.listPages(USER, {});
-  for (const pg of stalePages) await client.db(DB_NAME).collection('mm_pages').deleteOne({ userId: pg.userId || USER, slug: pg.slug });
+  for (const pg of stalePages)
+    await client
+      .db(DB_NAME)
+      .collection('mm_pages')
+      .deleteOne({ userId: pg.userId || USER, slug: pg.slug });
   wireCalls = [];
   const summary = await runLoop({
     fetchImpl: combinedFetch(),
@@ -410,17 +534,32 @@ test('5b: combined path — the second call carries the entity context; the memo
   const secondSys = String(secondCall.body.messages.find((m) => m.role === 'system').content);
   const firstUser = String(firstCall.body.messages.find((m) => m.role === 'user').content);
   const secondUser = String(secondCall.body.messages.find((m) => m.role === 'user').content);
-  ok(!firstSys.includes('## EXISTING ENTITIES'), 'first combined call: empty ledger, no entity section');
-  ok(!firstUser.includes('## EXISTING ENTITIES'), 'first combined call: no entity section on the user message');
+  ok(
+    !firstSys.includes('## EXISTING ENTITIES'),
+    'first combined call: empty ledger, no entity section',
+  );
+  ok(
+    !firstUser.includes('## EXISTING ENTITIES'),
+    'first combined call: no entity section on the user message',
+  );
   // The ENTITY section rides on the USER message (the shaped input; the
   // memo key carries it).
-  ok(secondUser.includes('## EXISTING ENTITIES IN THE WIKI'), `entity section on the second call's user message: ${secondUser.slice(-300)}`);
+  ok(
+    secondUser.includes('## EXISTING ENTITIES IN THE WIKI'),
+    `entity section on the second call's user message: ${secondUser.slice(-300)}`,
+  );
   ok(secondUser.includes(`slug "${ENTITY.slug}"`), 'the existing entity rides in the context');
   // The SUBJECT catalogue rides on the SYSTEM message (personalText
   // extension): the durable subject is offered, the title-shaped sink is not.
-  ok(secondSys.includes('## EXISTING SUBJECTS'), `subject catalogue on the second call's system message: ${secondSys.slice(-300)}`);
+  ok(
+    secondSys.includes('## EXISTING SUBJECTS'),
+    `subject catalogue on the second call's system message: ${secondSys.slice(-300)}`,
+  );
   ok(!secondSys.includes(SUBJECT_TITLE_SHAPED), 'the title-shaped sink is never offered');
-  ok(!secondUser.includes(SUBJECT_TITLE_SHAPED), 'the title-shaped sink is never on the user message');
+  ok(
+    !secondUser.includes(SUBJECT_TITLE_SHAPED),
+    'the title-shaped sink is never on the user message',
+  );
   ok(summary.errors.length === 0, `no errors: ${JSON.stringify(summary.errors)}`);
 });
 
@@ -434,7 +573,11 @@ test('5c: personal path — the standalone personal pass appends the subject cat
       agentImprovement: false,
       personalLearning: true,
       personalLearningPass: passesMod.createPersonalLearningPass({
-        promptStore: promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME, adminEditable: true }),
+        promptStore: promptStoreMod.createPromptStore({
+          mongoClient: client,
+          dbName: DB_NAME,
+          adminEditable: true,
+        }),
         store,
       }),
     },
@@ -445,9 +588,15 @@ test('5c: personal path — the standalone personal pass appends the subject cat
   const withCatalogue = wireCalls.filter((c) =>
     c.body.messages.some((m) => String(m.content).includes('## EXISTING SUBJECTS')),
   );
-  ok(withCatalogue.length >= 1, `the personal call carries the subject catalogue: ${JSON.stringify(wireCalls.map((c) => String(c.body.messages[0].content).slice(0, 80)))}`);
   ok(
-    withCatalogue.every((c) => !String(c.body.messages.map((m) => m.content).join('\n')).includes(SUBJECT_TITLE_SHAPED)),
+    withCatalogue.length >= 1,
+    `the personal call carries the subject catalogue: ${JSON.stringify(wireCalls.map((c) => String(c.body.messages[0].content).slice(0, 80)))}`,
+  );
+  ok(
+    withCatalogue.every(
+      (c) =>
+        !String(c.body.messages.map((m) => m.content).join('\n')).includes(SUBJECT_TITLE_SHAPED),
+    ),
     'the title-shaped sink is never offered on the personal path either',
   );
 });

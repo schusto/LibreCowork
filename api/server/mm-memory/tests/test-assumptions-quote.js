@@ -260,9 +260,7 @@ test('ledger row WITH a quote: the assumptions payload carries it verbatim', asy
 test('ledger row WITHOUT a quote: field omitted cleanly (absent, never null, never fabricated)', async () => {
   const res = await callAssumptions({}, { id: 'user-a' });
   eq(res.statusCode, 200, `expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
-  const bare = res.body.assumptions.find((a) =>
-    (a.ids || [a.id]).includes('aaaaaa0000a2'),
-  );
+  const bare = res.body.assumptions.find((a) => (a.ids || [a.id]).includes('aaaaaa0000a2'));
   ok(bare, 'the unquoted assumption is present');
   ok(!('quote' in bare), `quote omitted entirely, not null: ${JSON.stringify(bare)}`);
 });
@@ -273,9 +271,7 @@ test('payload shape otherwise unchanged: existing fields intact, recurrence grou
   // MM-141: two subject groups (standups recurrence folded into one; the
   // bicycle row on its own subject).
   eq(res.body.total, 2, 'two subject groups (recurrence folded by subject)');
-  const entry = res.body.assumptions.find(
-    (a) => (a.ids || [a.id]).includes('aaaaaa0000a1'),
-  );
+  const entry = res.body.assumptions.find((a) => (a.ids || [a.id]).includes('aaaaaa0000a1'));
   for (const field of [
     'id',
     'ids',

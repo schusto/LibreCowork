@@ -48,7 +48,13 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b157_corrob
       id: `abcdef000000000000000${i}`,
       conv: `conv-${i}`,
       date: '2026-12-01',
-      entity: { name: `Runtime check ${i}`, type: 'fact', slug: `runtime-check-${i}`, scope: 'collaboration', subject: SUBJECT },
+      entity: {
+        name: `Runtime check ${i}`,
+        type: 'fact',
+        slug: `runtime-check-${i}`,
+        scope: 'collaboration',
+        subject: SUBJECT,
+      },
       lesson: lessons[i],
       lifecycle: 'confirmed',
       attested: false,
@@ -61,7 +67,13 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b157_corrob
     id: 'abcdef0000000000000009',
     conv: 'conv-single',
     date: '2026-12-01',
-    entity: { name: 'Single source fact', type: 'fact', slug: 'single-source', scope: 'collaboration', subject: 'single subject' },
+    entity: {
+      name: 'Single source fact',
+      type: 'fact',
+      slug: 'single-source',
+      scope: 'collaboration',
+      subject: 'single subject',
+    },
     lesson: 'A fact stated in only one conversation.',
     lifecycle: 'assumption',
     attested: false,
@@ -71,11 +83,18 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b157_corrob
 
 test('1: subject-group corroboration feeds rowSources (3 distinct convs, different lessons)', async () => {
   const tools = createMcpTools({ store });
-  const result = await tools.search_work_graph({ userId: USER, query: 'runtime verification', limit: 10 });
+  const result = await tools.search_work_graph({
+    userId: USER,
+    query: 'runtime verification',
+    limit: 10,
+  });
   const hits = result.hits || [];
   // The 3 runtime-check rows should all surface.
   const runtimeHits = hits.filter((h) => h.slug && h.slug.startsWith('runtime-check'));
-  assert.ok(runtimeHits.length >= 1, `at least one runtime-check row surfaces: ${JSON.stringify(hits.map((h) => h.slug))}`);
+  assert.ok(
+    runtimeHits.length >= 1,
+    `at least one runtime-check row surfaces: ${JSON.stringify(hits.map((h) => h.slug))}`,
+  );
   // The rowSources should reflect the subject-group count (3), not 1.
   // We cannot read rowSources directly from the hit (it is internal), but we
   // can verify the ranking: the runtime-check rows should rank above the
@@ -84,7 +103,10 @@ test('1: subject-group corroboration feeds rowSources (3 distinct convs, differe
   if (runtimeHits.length && singleHit) {
     const runtimeRank = hits.findIndex((h) => h.slug === runtimeHits[0].slug);
     const singleRank = hits.findIndex((h) => h.slug === 'single-source');
-    assert.ok(runtimeRank < singleRank, `runtime-check ranks above single-source: runtime@${runtimeRank} single@${singleRank}`);
+    assert.ok(
+      runtimeRank < singleRank,
+      `runtime-check ranks above single-source: runtime@${runtimeRank} single@${singleRank}`,
+    );
   }
 });
 
@@ -94,14 +116,24 @@ test('2: exact lesson-text recurrence still works (same wording, multiple convs)
     id: 'abcdef0000000000000010',
     conv: 'conv-extra',
     date: '2026-12-02',
-    entity: { name: 'Runtime check 0', type: 'fact', slug: 'runtime-check-0', scope: 'collaboration', subject: 'runtime verification' },
+    entity: {
+      name: 'Runtime check 0',
+      type: 'fact',
+      slug: 'runtime-check-0',
+      scope: 'collaboration',
+      subject: 'runtime verification',
+    },
     lesson: 'Check the actual runtime state before applying any patch to running code.',
     lifecycle: 'confirmed',
     attested: false,
     provenance: { type: 'inferred' },
   });
   const tools = createMcpTools({ store });
-  const result = await tools.search_work_graph({ userId: USER, query: 'runtime state patch', limit: 10 });
+  const result = await tools.search_work_graph({
+    userId: USER,
+    query: 'runtime state patch',
+    limit: 10,
+  });
   const hits = result.hits || [];
   const runtimeHit = hits.find((h) => h.slug === 'runtime-check-0');
   assert.ok(runtimeHit, `runtime-check-0 surfaces: ${JSON.stringify(hits.map((h) => h.slug))}`);
@@ -109,7 +141,11 @@ test('2: exact lesson-text recurrence still works (same wording, multiple convs)
 
 test('3: single-source subject group ranks below corroborated groups', async () => {
   const tools = createMcpTools({ store });
-  const result = await tools.search_work_graph({ userId: USER, query: 'fact stated conversation', limit: 10 });
+  const result = await tools.search_work_graph({
+    userId: USER,
+    query: 'fact stated conversation',
+    limit: 10,
+  });
   const hits = result.hits || [];
   // The single-source row should surface but rank below the corroborated rows.
   const singleHit = hits.find((h) => h.slug === 'single-source');
@@ -117,7 +153,10 @@ test('3: single-source subject group ranks below corroborated groups', async () 
   if (singleHit && runtimeHit) {
     const singleRank = hits.findIndex((h) => h.slug === 'single-source');
     const runtimeRank = hits.findIndex((h) => h.slug === runtimeHit.slug);
-    assert.ok(runtimeRank < singleRank, `corroborated ranks above single-source: runtime@${runtimeRank} single@${singleRank}`);
+    assert.ok(
+      runtimeRank < singleRank,
+      `corroborated ranks above single-source: runtime@${runtimeRank} single@${singleRank}`,
+    );
   }
 });
 

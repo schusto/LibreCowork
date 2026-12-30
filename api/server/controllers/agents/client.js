@@ -3193,9 +3193,7 @@ class AgentClient extends BaseClient {
       getProactiveMemoryContext({
         userMessage: latestUserText,
         conversationId: this.conversationId,
-        userId: this.options?.req?.user?.id
-          ? this.options?.req?.user?.id + ''
-          : undefined,
+        userId: this.options?.req?.user?.id ? this.options?.req?.user?.id + '' : undefined,
         agent: this.options?.agent,
         /**
          * Draws the same UI-only "did this actually fire" marker docs/41 §11

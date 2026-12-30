@@ -127,7 +127,10 @@ test('1: a lesson whose quote is NOT verbatim in the transcript is dropped with 
     'malformed:quote-not-in-transcript',
     `reason code: ${r.dropped[0].reason}`,
   );
-  ok(r.reasons.some((x) => x.reason === 'malformed:quote-not-in-transcript'), 'reasons surfaced');
+  ok(
+    r.reasons.some((x) => x.reason === 'malformed:quote-not-in-transcript'),
+    'reasons surfaced',
+  );
 });
 
 test('2: log-shaped lessons are dropped (file name, URL, issue number, bare number, incident wording)', () => {
@@ -138,7 +141,11 @@ test('2: log-shaped lessons are dropped (file name, URL, issue number, bare numb
     'When attempting a fix, spend at most 450 minutes on the migration.',
     'When attempting a fix, remember the user said to always check the output first.',
   ];
-  const proposals = loggy.map((lesson) => ({ lesson, quote: Q_USER, verification_status: 'unverified' }));
+  const proposals = loggy.map((lesson) => ({
+    lesson,
+    quote: Q_USER,
+    verification_status: 'unverified',
+  }));
   const r = gate.verifyExtractionEvidence({ proposals, turns: TRANSCRIPT_TURNS });
   assert.strictEqual(r.kept.length, 0, `all log-shaped dropped: ${JSON.stringify(r.kept)}`);
   assert.strictEqual(r.dropped.length, 5, 'five drops');
@@ -163,7 +170,11 @@ test('3: a lesson about the memory system itself is dropped', () => {
   ];
   const r = gate.verifyExtractionEvidence({ proposals, turns: TRANSCRIPT_TURNS });
   assert.strictEqual(r.kept.length, 0, 'self-referential lesson dropped');
-  assert.strictEqual(r.dropped[0].reason, 'malformed:self-referential', `reason: ${r.dropped[0].reason}`);
+  assert.strictEqual(
+    r.dropped[0].reason,
+    'malformed:self-referential',
+    `reason: ${r.dropped[0].reason}`,
+  );
   // The work graph itself: also rejected (original's aboutGraph pattern).
   const r2 = gate.verifyExtractionEvidence({
     proposals: [{ lesson: 'Do not ignore the work graph when planning.', quote: Q_USER }],
@@ -173,9 +184,7 @@ test('3: a lesson about the memory system itself is dropped', () => {
 });
 
 test('4: a verbatim-quoted lesson passes (any turn proves a method lesson)', () => {
-  const proposals = [
-    { lesson: L_GOOD, quote: Q_USER, verification_status: 'unverified' },
-  ];
+  const proposals = [{ lesson: L_GOOD, quote: Q_USER, verification_status: 'unverified' }];
   const r = gate.verifyExtractionEvidence({ proposals, turns: TRANSCRIPT_TURNS });
   assert.strictEqual(r.kept.length, 1, 'kept');
   assert.strictEqual(r.dropped.length, 0, 'nothing dropped');
@@ -194,7 +203,9 @@ test('5: the USER-turn variant drops an agent-only quote (no laundering)', () =>
   // turn (the user-mode gate must reject it; the any-turn mode keeps it,
   // locked in test 4).
   ok(
-    TRANSCRIPT_TURNS.filter((t) => t.role === 'user').every((t) => !t.content.includes(Q_AGENT_ONLY)),
+    TRANSCRIPT_TURNS.filter((t) => t.role === 'user').every(
+      (t) => !t.content.includes(Q_AGENT_ONLY),
+    ),
     'fixture: the agent-only phrase is absent from every user turn',
   );
   const proposals = [
@@ -218,17 +229,27 @@ test('5: the USER-turn variant drops an agent-only quote (no laundering)', () =>
 test('6: subject_free === false drops; unquoted lessons pass; malformed items never throw', () => {
   const proposals = [
     { lesson: L_GOOD, quote: Q_USER, subject_free: false, verification_status: 'unverified' },
-    { lesson: 'When attempting a review, prefer the smaller diff.', verification_status: 'unverified' },
+    {
+      lesson: 'When attempting a review, prefer the smaller diff.',
+      verification_status: 'unverified',
+    },
     { lesson: null },
     'not-an-object',
     { lesson: '   ' },
   ];
   const r = gate.verifyExtractionEvidence({ proposals, turns: TRANSCRIPT_TURNS });
   // subject_free:false dropped with its own reason.
-  assert.strictEqual(r.dropped[0].reason, 'malformed:subject-not-free', `reason: ${r.dropped[0].reason}`);
+  assert.strictEqual(
+    r.dropped[0].reason,
+    'malformed:subject-not-free',
+    `reason: ${r.dropped[0].reason}`,
+  );
   // The unquoted lesson passes unchanged (MM-143 unquoted-lesson ruling).
   const keptLessons = r.kept.map((k) => k.proposal.lesson);
-  ok(keptLessons.includes('When attempting a review, prefer the smaller diff.'), `unquoted kept: ${JSON.stringify(keptLessons)}`);
+  ok(
+    keptLessons.includes('When attempting a review, prefer the smaller diff.'),
+    `unquoted kept: ${JSON.stringify(keptLessons)}`,
+  );
   // Malformed items: dropped with a visible reason, never a throw.
   ok(
     r.dropped.some((d) => d.reason === 'malformed:no-lesson'),
@@ -253,13 +274,36 @@ test('6b: logShape / normQuote primitives match the original semantics', () => {
 // ── 7-8. end-to-end through the ingestion loop (isolated db) ────────────────
 
 function userMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: true, sender: 'User', text, createdAt: when, messageId: `${convId}-u-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: true,
+    sender: 'User',
+    text,
+    createdAt: when,
+    messageId: `${convId}-u-${when.getTime()}`,
+  };
 }
 function agentMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: false, sender: 'Test Agent', text: '', content: [{ type: 'text', text }], createdAt: when, messageId: `${convId}-a-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: false,
+    sender: 'Test Agent',
+    text: '',
+    content: [{ type: 'text', text }],
+    createdAt: when,
+    messageId: `${convId}-a-${when.getTime()}`,
+  };
 }
 function convoDoc(convId) {
-  return { conversationId: convId, user: USER, title: 'synthetic', createdAt: T0, updatedAt: ts(60), isArchived: false, endpoint: 'test' };
+  return {
+    conversationId: convId,
+    user: USER,
+    title: 'synthetic',
+    createdAt: T0,
+    updatedAt: ts(60),
+    isArchived: false,
+    endpoint: 'test',
+  };
 }
 // Signal-rich conversation (>= 3 user turns, > 60 user chars — the
 // deterministic filter thresholds in ingest.js). The first user turn
@@ -294,8 +338,16 @@ function extractionFetch() {
         JSON.stringify({
           proposals: [
             { lesson: L_GOOD, kind: 'fact', quote: Q_USER },
-            { lesson: 'When attempting a review, read the whole file before editing.', kind: 'fact', quote: 'the reviewer said to read everything at once' },
-            { lesson: 'When attempting a fix, run the script build-and-deploy.sh first.', kind: 'fact', quote: Q_USER },
+            {
+              lesson: 'When attempting a review, read the whole file before editing.',
+              kind: 'fact',
+              quote: 'the reviewer said to read everything at once',
+            },
+            {
+              lesson: 'When attempting a fix, run the script build-and-deploy.sh first.',
+              kind: 'fact',
+              quote: Q_USER,
+            },
           ],
         }),
       ),
@@ -308,8 +360,16 @@ function combinedFetch() {
         JSON.stringify({
           extraction: [
             { lesson: L_GOOD, kind: 'fact', quote: Q_USER },
-            { lesson: 'When attempting a review, read the whole file before editing.', kind: 'fact', quote: 'the reviewer said to read everything at once' },
-            { lesson: 'When attempting a fix, run the script build-and-deploy.sh first.', kind: 'fact', quote: Q_USER },
+            {
+              lesson: 'When attempting a review, read the whole file before editing.',
+              kind: 'fact',
+              quote: 'the reviewer said to read everything at once',
+            },
+            {
+              lesson: 'When attempting a fix, run the script build-and-deploy.sh first.',
+              kind: 'fact',
+              quote: Q_USER,
+            },
           ],
           personal: [
             {
@@ -324,7 +384,10 @@ function combinedFetch() {
     );
 }
 
-let client, store, adapter, dbsBefore = [];
+let client,
+  store,
+  adapter,
+  dbsBefore = [];
 
 async function runLoop({ fetchImpl, passes }) {
   const transport = transportMod.createExtractionTransport({
@@ -334,19 +397,36 @@ async function runLoop({ fetchImpl, passes }) {
   });
   const modelLayer = createModelLayer({
     transport,
-    tiers: { extractionModel: 'stub-model', combinedModel: 'stub-model', personalModel: 'stub-model' },
+    tiers: {
+      extractionModel: 'stub-model',
+      combinedModel: 'stub-model',
+      personalModel: 'stub-model',
+    },
   });
-  const promptStore = promptStoreMod.createPromptStore({ mongoClient: client, dbName: DB_NAME, adminEditable: true });
+  const promptStore = promptStoreMod.createPromptStore({
+    mongoClient: client,
+    dbName: DB_NAME,
+    adminEditable: true,
+  });
   await promptStore.init();
   // The personalLearningPass (when injected by the caller) needs a
   // promptStore with getEffectiveText+promptHash: build one here from the
   // SAME client/db so the pass is constructible without the caller
   // threading a store through.
   const resolvedPasses = passes || {};
-  if (resolvedPasses.personalLearningPass === undefined && resolvedPasses.personalLearning === true) {
+  if (
+    resolvedPasses.personalLearningPass === undefined &&
+    resolvedPasses.personalLearning === true
+  ) {
     resolvedPasses.personalLearningPass = passesMod.createPersonalLearningPass({ promptStore });
   }
-  const loop = createIngestionLoop({ store, modelLayer, ingestAdapter: adapter, promptStore, passes: resolvedPasses });
+  const loop = createIngestionLoop({
+    store,
+    modelLayer,
+    ingestAdapter: adapter,
+    promptStore,
+    passes: resolvedPasses,
+  });
   return loop.runPass({ userIds: [USER] });
 }
 
@@ -375,7 +455,10 @@ test('setup: connect, record db list BEFORE, drop and seed mm_b161e_eval', async
     msgCollection: 'messages',
   });
   await adapter.initState();
-  await client.db(DB_NAME).collection('conversations').insertMany([convoDoc('conv-b161e-old'), convoDoc('conv-b161e-comb')]);
+  await client
+    .db(DB_NAME)
+    .collection('conversations')
+    .insertMany([convoDoc('conv-b161e-old'), convoDoc('conv-b161e-comb')]);
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b161e-old', 1));
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b161e-comb', 10));
 });
@@ -387,10 +470,16 @@ test('7a: proposeLessons path — gated proposals produce NO row, reasons in sum
   });
   assert.strictEqual(summary.failedRows, 0, `no failed rows: ${JSON.stringify(summary.errors)}`);
   const rows = (await store.listRows(USER, {})).filter((r) => r.conv === 'conv-b161e-old');
-  assert.strictEqual(rows.length, 1, `exactly one row (the good lesson): ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 40)))}`);
+  assert.strictEqual(
+    rows.length,
+    1,
+    `exactly one row (the good lesson): ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 40)))}`,
+  );
   assert.strictEqual(rows[0].lesson, L_GOOD);
   ok(
-    summary.reasons.some((r) => r.conv === 'conv-b161e-old' && r.reason === 'malformed:quote-not-in-transcript'),
+    summary.reasons.some(
+      (r) => r.conv === 'conv-b161e-old' && r.reason === 'malformed:quote-not-in-transcript',
+    ),
     `fabricated-quote reason: ${JSON.stringify(summary.reasons)}`,
   );
   ok(
@@ -429,8 +518,15 @@ test('7b: combined path — same gating on the extraction section, section stamp
   // conversations, so conv-b161e-old carries the same pair (deterministic
   // row ids make the re-read idempotent). The two GATED proposals
   // (fabricated quote, log-shaped) produced NO row anywhere.
-  assert.strictEqual(rows.length, 2, `two rows (good + personal): ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 40)))}`);
-  ok(rows.some((r) => r.lesson === L_GOOD), `the good lesson persisted: ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 40)))}`);
+  assert.strictEqual(
+    rows.length,
+    2,
+    `two rows (good + personal): ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 40)))}`,
+  );
+  ok(
+    rows.some((r) => r.lesson === L_GOOD),
+    `the good lesson persisted: ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 40)))}`,
+  );
   ok(
     rows.some((r) => r.lesson === 'The user prefers intervalHours over cron for scheduled jobs.'),
     `the personal row persisted: ${JSON.stringify(rows.map((r) => String(r.lesson).slice(0, 40)))}`,
@@ -442,12 +538,21 @@ test('7b: combined path — same gating on the extraction section, section stamp
   // The combined path gates in USER mode (the MM-143 speaker-role ruling):
   // the reason code is quote-not-in-user-turns.
   const fab = summary.reasons.find(
-    (r) => r.conv === 'conv-b161e-comb' && r.section === 'extraction' && r.reason === 'malformed:quote-not-in-user-turns',
+    (r) =>
+      r.conv === 'conv-b161e-comb' &&
+      r.section === 'extraction' &&
+      r.reason === 'malformed:quote-not-in-user-turns',
   );
-  ok(fab, `combined fabricated-quote reason with section stamp: ${JSON.stringify(summary.reasons.filter((r) => r.conv === 'conv-b161e-comb'))}`);
+  ok(
+    fab,
+    `combined fabricated-quote reason with section stamp: ${JSON.stringify(summary.reasons.filter((r) => r.conv === 'conv-b161e-comb'))}`,
+  );
   ok(
     summary.reasons.some(
-      (r) => r.conv === 'conv-b161e-comb' && r.section === 'extraction' && String(r.reason).startsWith('malformed:log-shaped'),
+      (r) =>
+        r.conv === 'conv-b161e-comb' &&
+        r.section === 'extraction' &&
+        String(r.reason).startsWith('malformed:log-shaped'),
     ),
     `combined log-shape reason: ${JSON.stringify(summary.reasons)}`,
   );

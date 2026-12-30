@@ -203,7 +203,11 @@ function buildClusters(subject, sRows) {
     // candidate the ratio missed), but the ratio never CONFIRMS anything.
   }
   for (const c of clusters) {
-    c.key = clusterKey(sRows[0].userId, subject, c.rows.map((r) => r.id));
+    c.key = clusterKey(
+      sRows[0].userId,
+      subject,
+      c.rows.map((r) => r.id),
+    );
     c.containment = clusterContainment(c.rows);
   }
   return clusters;
@@ -389,12 +393,9 @@ async function judgeClusters(opts) {
 
 // ── The audit row (the honesty mechanism) ────────────────────────────────────
 function recurrenceAuditId(key, memberIds, date) {
-  const material = [
-    'recurrence_confirm',
-    String(key),
-    [...memberIds].sort().join(','),
-    date,
-  ].join('|');
+  const material = ['recurrence_confirm', String(key), [...memberIds].sort().join(','), date].join(
+    '|',
+  );
   return crypto.createHash('md5').update(material).digest('hex').slice(0, 24);
 }
 
@@ -402,7 +403,11 @@ function buildAuditRow({ cluster, verdict, date }) {
   const convs = [...new Set(cluster.rows.map((r) => r.conv).filter(Boolean))];
   const slug = (cluster.rows[0].entity || {}).slug || '';
   return {
-    id: recurrenceAuditId(cluster.key, cluster.rows.map((r) => r.id), date),
+    id: recurrenceAuditId(
+      cluster.key,
+      cluster.rows.map((r) => r.id),
+      date,
+    ),
     kind: 'status-decision',
     // The marker: this confirmation came from the recurrence judge, NOT the
     // owner. attested is NEVER set here (the trap the handover names).
@@ -617,11 +622,15 @@ async function applyConfirmed(opts) {
           // the evidence). No quote, no attestation type: provenance stays
           // 'inferred', attested stays false. The fan-out is resolve.js's
           // identical-statement rule, untouched.
-          const res = await judgeConfirm(resolveOne, {
-            userId: o.userId,
-            id: r.id,
-            decision: 'confirm',
-          }, convs);
+          const res = await judgeConfirm(
+            resolveOne,
+            {
+              userId: o.userId,
+              id: r.id,
+              decision: 'confirm',
+            },
+            convs,
+          );
           const promoted = res && res.outcome && res.outcome.promoted === true;
           if (!promoted) {
             // The lifecycle refused (e.g. single source after all): never

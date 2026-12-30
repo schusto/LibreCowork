@@ -39,7 +39,9 @@ const MM_DIR = path.resolve(PRODUCT_B_DIR, '..');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const { createIngestAdapter, resolveDriverPath } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
 const { createModelLayer } = require(path.join(MM_DIR, 'core', 'model.js'));
-const { createIngestionLoop, proposalToRow, slugify, slugify60 } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
+const { createIngestionLoop, proposalToRow, slugify, slugify60 } = require(
+  path.join(PRODUCT_B_DIR, 'ingest-loop.js'),
+);
 
 const DB_NAME = 'mm_b161c_eval';
 assert(/^mm_b161c_eval$/.test(DB_NAME), 'test db name must match the isolation guard');
@@ -63,9 +65,15 @@ test('1: precedence — hint.slug (exact-slug reuse) wins over hint.name', () =>
   const batch = { batch_id: 'b1', source: { conversation_id: 'c1', date: '2026-12-20' } };
   const row = proposalToRow(
     {
-      lesson: 'When attempting a fix, execute the change and read the output before claiming success.',
+      lesson:
+        'When attempting a fix, execute the change and read the output before claiming success.',
       verification_status: 'unverified',
-      entity_hint: { name: 'Verify Runtime Structures', type: 'task-type', scope: 'collaboration', slug: 'verify-runtime-structures-before-patching' },
+      entity_hint: {
+        name: 'Verify Runtime Structures',
+        type: 'task-type',
+        scope: 'collaboration',
+        slug: 'verify-runtime-structures-before-patching',
+      },
     },
     batch,
     'world',
@@ -89,15 +97,23 @@ test('2: hint.name slugifies to a stable slug (no hash suffix)', () => {
     batch,
     'world',
   );
-  assert.strictEqual(row.entity.slug, slugify('Inspect Before Patching').slice(0, 60), `name slug, got ${row.entity.slug}`);
-  ok(!/-[a-f0-9]{6}$/.test(row.entity.slug), `no hash suffix on a named entity, got ${row.entity.slug}`);
+  assert.strictEqual(
+    row.entity.slug,
+    slugify('Inspect Before Patching').slice(0, 60),
+    `name slug, got ${row.entity.slug}`,
+  );
+  ok(
+    !/-[a-f0-9]{6}$/.test(row.entity.slug),
+    `no hash suffix on a named entity, got ${row.entity.slug}`,
+  );
 });
 
 test('3: entity type/applies_when/keywords ride on the row; hint.type wins over kind', () => {
   const batch = { batch_id: 'b3', source: { conversation_id: 'c3', date: '2026-12-20' } };
   const row = proposalToRow(
     {
-      lesson: 'When attempting a fix, execute the change and read the output before claiming success.',
+      lesson:
+        'When attempting a fix, execute the change and read the output before claiming success.',
       kind: 'fact', // legacy kind would map to 'fact'
       verification_status: 'unverified',
       entity_hint: {
@@ -112,7 +128,11 @@ test('3: entity type/applies_when/keywords ride on the row; hint.type wins over 
     'world',
   );
   assert.strictEqual(row.entity.type, 'task-type', `hint.type wins, got ${row.entity.type}`);
-  assert.strictEqual(row.entity.applies_when, 'You are about to patch code you have not executed.', 'applies_when carried');
+  assert.strictEqual(
+    row.entity.applies_when,
+    'You are about to patch code you have not executed.',
+    'applies_when carried',
+  );
   assert.deepStrictEqual(row.entity.keywords, ['verification', 'runtime'], 'keywords carried');
 });
 
@@ -130,7 +150,11 @@ test('4: fallback row — no name, no subject: MM-158 derived subject or hash, n
   // MM-158 derives a subject (first clause, complete sentence >= 40 chars),
   // so the slug is the subject's slugified form with NO hash suffix.
   ok(row.entity.subject, `derived subject present: ${JSON.stringify(row.entity)}`);
-  assert.strictEqual(row.entity.slug, slugify60(row.entity.subject), `subject slug, got ${row.entity.slug}`);
+  assert.strictEqual(
+    row.entity.slug,
+    slugify60(row.entity.subject),
+    `subject slug, got ${row.entity.slug}`,
+  );
 });
 
 test('5: LABELLED_SUBJECTS guard survives — label never becomes entity.subject; slug from hint.name', () => {
@@ -141,7 +165,12 @@ test('5: LABELLED_SUBJECTS guard survives — label never becomes entity.subject
         lesson: 'When the agent runs tool output, wait for a summary before continuing.',
         kind: 'fact',
         verification_status: 'unverified',
-        entity_hint: { name: 'agent-improvement', type: 'task-type', scope: 'collaboration', subject: label },
+        entity_hint: {
+          name: 'agent-improvement',
+          type: 'task-type',
+          scope: 'collaboration',
+          subject: label,
+        },
       },
       batch,
       'world',
@@ -160,16 +189,42 @@ test('5: LABELLED_SUBJECTS guard survives — label never becomes entity.subject
 
 // ── end-to-end: two conversations, one entity, one slug ────────────────────
 
-let client, store, adapter, dbsBefore = [];
+let client,
+  store,
+  adapter,
+  dbsBefore = [];
 
 function userMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: true, sender: 'User', text, createdAt: when, messageId: `${convId}-u-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: true,
+    sender: 'User',
+    text,
+    createdAt: when,
+    messageId: `${convId}-u-${when.getTime()}`,
+  };
 }
 function agentMsg(convId, text, when) {
-  return { conversationId: convId, isCreatedByUser: false, sender: 'Test Agent', text: '', content: [{ type: 'text', text }], createdAt: when, messageId: `${convId}-a-${when.getTime()}` };
+  return {
+    conversationId: convId,
+    isCreatedByUser: false,
+    sender: 'Test Agent',
+    text: '',
+    content: [{ type: 'text', text }],
+    createdAt: when,
+    messageId: `${convId}-a-${when.getTime()}`,
+  };
 }
 function convoDoc(convId) {
-  return { conversationId: convId, user: USER, title: 'synthetic', createdAt: T0, updatedAt: ts(60), isArchived: false, endpoint: 'test' };
+  return {
+    conversationId: convId,
+    user: USER,
+    title: 'synthetic',
+    createdAt: T0,
+    updatedAt: ts(60),
+    isArchived: false,
+    endpoint: 'test',
+  };
 }
 function filler(cid, n) {
   return [
@@ -184,7 +239,7 @@ function filler(cid, n) {
 // different conversations (different lesson wording, same entity name/slug).
 function entityTransport() {
   return {
-    async call({ tier, model, input }) {
+    async call({ input }) {
       const shaped = JSON.stringify(input);
       const entity = {
         name: 'Verify Runtime Structures Before Patching',
@@ -193,8 +248,21 @@ function entityTransport() {
         applies_when: 'You are about to patch code you have not executed.',
         keywords: ['verification'],
         retrospective: shaped.includes('conv-b161c-second')
-          ? [{ lesson: 'When attempting a fix, read the executed output before claiming success.', quote: 'please always verify the build before you claim it is fixed (conv-b161c-second)' }]
-          : [{ lesson: 'When attempting a fix, execute the change and read the output before claiming success.', quote: 'please always verify the build before you claim it is fixed (conv-b161c-first)' }],
+          ? [
+              {
+                lesson: 'When attempting a fix, read the executed output before claiming success.',
+                quote:
+                  'please always verify the build before you claim it is fixed (conv-b161c-second)',
+              },
+            ]
+          : [
+              {
+                lesson:
+                  'When attempting a fix, execute the change and read the output before claiming success.',
+                quote:
+                  'please always verify the build before you claim it is fixed (conv-b161c-first)',
+              },
+            ],
       };
       // The real transport flattens entity items to proposals carrying
       // entity_hint (MM-161b). The stub reproduces the transport OUTPUT, not
@@ -213,7 +281,10 @@ function entityTransport() {
           scope: 'collaboration',
         },
       }));
-      return { verdict: { verdict: 'ok', proposals: lessons }, usage: { input_tokens: 100, output_tokens: 40 } };
+      return {
+        verdict: { verdict: 'ok', proposals: lessons },
+        usage: { input_tokens: 100, output_tokens: 40 },
+      };
     },
   };
 }
@@ -227,9 +298,18 @@ test('setup: connect, record db list BEFORE, drop and seed mm_b161c_eval', async
   await client.db(DB_NAME).dropDatabase();
   store = storeMod.createStore({ mongoClient: client, dbName: DB_NAME });
   await store.init();
-  adapter = createIngestAdapter({ mongoClient: client, dbName: DB_NAME, stateDbName: DB_NAME, convCollection: 'conversations', msgCollection: 'messages' });
+  adapter = createIngestAdapter({
+    mongoClient: client,
+    dbName: DB_NAME,
+    stateDbName: DB_NAME,
+    convCollection: 'conversations',
+    msgCollection: 'messages',
+  });
   await adapter.initState();
-  await client.db(DB_NAME).collection('conversations').insertMany([convoDoc('conv-b161c-first'), convoDoc('conv-b161c-second')]);
+  await client
+    .db(DB_NAME)
+    .collection('conversations')
+    .insertMany([convoDoc('conv-b161c-first'), convoDoc('conv-b161c-second')]);
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b161c-first', 1));
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b161c-second', 5));
 });
@@ -238,10 +318,16 @@ test('6: two conversations teaching one entity land on ONE slug (the fragmentati
   const transport = entityTransport();
   const modelLayer = createModelLayer({ transport, tiers: { extractionModel: 'stub-model' } });
   createIngestionLoop({ store, modelLayer, ingestAdapter: adapter });
-  const summary = await modelLayer && (await (async () => {
-    const loop = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js')).createIngestionLoop({ store, modelLayer, ingestAdapter: adapter });
-    return loop.runPass({ userIds: [USER] });
-  })());
+  const summary =
+    (await modelLayer) &&
+    (await (async () => {
+      const loop = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js')).createIngestionLoop({
+        store,
+        modelLayer,
+        ingestAdapter: adapter,
+      });
+      return loop.runPass({ userIds: [USER] });
+    })());
   ok(summary.failedRows === 0, `no failed rows: ${JSON.stringify(summary.errors)}`);
   const rows = await store.listRows(USER, {});
   const live = rows.filter((r) => r.lesson !== undefined && r.kind === undefined);
@@ -259,7 +345,10 @@ test('6: two conversations teaching one entity land on ONE slug (the fragmentati
   const pages = await store.listPages(USER, {});
   const entityPages = pages.filter((p) => p.slug === 'verify-runtime-structures-before-patching');
   assert.strictEqual(entityPages.length, 1, `one page for the entity, got ${entityPages.length}`);
-  ok(entityPages[0].fact_count >= 1, `the page carries the entity's facts: ${entityPages[0].fact_count}`);
+  ok(
+    entityPages[0].fact_count >= 1,
+    `the page carries the entity's facts: ${entityPages[0].fact_count}`,
+  );
   // The LEDGER keeps both rows (the collapse is projection-side only).
   assert.strictEqual(live.length, 2, `the ledger keeps both rows: ${live.length}`);
 });

@@ -253,7 +253,11 @@ function capFacts(winners) {
   if (rows.length <= MM_150_FACT_CAP) return { facts: rows, truncated: 0 };
   // rank: stronger rows first; Array.prototype.sort is stable, so equal-rank
   // rows keep first-occurrence order (deterministic).
-  const ranked = rows.slice().sort((a, b) => (rowStronger(a, b) ? -1 : rowStronger(b, a) ? 1 : 0));
+  const ranked = rows.slice().sort((a, b) => {
+    if (rowStronger(a, b)) return -1;
+    if (rowStronger(b, a)) return 1;
+    return 0;
+  });
   return { facts: ranked.slice(0, MM_150_FACT_CAP), truncated: rows.length - MM_150_FACT_CAP };
 }
 
@@ -295,15 +299,89 @@ function deriveSubject(lesson) {
   // Drop leading/trailing function words: a subject names what the fact is
   // ABOUT, not how it is framed.
   const STOP = new Set([
-    'the', 'and', 'for', 'not', 'but', 'with', 'from', 'that', 'this', 'are', 'was',
-    'when', 'why', 'how', 'what', 'all', 'its', 'his', 'her', 'their', 'you', 'your',
-    'can', 'could', 'would', 'should', 'has', 'have', 'had', 'before', 'after',
-    'never', 'always', 'into', 'onto', 'over', 'under', 'than', 'then', 'also',
-    'just', 'only', 'very', 'more', 'most', 'much', 'many', 'some', 'any', 'out',
-    'who', 'whom', 'which', 'while', 'because', 'unless', 'until', 'about', 'against',
-    'between', 'during', 'without', 'within', 'there', 'where', 'does', 'done', 'being',
-    'been', 'will', 'shall', 'may', 'might', 'must', 'ain', 'aren', 'couldn', 'didn',
-    'doesn', 'haven', 'isn', 'weren', 'won',
+    'the',
+    'and',
+    'for',
+    'not',
+    'but',
+    'with',
+    'from',
+    'that',
+    'this',
+    'are',
+    'was',
+    'when',
+    'why',
+    'how',
+    'what',
+    'all',
+    'its',
+    'his',
+    'her',
+    'their',
+    'you',
+    'your',
+    'can',
+    'could',
+    'would',
+    'should',
+    'has',
+    'have',
+    'had',
+    'before',
+    'after',
+    'never',
+    'always',
+    'into',
+    'onto',
+    'over',
+    'under',
+    'than',
+    'then',
+    'also',
+    'just',
+    'only',
+    'very',
+    'more',
+    'most',
+    'much',
+    'many',
+    'some',
+    'any',
+    'out',
+    'who',
+    'whom',
+    'which',
+    'while',
+    'because',
+    'unless',
+    'until',
+    'about',
+    'against',
+    'between',
+    'during',
+    'without',
+    'within',
+    'there',
+    'where',
+    'does',
+    'done',
+    'being',
+    'been',
+    'will',
+    'shall',
+    'may',
+    'might',
+    'must',
+    'ain',
+    'aren',
+    'couldn',
+    'didn',
+    'doesn',
+    'haven',
+    'isn',
+    'weren',
+    'won',
   ]);
   let start = 0;
   let end = tokens.length;
@@ -555,8 +633,8 @@ async function republishPageSeeAlso(store, userId, slug, allRows, embedder, page
   const page = await store.getPage(userId, { slug });
   if (!page) return null;
   // MM-141 Layer 2b: when the caller passes the page-slug set (republishAllPages
-  // does, from its one listPages), the projection drops dead targets. Without
-  // it (the nightly surgical path), the set is loaded here: one getPage-free
+  // does, from its one listPages), the projection drops dead targets. On the
+  // nightly surgical path (no set passed), the set loads here: one getPage-free
   // listPages per touched slug is the cost of never rendering a phantom.
   let ps = pageSlugs;
   if (!ps) {

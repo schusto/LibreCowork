@@ -24,7 +24,7 @@ const SYSTEM_PROMPT = [
   '',
   'Look for moments where the way the assistant worked could be improved, or a path that worked after a dead end, or a workflow worth repeating. Write a lesson that would make a DIFFERENT assistant work better on a similar or related situation.',
   'Write every lesson as a pattern: "When attempting <kind of task>, do <this>, because <why>". Lessons, not logs: no dates, file names, numbers or what happened in this conversation.',
-  'THE PERSISTENCE TEST: would this lesson change how an assistant behaves on a different task next month? A finding naming one file, one project\'s internal name, or one conversation\'s artifact fails. Most conversations have no such moment: an empty result is a correct result, not a failure.',
+  "THE PERSISTENCE TEST: would this lesson change how an assistant behaves on a different task next month? A finding naming one file, one project's internal name, or one conversation's artifact fails. Most conversations have no such moment: an empty result is a correct result, not a failure.",
   '',
   'Group lessons under a recurring method (an entity) with a broad name. Reuse an existing entity from the list when its name and "applies when" fit; use its exact slug. Invent a new entity only when nothing on the list is a reasonable match.',
   '',

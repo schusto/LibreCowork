@@ -77,26 +77,6 @@ const REWORDED_B = 'Before claiming a fix is complete, verify the build output a
 const RHYME_A = 'Always verify the build output before shipping a release.';
 const RHYME_B = 'Always verify the backup output before shipping a release.';
 
-// ── stub model layer: routes verdicts by SUBJECT in the input ────────────────
-function stubLayer(verdictBySubject) {
-  return {
-    zeroLLM: false,
-    async call(tier, req) {
-      assert.strictEqual(tier, 'recurrence', 'judge must call the recurrence tier');
-      const input = String(req.input || '');
-      for (const [subject, verdict] of Object.entries(verdictBySubject)) {
-        if (input.includes(subject)) {
-          return { verdict: { verdict: 'ok', text: JSON.stringify(verdict) }, cached: false };
-        }
-      }
-      return {
-        verdict: { verdict: 'disabled', disabled: true, reason: 'no stub for subject' },
-        cached: false,
-      };
-    },
-  };
-}
-
 // ── tiny test harness ───────────────────────────────────────────────────────
 
 const results = [];
@@ -140,9 +120,7 @@ test('planClusters: both pairs land as candidate clusters in one subject group',
   ok(groups.length >= 1, 'at least one subject group');
   const g = groups[0];
   ok(g.rows.length === 4, 'all four rows in the group');
-  const multiConv = g.clusters.filter(
-    (c) => new Set(c.rows.map((r) => r.conv)).size >= 2,
-  );
+  const multiConv = g.clusters.filter((c) => new Set(c.rows.map((r) => r.conv)).size >= 2);
   ok(multiConv.length >= 1, 'at least one multi-conv candidate cluster');
 });
 
@@ -193,7 +171,10 @@ test('confirmed cluster: 2 reworded statements in 2 convs confirm WITH an audit 
     userId: USER_A,
     date: '2026-12-20',
   });
-  ok(result.totals.clustersConfirmed === 1, 'exactly one cluster confirmed (got ' + result.totals.clustersConfirmed + ')');
+  ok(
+    result.totals.clustersConfirmed === 1,
+    'exactly one cluster confirmed (got ' + result.totals.clustersConfirmed + ')',
+  );
   ok(result.applied.length === 1, 'exactly one cluster applied');
   const applied = result.applied[0];
   ok(applied.member_ids.length === 2, 'both cluster members confirmed');
@@ -210,9 +191,14 @@ test('confirmed cluster: 2 reworded statements in 2 convs confirm WITH an audit 
 
   // The audit row: kind status-decision, recurrence-judge marker, conv ids,
   // verdict reason. Never owner-attested.
-  const audit = allRows.find((r) => r.kind === 'status-decision' && r.source === 'recurrence-judge');
+  const audit = allRows.find(
+    (r) => r.kind === 'status-decision' && r.source === 'recurrence-judge',
+  );
   ok(audit, 'a recurrence-confirm audit row exists');
-  ok(audit.a === `${CONV_1},${CONV_2}` || audit.a === `${CONV_2},${CONV_1}`, 'audit row carries the conv ids');
+  ok(
+    audit.a === `${CONV_1},${CONV_2}` || audit.a === `${CONV_2},${CONV_1}`,
+    'audit row carries the conv ids',
+  );
   ok(/recurrence judge/.test(audit.why), 'audit row why says recurrence judge');
   ok(audit.attested === undefined, 'audit row never attests');
   ok(!JSON.stringify(audit).includes('owner-attested'), 'audit row never says owner-attested');
@@ -231,13 +217,12 @@ test('rhyming pair: distinct-but-rhyming statements are NOT confirmed, no audit 
 test('idempotent: re-running apply over unchanged state confirms nothing new', async () => {
   const routed = {
     zeroLLM: false,
-    async call(tier, req) {
+    async call(_tier, _req) {
       // Even a confirm-everything judge must find NO new candidates: the
       // confirmed rows left the assumption universe. The rhyming pair still
       // recurred (unconfirmed), so the judge confirms it here ONCE — the
       // assertion below is that the REWORDed cluster (already confirmed) is
       // not re-confirmed and no duplicate audit row appears for it.
-      const input = String(req.input || '');
       return {
         verdict: {
           verdict: 'ok',
@@ -267,9 +252,15 @@ test('idempotent: re-running apply over unchanged state confirms nothing new', a
   // Audit rows: the reworded cluster's audit id must not be duplicated.
   const after = await store.listRows(USER_A, {});
   const rewordedAudits = after.filter(
-    (r) => r.kind === 'status-decision' && r.source === 'recurrence-judge' && rewordedIds.includes(r.fact_id),
+    (r) =>
+      r.kind === 'status-decision' &&
+      r.source === 'recurrence-judge' &&
+      rewordedIds.includes(r.fact_id),
   );
-  ok(rewordedAudits.length === 1, 'exactly one audit row for the reworded cluster (got ' + rewordedAudits.length + ')');
+  ok(
+    rewordedAudits.length === 1,
+    'exactly one audit row for the reworded cluster (got ' + rewordedAudits.length + ')',
+  );
   void auditsBefore;
 });
 

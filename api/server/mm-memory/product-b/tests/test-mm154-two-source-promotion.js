@@ -128,10 +128,10 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b154_promot
     msgCollection: 'messages',
   });
   await adapter.initState();
-  await client.db(DB_NAME).collection('conversations').insertMany([
-    convoDoc('conv-b154-first'),
-    convoDoc('conv-b154-second'),
-  ]);
+  await client
+    .db(DB_NAME)
+    .collection('conversations')
+    .insertMany([convoDoc('conv-b154-first'), convoDoc('conv-b154-second')]);
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b154-first', 1));
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b154-second', 5));
   transport = stubTransport();
@@ -145,12 +145,20 @@ test('1: first conversation appends as assumption (single source)', async () => 
   const modelLayer = createModelLayer({ transport, tiers: { extractionModel: 'stub-model' } });
   const loop = createIngestionLoop({ store, modelLayer, ingestAdapter: adapter });
   // Process only the first conversation by temporarily removing the second.
-  await client.db(DB_NAME).collection('conversations').deleteOne({ conversationId: 'conv-b154-second' });
-  await client.db(DB_NAME).collection('messages').deleteMany({ conversationId: 'conv-b154-second' });
+  await client
+    .db(DB_NAME)
+    .collection('conversations')
+    .deleteOne({ conversationId: 'conv-b154-second' });
+  await client
+    .db(DB_NAME)
+    .collection('messages')
+    .deleteMany({ conversationId: 'conv-b154-second' });
   const summary = await loop.runPass({ userIds: [USER] });
   assert.strictEqual(summary.failedRows, 0, `no failed rows: ${JSON.stringify(summary.errors)}`);
   const rows = await store.listRows(USER, {});
-  const live = rows.filter((r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined);
+  const live = rows.filter(
+    (r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined,
+  );
   assert.strictEqual(live.length, 1, `one live row after first conversation, got ${live.length}`);
   assert.strictEqual(live[0].lesson, L1, 'row carries L1');
   assert.strictEqual(live[0].lifecycle, 'assumption', 'row is an assumption (single source)');
@@ -167,13 +175,21 @@ test('2: second conversation triggers two-source promotion', async () => {
   const summary = await loop.runPass({ userIds: [USER] });
   assert.strictEqual(summary.failedRows, 0, `no failed rows: ${JSON.stringify(summary.errors)}`);
   const rows = await store.listRows(USER, {});
-  const live = rows.filter((r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined);
+  const live = rows.filter(
+    (r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined,
+  );
   // The subject group now has 2 distinct conversations. The SECOND row
   // (appended when the group already had 1 conversation) triggers promotion.
   const confirmed = live.filter((r) => r.lifecycle === 'confirmed');
-  assert.ok(confirmed.length >= 1, `at least one row promoted to confirmed, got ${confirmed.length}`);
+  assert.ok(
+    confirmed.length >= 1,
+    `at least one row promoted to confirmed, got ${confirmed.length}`,
+  );
   const notAttested = confirmed.filter((r) => r.attested !== true);
-  assert.ok(notAttested.length >= 1, `promoted rows are not attested (distinguishable from owner confirmation)`);
+  assert.ok(
+    notAttested.length >= 1,
+    `promoted rows are not attested (distinguishable from owner confirmation)`,
+  );
   // The promoted row is the one from the second conversation.
   const promoted = confirmed.find((r) => r.conv === 'conv-b154-second');
   assert.ok(promoted, `the second-conversation row is promoted`);
@@ -183,7 +199,11 @@ test('2: second conversation triggers two-source promotion', async () => {
   // other conversations; promotion fires on the SECOND append, not retroactively).
   const first = live.find((r) => r.conv === 'conv-b154-first');
   assert.ok(first, `first-conversation row exists`);
-  assert.strictEqual(first.lifecycle, 'assumption', 'first row stays assumption (promotion is forward-only)');
+  assert.strictEqual(
+    first.lifecycle,
+    'assumption',
+    'first row stays assumption (promotion is forward-only)',
+  );
 });
 
 test('3: list_assumptions excludes two-source-promoted rows', async () => {

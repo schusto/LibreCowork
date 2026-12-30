@@ -76,7 +76,9 @@ function eq(a, b, msg) {
   assert.deepStrictEqual(a, b, msg);
 }
 
-let client, s, dbsBefore = [];
+let client,
+  s,
+  dbsBefore = [];
 
 test('connect to live Mongo, record db list BEFORE, drop and seed mm_mm141b_eval', async () => {
   const { MongoClient } = require(storeMod.resolveDriverPath());
@@ -100,7 +102,11 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_mm141b_eval
   );
   await s.upsertPage(
     USER,
-    page({ slug: 'live-target', name: 'Live Target', facts: [{ text: 'Synthetic lesson on a live target page.' }] }),
+    page({
+      slug: 'live-target',
+      name: 'Live Target',
+      facts: [{ text: 'Synthetic lesson on a live target page.' }],
+    }),
   );
   // rows-only target: live ledger rows but NO page projection -> edges survive
   // (the target has live presence even before its projection catches up).
@@ -125,9 +131,27 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_mm141b_eval
   );
   // Link rows: alpha-team <-> live-target (survives), alpha-team <-> rows-only
   // (survives), alpha-team <-> dead-target (dropped).
-  await s.appendRow(USER, { id: 'aaaaaaaa0005', kind: 'link', a: 'alpha-team', b: 'dead-target', why: 'synthetic dead link' });
-  await s.appendRow(USER, { id: 'aaaaaaaa0006', kind: 'link', a: 'alpha-team', b: 'live-target', why: 'synthetic live link' });
-  await s.appendRow(USER, { id: 'aaaaaaaa0007', kind: 'link', a: 'alpha-team', b: 'rows-only', why: 'synthetic rows-only link' });
+  await s.appendRow(USER, {
+    id: 'aaaaaaaa0005',
+    kind: 'link',
+    a: 'alpha-team',
+    b: 'dead-target',
+    why: 'synthetic dead link',
+  });
+  await s.appendRow(USER, {
+    id: 'aaaaaaaa0006',
+    kind: 'link',
+    a: 'alpha-team',
+    b: 'live-target',
+    why: 'synthetic live link',
+  });
+  await s.appendRow(USER, {
+    id: 'aaaaaaaa0007',
+    kind: 'link',
+    a: 'alpha-team',
+    b: 'rows-only',
+    why: 'synthetic rows-only link',
+  });
   // The page under test.
   await s.upsertPage(USER, page({ slug: 'alpha-team' }));
 });
@@ -191,7 +215,9 @@ test('teardown: drop mm_mm141b_eval and assert the db list is unchanged', async 
   await client.db(DB_NAME).dropDatabase();
   await s.close();
   await client.close();
-  const probe = new (require(storeMod.resolveDriverPath()).MongoClient)(URI, { serverSelectionTimeoutMS: 5000 });
+  const probe = new (require(storeMod.resolveDriverPath()).MongoClient)(URI, {
+    serverSelectionTimeoutMS: 5000,
+  });
   await probe.connect();
   const dbsAfter = (await probe.db().admin().listDatabases()).databases.map((d) => d.name).sort();
   await probe.close();

@@ -104,7 +104,7 @@ function filler(cid, n) {
 // proposalToRow derives a stable slug (slugify(subject), no hash suffix).
 function stubTransport() {
   return {
-    async call({ tier, model, input }) {
+    async call() {
       return {
         verdict: {
           verdict: 'ok',
@@ -135,7 +135,7 @@ function stubTransport() {
 let fetchCalls = 0;
 let fetchMode = 'ok';
 function installFakeFetch() {
-  global.fetch = async (url, opts) => {
+  global.fetch = async () => {
     fetchCalls++;
     if (fetchMode === 'throw') throw new Error('b147h: embeddings endpoint exploded');
     return {
@@ -232,7 +232,7 @@ async function runUnprocessed(config) {
     );
   });
 
-  await test('2: the end-of-run sweep embeds the run\'s persisted slugs and the vector lands', async () => {
+  await test("2: the end-of-run sweep embeds the run's persisted slugs and the vector lands", async () => {
     // The sweep runs at the END of the same runPass (after finalize).
     assert.strictEqual(fetchCalls, 1, `sweep made exactly one embed fetch, got ${fetchCalls}`);
     const emb = await client
@@ -254,7 +254,11 @@ async function runUnprocessed(config) {
     // entry; even if a sweep ran, upsert replaces, never duplicates).
     await client.db(DB_NAME).collection('mm_ingest_state').deleteMany({});
     const summary = await runUnprocessed(CONFIG_EMBED_ENABLED);
-    assert.strictEqual(summary.failedRows, 0, `replay run clean: ${JSON.stringify(summary.errors)}`);
+    assert.strictEqual(
+      summary.failedRows,
+      0,
+      `replay run clean: ${JSON.stringify(summary.errors)}`,
+    );
     const after = await client
       .db(DB_NAME)
       .collection(EMBED_COLLECTION)

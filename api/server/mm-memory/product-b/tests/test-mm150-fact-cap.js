@@ -204,10 +204,14 @@ test('5: seed the fixture ledger (30 distinct live rows + 2 tombstones)', async 
   // Two rejected rows: tombstones must stay visible below the cap.
   await s.appendRow(
     USER,
-    lessonRow('b150b0000001', 'A rejected lesson about cuscus bennett tree kangaroo cuscus printania.', {
-      lifecycle: 'tombstone',
-      invalid_at: '2026-12-21T00:00:00Z',
-    }),
+    lessonRow(
+      'b150b0000001',
+      'A rejected lesson about cuscus bennett tree kangaroo cuscus printania.',
+      {
+        lifecycle: 'tombstone',
+        invalid_at: '2026-12-21T00:00:00Z',
+      },
+    ),
   );
   await s.appendRow(
     USER,
@@ -223,7 +227,11 @@ test('6: republishPage e2e — fact_count capped at 25, facts_truncated 5, tombs
   ok(page && page.slug === 'beta-team', 'republishPage returned a page');
   // MM-152: fact_count counts LIVE facts only; the 2 tombstones stay visible
   // in the facts array but are not counted.
-  assert.strictEqual(page.fact_count, 25, 'fact_count = 25 capped live facts (tombstones not counted)');
+  assert.strictEqual(
+    page.fact_count,
+    25,
+    'fact_count = 25 capped live facts (tombstones not counted)',
+  );
   assert.strictEqual(
     page.facts.filter((f) => f.lifecycle === 'tombstone').length,
     2,
@@ -268,13 +276,16 @@ test('7: the LEDGER keeps every row (the cap is projection-side only)', async ()
 
 test('8: within-cap page carries NO facts_truncated field', async () => {
   // Second user with 3 rows: under the cap, the stamp must be absent.
-  const rows = [];
   for (let i = 0; i < 3; i++) {
     await s.appendRow(
       'b150-second-user',
-      lessonRow(`b150c00000${i}`, `Small page entry ${['gamma','delta','epsilon'][i]}${i} theta${i} iota${i} kappa${i} lambda${i} mu${i}.`, {
-        lifecycle: 'confirmed',
-      }),
+      lessonRow(
+        `b150c00000${i}`,
+        `Small page entry ${['gamma', 'delta', 'epsilon'][i]}${i} theta${i} iota${i} kappa${i} lambda${i} mu${i}.`,
+        {
+          lifecycle: 'confirmed',
+        },
+      ),
       {},
     );
   }

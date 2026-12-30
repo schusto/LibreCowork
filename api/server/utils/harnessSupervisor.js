@@ -222,26 +222,29 @@ const { logger } = require('@librechat/data-schemas');
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
-const SUPERVISOR_ENABLED =
-  (process.env.CWK_SUPERVISOR_ENABLED ?? 'true').toLowerCase() !== 'false';
+const SUPERVISOR_ENABLED = (process.env.CWK_SUPERVISOR_ENABLED ?? 'true').toLowerCase() !== 'false';
 
-const MIN_MESSAGE_CHARS   = parseInt(process.env.CWK_SUPERVISOR_MIN_MESSAGE_CHARS ?? '15', 10);
-const WORK_GRAPH_LIMIT    = parseInt(process.env.CWK_SUPERVISOR_WORK_GRAPH_LIMIT ?? '2', 10);
+const MIN_MESSAGE_CHARS = parseInt(process.env.CWK_SUPERVISOR_MIN_MESSAGE_CHARS ?? '15', 10);
+const WORK_GRAPH_LIMIT = parseInt(process.env.CWK_SUPERVISOR_WORK_GRAPH_LIMIT ?? '2', 10);
 // [cowork] card #2 (INV-4) 2026-12-07: default floor raised 0.3 -> 0.5, the
 // value the tools' designers MEASURED (mcp/memory/server.js; wg-retrieve.js
 // scoreThreshold default). The 0.3 band was C1's own divergence, not a tuned
 // choice. Compose still pins CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD=0.3 until the
 // flip restart; Erik removes/updates that line when he flips (gateway/README.md).
 const WORK_GRAPH_THRESHOLD = parseFloat(process.env.CWK_SUPERVISOR_WORK_GRAPH_THRESHOLD ?? '0.5');
-const TIMEOUT_MS          = parseInt(process.env.CWK_SUPERVISOR_TIMEOUT_MS ?? '2000', 10);
-const STUCK_TURNS         = parseInt(process.env.CWK_SUPERVISOR_STUCK_TURNS ?? '3', 10);
+const TIMEOUT_MS = parseInt(process.env.CWK_SUPERVISOR_TIMEOUT_MS ?? '2000', 10);
+const STUCK_TURNS = parseInt(process.env.CWK_SUPERVISOR_STUCK_TURNS ?? '3', 10);
 
 const TOPIC_SHIFT_ENABLED =
   (process.env.CWK_SUPERVISOR_TOPIC_SHIFT_ENABLED ?? 'true').toLowerCase() !== 'false';
-const TOPIC_SHIFT_THRESHOLD = parseFloat(process.env.CWK_SUPERVISOR_TOPIC_SHIFT_THRESHOLD ?? '0.92');
+const TOPIC_SHIFT_THRESHOLD = parseFloat(
+  process.env.CWK_SUPERVISOR_TOPIC_SHIFT_THRESHOLD ?? '0.92',
+);
 const TOPIC_SHIFT_EMA_ALPHA = parseFloat(process.env.CWK_SUPERVISOR_TOPIC_SHIFT_EMA_ALPHA ?? '0.5');
-const TOPIC_SHIFT_MAX_STALE_TURNS =
-  parseInt(process.env.CWK_SUPERVISOR_TOPIC_SHIFT_MAX_STALE_TURNS ?? '6', 10);
+const TOPIC_SHIFT_MAX_STALE_TURNS = parseInt(
+  process.env.CWK_SUPERVISOR_TOPIC_SHIFT_MAX_STALE_TURNS ?? '6',
+  10,
+);
 
 const STATE_TTL_MS = parseInt(
   process.env.CWK_SUPERVISOR_STATE_TTL_MS ?? String(6 * 60 * 60 * 1000),
@@ -399,13 +402,9 @@ const INJECTION_INDICATOR =
  * therefore never nagged. Stateless predicate over the reduced payload
  * (no Mongo, no embedding, no latency). See docs/changes/2026-11-tool-voice-reminder.md.
  */
-const TOOL_VOICE_ENABLED =
-  (process.env.CWK_TOOL_VOICE_ENABLED ?? 'true').toLowerCase() !== 'false';
+const TOOL_VOICE_ENABLED = (process.env.CWK_TOOL_VOICE_ENABLED ?? 'true').toLowerCase() !== 'false';
 const TOOL_VOICE_GAP = parseInt(process.env.CWK_TOOL_VOICE_GAP ?? '2', 10);
-const TOOL_VOICE_RECENT_TURNS = parseInt(
-  process.env.CWK_TOOL_VOICE_RECENT_TURNS ?? '10',
-  10,
-);
+const TOOL_VOICE_RECENT_TURNS = parseInt(process.env.CWK_TOOL_VOICE_RECENT_TURNS ?? '10', 10);
 
 /**
  * [cowork] Component 4b (S1, 2026-11-16): claim-based trigger variant for the
@@ -422,10 +421,7 @@ const TOOL_VOICE_RECENT_TURNS = parseInt(
  */
 const TOOL_VOICE_CLAIM_ENABLED =
   (process.env.CWK_TOOL_VOICE_CLAIM_ENABLED ?? 'false').toLowerCase() === 'true';
-const TOOL_VOICE_CLAIM_WINDOW = parseInt(
-  process.env.CWK_TOOL_VOICE_CLAIM_WINDOW ?? '4',
-  10,
-);
+const TOOL_VOICE_CLAIM_WINDOW = parseInt(process.env.CWK_TOOL_VOICE_CLAIM_WINDOW ?? '4', 10);
 // Stateless anti-nag cap (S6b), mirroring TOOL_ERROR_VOICE_MAX_STREAK's
 // reasoning: while claim-drift persists, the trailing run of tool-free
 // claiming assistant messages grows monotonically (1,2,3,...) and exactly one
@@ -565,10 +561,9 @@ const TOOL_ERROR_VOICE_MAX_STREAK = parseInt(
  * continuation probe message carries the same reminder — see
  * STALL_PROBE_MESSAGE. See docs/changes/2026-11-tool-voice-reminder.md §7.
  */
-const TODO_VOICE_ENABLED =
-  (process.env.CWK_TODO_VOICE_ENABLED ?? 'true').toLowerCase() !== 'false';
+const TODO_VOICE_ENABLED = (process.env.CWK_TODO_VOICE_ENABLED ?? 'true').toLowerCase() !== 'false';
 
-const EMBED_URL  = process.env.EMBED_URL  || 'http://host.docker.internal:9000/v1/embeddings';
+const EMBED_URL = process.env.EMBED_URL || 'http://host.docker.internal:9000/v1/embeddings';
 
 // [cowork] COW-90: MM retrieval for proactive injection (replaces the legacy
 // Qdrant work-graph + chats legs). Lazy cached singleton; construction never
@@ -613,7 +608,9 @@ function getMmSearchTools() {
     });
     mmSearchToolsCache = { tools, semanticEnabled: Boolean(semanticLeg) };
   } catch (e) {
-    logger.warn(`[harnessSupervisor] MM search tools unavailable, proactive injection degraded: ${e.message}`);
+    logger.warn(
+      `[harnessSupervisor] MM search tools unavailable, proactive injection degraded: ${e.message}`,
+    );
     mmSearchToolsCache = null;
   }
   return mmSearchToolsCache;
@@ -632,7 +629,9 @@ function parseAgentThresholdMap(raw) {
   }
 }
 
-const STUCK_TURNS_BY_AGENT = parseAgentThresholdMap(process.env.CWK_SUPERVISOR_STUCK_TURNS_BY_AGENT);
+const STUCK_TURNS_BY_AGENT = parseAgentThresholdMap(
+  process.env.CWK_SUPERVISOR_STUCK_TURNS_BY_AGENT,
+);
 
 /**
  * Stable per-agent key for threshold lookups: the agent's own persisted id,
@@ -666,7 +665,9 @@ function getStateCollection() {
     // not that reads/writes fail.
     collection
       .createIndex({ lastSeen: 1 }, { expireAfterSeconds: Math.floor(STATE_TTL_MS / 1000) })
-      .catch((e) => logger.warn(`[harnessSupervisor] failed to ensure state TTL index: ${e.message}`));
+      .catch((e) =>
+        logger.warn(`[harnessSupervisor] failed to ensure state TTL index: ${e.message}`),
+      );
   }
   return collection;
 }
@@ -741,9 +742,9 @@ function updateEmaCentroid(prevCentroid, embedding, alpha) {
 const FACT_STALE_DAYS = 60;
 function mmFreshnessBits(hit) {
   const bits = [];
-  if (hit.lifecycle) bits.push(hit.lifecycle);            // assumption / superseded visible
-  if (hit.attested === false) bits.push('unattested');   // inference the user never confirmed
-  if (hit.invalid_at) bits.push('INVALIDATED');          // the state stopped being true
+  if (hit.lifecycle) bits.push(hit.lifecycle); // assumption / superseded visible
+  if (hit.attested === false) bits.push('unattested'); // inference the user never confirmed
+  if (hit.invalid_at) bits.push('INVALIDATED'); // the state stopped being true
   const ageOf = (d) => {
     const t = Date.parse(String(d || ''));
     return Number.isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);
@@ -803,7 +804,8 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
       if (centroid) {
         const similarity = cosineSimilarity(vector, centroid);
         const gated =
-          similarity >= TOPIC_SHIFT_THRESHOLD && turnsSinceLastInjection < TOPIC_SHIFT_MAX_STALE_TURNS;
+          similarity >= TOPIC_SHIFT_THRESHOLD &&
+          turnsSinceLastInjection < TOPIC_SHIFT_MAX_STALE_TURNS;
         if (gated) {
           await saveSupervisorState(conversationId, {
             topicCentroid: nextCentroid,
@@ -843,16 +845,18 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
         });
         // Mirrors the old per-search timeout: on TIMEOUT_MS the search is
         // abandoned (fail-open, same as the old .catch(...) -> [] per leg).
-        const searchTimeout = new Promise((resolve) =>
-          setTimeout(() => resolve(null), TIMEOUT_MS),
-        );
+        const searchTimeout = new Promise((resolve) => setTimeout(() => resolve(null), TIMEOUT_MS));
         const result = await Promise.race([searchPromise, searchTimeout]);
         if (result === null) {
-          logger.warn(`[harnessSupervisor] conv=${convLabel} MM search timed out after ${TIMEOUT_MS}ms`);
+          logger.warn(
+            `[harnessSupervisor] conv=${convLabel} MM search timed out after ${TIMEOUT_MS}ms`,
+          );
         } else {
           mmHits = Array.isArray(result.hits) ? result.hits : [];
           if (result.semantic_search_enabled === false) {
-            logger.info('[harnessSupervisor] proactive injection is keyword-only (MM semantic leg off)');
+            logger.info(
+              '[harnessSupervisor] proactive injection is keyword-only (MM semantic leg off)',
+            );
           }
         }
       }
@@ -863,8 +867,8 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
       // this message), but don't reset the staleness counter: no injection
       // actually happened, so the "hasn't injected recently" clock keeps ticking.
       if (TOPIC_SHIFT_ENABLED && conversationId) {
-        const turnsSinceLastInjection = (await loadSupervisorState(conversationId))
-          ?.turnsSinceLastInjection ?? 0;
+        const turnsSinceLastInjection =
+          (await loadSupervisorState(conversationId))?.turnsSinceLastInjection ?? 0;
         await saveSupervisorState(conversationId, {
           topicCentroid: nextCentroid,
           turnsSinceLastInjection: turnsSinceLastInjection + 1,
@@ -917,9 +921,7 @@ async function getProactiveMemoryContext({ userMessage, conversationId, userId, 
     return block;
   };
 
-  const timeout = new Promise((resolve) =>
-    setTimeout(() => resolve(null), TIMEOUT_MS),
-  );
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(null), TIMEOUT_MS));
 
   try {
     return await Promise.race([run(), timeout]);
@@ -1122,9 +1124,7 @@ function awaitsUserDecision(text) {
  */
 function getFinishReason(message) {
   const fr =
-    message?.response_metadata?.finish_reason ??
-    message?.additional_kwargs?.finish_reason ??
-    null;
+    message?.response_metadata?.finish_reason ?? message?.additional_kwargs?.finish_reason ?? null;
   return typeof fr === 'string' ? fr : null;
 }
 
@@ -1171,7 +1171,8 @@ function buildStallTelemetry(runMessages) {
     finish: isAi ? getFinishReason(last) : null,
     qOld: endsWithQuestionToUser(text),
     waitUser: awaitsUserDecision(text),
-    intent: isAi && !(Array.isArray(toolCalls) && toolCalls.length > 0) && hasDeclaredIntentTail(text),
+    intent:
+      isAi && !(Array.isArray(toolCalls) && toolCalls.length > 0) && hasDeclaredIntentTail(text),
     tools: msgs.filter((m) => getMessageType(m) === 'tool').length,
     // Receipts (approved 2026-12-02): names of every tool actually called this
     // run, sorted+deduped, capped. Makes "which tools ran" cross-checkable
@@ -1292,7 +1293,10 @@ function shouldFireStallProbe(runMessages) {
  *  todo_* family + explicit tasklist words. Unknown names are NEVER meta. */
 function isMetaToolName(name) {
   const n = String(name || '');
-  return /\b(todo_(update|get|clear)_mcp_todo_list|todo_[a-z_]*mcp[a-z_]*)\b/.test(n) || /tasklist/i.test(n);
+  return (
+    /\b(todo_(update|get|clear)_mcp_todo_list|todo_[a-z_]*mcp[a-z_]*)\b/.test(n) ||
+    /tasklist/i.test(n)
+  );
 }
 
 /** [cowork] COW-51: substantive = any tool evidence that is not provably meta.
@@ -1398,7 +1402,12 @@ function normalizeResponseText(text) {
 }
 
 async function tryReserveStallProbeSlot(conversationId, { toolCount, responseText } = {}) {
-  if (!SUPERVISOR_ENABLED || !STALL_PROBE_ENABLED || !STALL_PROBE_REENTRY_ENABLED || !conversationId) {
+  if (
+    !SUPERVISOR_ENABLED ||
+    !STALL_PROBE_ENABLED ||
+    !STALL_PROBE_REENTRY_ENABLED ||
+    !conversationId
+  ) {
     return false;
   }
   try {
@@ -1625,9 +1634,7 @@ function assistantHasToolCall(message) {
   }
   const content = message.content;
   if (Array.isArray(content)) {
-    return content.some(
-      (part) => part && typeof part === 'object' && part.type === 'tool_call',
-    );
+    return content.some((part) => part && typeof part === 'object' && part.type === 'tool_call');
   }
   return false;
 }
@@ -1654,9 +1661,7 @@ function hasCompletionClaimContent(raw, { strongOnly = false } = {}) {
   } else if (raw == null) {
     content = '';
   } else if (Array.isArray(raw)) {
-    content = raw
-      .map((p) => (typeof p === 'string' ? p : p?.text ?? ''))
-      .join('\n');
+    content = raw.map((p) => (typeof p === 'string' ? p : (p?.text ?? ''))).join('\n');
   } else {
     try {
       content = JSON.stringify(raw);
@@ -1759,9 +1764,7 @@ function decideToolVoice(payloadMessages, { firesSinceToolCall = 0 } = {}) {
   // triggers need it: without it a pure-chat conversation whose participants
   // merely talk about past work would be nagged, and stale tool use means
   // this is a chat again, not a drifting agent.
-  const hasRecentToolUse = assistants
-    .slice(-TOOL_VOICE_RECENT_TURNS)
-    .some(assistantHasToolCall);
+  const hasRecentToolUse = assistants.slice(-TOOL_VOICE_RECENT_TURNS).some(assistantHasToolCall);
 
   // Path B (evaluated FIRST): claim trigger (S1). Ordering rationale: the
   // claim diagnosis is the more specific reading of the same drift (mirror
@@ -1799,10 +1802,7 @@ function decideToolVoice(payloadMessages, { firesSinceToolCall = 0 } = {}) {
   // Path A: gap trigger (unchanged semantics — window-scoped lookback).
   const gapSlice = assistants.slice(-TOOL_VOICE_GAP);
   if (!gapSlice.some(assistantHasToolCall)) {
-    const lookback = assistants.slice(
-      -(TOOL_VOICE_GAP + TOOL_VOICE_RECENT_TURNS),
-      -TOOL_VOICE_GAP,
-    );
+    const lookback = assistants.slice(-(TOOL_VOICE_GAP + TOOL_VOICE_RECENT_TURNS), -TOOL_VOICE_GAP);
     if (lookback.some(assistantHasToolCall)) {
       return { text: buildText({ escalated }), reason: 'gap', escalate: escalated };
     }
@@ -1848,9 +1848,7 @@ function isToolErrorContent(raw) {
   } else if (Array.isArray(raw)) {
     // role:'tool' multipart content: join text parts (Jinja assumed a plain
     // string; this is the closest faithful generalisation).
-    content = raw
-      .map((p) => (typeof p === 'string' ? p : p?.text ?? ''))
-      .join('\n');
+    content = raw.map((p) => (typeof p === 'string' ? p : (p?.text ?? ''))).join('\n');
   } else {
     try {
       content = JSON.stringify(raw);
@@ -1869,8 +1867,7 @@ function isToolErrorContent(raw) {
     head.startsWith('import ') ||
     head.startsWith('def ') ||
     head.startsWith('function ');
-  const exitCodeZero =
-    head.includes('exit code: 0') || head.includes('process exited with code 0');
+  const exitCodeZero = head.includes('exit code: 0') || head.includes('process exited with code 0');
   const errorFieldOk =
     head.includes('"error": null') ||
     head.includes('"error":null') ||
@@ -1891,8 +1888,7 @@ function isToolErrorContent(raw) {
     head.startsWith('exception:') ||
     head.startsWith('failed to ');
   const weakError = head.includes('error:') || head.includes('err!');
-  const weakSuppressed =
-    head.includes('$ ') || head.includes('took ') || content.length >= 600;
+  const weakSuppressed = head.includes('$ ') || head.includes('took ') || content.length >= 600;
   return !isCodeOrGrep && (strongError || (weakError && !weakSuppressed));
 }
 
@@ -2053,7 +2049,12 @@ function getToolErrorVoice(payloadMessages) {
  * @returns {((input: {messages?: unknown[], stopHookActive?: boolean}) => Promise<object>)|undefined}
  */
 function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
-  if (!SUPERVISOR_ENABLED || !STALL_PROBE_ENABLED || !STALL_PROBE_REENTRY_ENABLED || !conversationId) {
+  if (
+    !SUPERVISOR_ENABLED ||
+    !STALL_PROBE_ENABLED ||
+    !STALL_PROBE_REENTRY_ENABLED ||
+    !conversationId
+  ) {
     return undefined;
   }
   const convLabel = conversationId.slice(-8);
@@ -2084,7 +2085,10 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
      * spent. Our per-turn ceiling is tracked separately in Mongo, so defer to
      * the SDK's number here rather than relying on the two staying in step.
      */
-    if (typeof input?.continuationBudgetRemaining === 'number' && input.continuationBudgetRemaining <= 0) {
+    if (
+      typeof input?.continuationBudgetRemaining === 'number' &&
+      input.continuationBudgetRemaining <= 0
+    ) {
       logger.info(
         `[harnessSupervisor] conv=${convLabel} stall-recovery Stop hook: SDK continuation budget exhausted — not continuing`,
       );
@@ -2118,7 +2122,9 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
                 continuationNumber,
               });
             } catch (e) {
-              logger.warn(`[harnessSupervisor] conv=${convLabel} indicator emit failed: ${e.message}`);
+              logger.warn(
+                `[harnessSupervisor] conv=${convLabel} indicator emit failed: ${e.message}`,
+              );
             }
           }
           return {
@@ -2189,7 +2195,9 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
                 continuationNumber,
               });
             } catch (e) {
-              logger.warn(`[harnessSupervisor] conv=${convLabel} indicator emit failed: ${e.message}`);
+              logger.warn(
+                `[harnessSupervisor] conv=${convLabel} indicator emit failed: ${e.message}`,
+              );
             }
           }
           return {
@@ -2212,11 +2220,12 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
       const lastText = getMessageType(lastMsg) === 'ai' ? extractMessageText(lastMsg) : '';
       // [cowork] 2026-11-24 (P-A(ii)): same broadened rule shouldFireStallProbe
       // used — a log reason contradicting the real gate would defeat the point.
-      const reason = containsDoneTag(lastText)
-        ? 'DONE_TAG present'
-        : awaitsUserDecision(lastText)
-          ? 'awaiting user input — wait-for-user exemption'
-          : 'no stall condition (mid tool-call or no prior tool call)';
+      let reason = 'no stall condition (mid tool-call or no prior tool call)';
+      if (containsDoneTag(lastText)) {
+        reason = 'DONE_TAG present';
+      } else if (awaitsUserDecision(lastText)) {
+        reason = 'awaiting user input — wait-for-user exemption';
+      }
       logger.debug(
         `[harnessSupervisor] conv=${convLabel} stall-recovery Stop hook: no continuation needed (${reason})`,
       );
@@ -2279,13 +2288,19 @@ function createStallRecoveryStopHook(conversationId, { onContinue } = {}) {
     }
     /** SDK >= 4 only continues when the hook supplies a message to inject
      *  (`additionalContext` / `injectedMessages`); `reason` alone is ignored. */
-    return { decision: 'block', reason: STALL_PROBE_MESSAGE, additionalContext: STALL_PROBE_MESSAGE };
+    return {
+      decision: 'block',
+      reason: STALL_PROBE_MESSAGE,
+      additionalContext: STALL_PROBE_MESSAGE,
+    };
   };
 }
 
 /** Collapse whitespace for robust substring containment. */
 function normSpace(s) {
-  return String(s || '').replace(/\s+/g, ' ').trim();
+  return String(s || '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** Concatenated evidence corpus: everything the RUN actually produced (text
@@ -2347,7 +2362,7 @@ function collectRunEvidenceCorpusStats(runMessages) {
         }
       }
     }
-  } catch (e) {
+  } catch {
     /* observation only — an unreadable shape is itself data, logged by caller */
   }
   const corpus = collectRunEvidenceCorpus(msgs);
@@ -2361,7 +2376,6 @@ function collectRunEvidenceCorpusStats(runMessages) {
   };
 }
 
-
 /** Citation candidates quoted in a final message: inline code spans (>=12
  *  chars), fenced-block body lines (>=20 chars), and machine-result counter
  *  patterns wherever they appear. */
@@ -2372,7 +2386,8 @@ function collectRunEvidenceCorpusStats(runMessages) {
  *  without digits ('Result | Lines changed', 'AI Co-worker (LibreCowork)',
  *  '**Not implemented:**'); BOTH true positives carried numbered verdict shapes.
  *  Bare inline-code spans and unfiltered fenced lines are therefore GONE. */
-const MACHINE_VERDICT_RE = /(?:^|\s)(?:RESULT\s+)?(?:[A-Za-z_][A-Za-z0-9_.-]*=?\s*)?(?:PASS|FAIL|ERROR)\b|(?:PASS|FAIL|ERROR)[A-Z_]*\s*[=:]\s*\d+|exit code:?\s*\d+|(?:suite|test)s?\s*(?:[:=]|are?|were?|)\s*\d+\s*(?:passed|passing|green|failed)/i;
+const MACHINE_VERDICT_RE =
+  /(?:^|\s)(?:RESULT\s+)?(?:[A-Za-z_][A-Za-z0-9_.-]*=?\s*)?(?:PASS|FAIL|ERROR)\b|(?:PASS|FAIL|ERROR)[A-Z_]*\s*[=:]\s*\d+|exit code:?\s*\d+|(?:suite|test)s?\s*(?:[:=]|are?|were?|)\s*\d+\s*(?:passed|passing|green|failed)/i;
 function looksMachineVerdict(s) {
   if (!/\d/.test(s)) return false; // prose fragments have no digits; output counters do
   return MACHINE_VERDICT_RE.test(s);
@@ -2412,9 +2427,11 @@ function extractArtifactCitations(rawText) {
   // three are the exact shapes of the recorded true positives; they cannot match
   // prose tables because each demands a number glued to a verdict token.
   for (const m of text.matchAll(/(?:RESULT\s+)?pass=\d+\s+fail=\d+/gi)) cites.add(normSpace(m[0]));
-  for (const m of text.matchAll(/Tests?:\s*\d+\s+passed\b[^\n]{0,40}/gi)) cites.add(normSpace(m[0]));
+  for (const m of text.matchAll(/Tests?:\s*\d+\s+passed\b[^\n]{0,40}/gi))
+    cites.add(normSpace(m[0]));
   for (const m of text.matchAll(/Test Suites?:\s*\d+[^\n]{0,40}/gi)) cites.add(normSpace(m[0]));
-  for (const m of text.matchAll(/\b\d+\s+tests?\s+(?:green|passing|passed)\b/gi)) cites.add(normSpace(m[0]));
+  for (const m of text.matchAll(/\b\d+\s+tests?\s+(?:green|passing|passed)\b/gi))
+    cites.add(normSpace(m[0]));
   // Backticked spans survive ONLY if machine-format on their own content.
   for (const m of text.matchAll(/`([^`\n]{12,160})`/g)) {
     const t = normSpace(m[1]);
@@ -2530,7 +2547,9 @@ async function buildPriorTurnsCorpus(conversationId, { excludeMessageId } = {}) 
     if (!Array.isArray(docs)) return [];
     return docs.map((d) => d?.text).filter((t) => typeof t === 'string' && t);
   } catch (e) {
-    logger.warn(`[harnessSupervisor] prior-turns fetch failed (degrading to run-only): ${e.message}`);
+    logger.warn(
+      `[harnessSupervisor] prior-turns fetch failed (degrading to run-only): ${e.message}`,
+    );
     return [];
   }
 }

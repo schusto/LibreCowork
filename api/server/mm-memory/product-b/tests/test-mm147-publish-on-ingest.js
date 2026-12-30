@@ -41,9 +41,7 @@ const PRODUCT_B_DIR = path.join(MM_DIR, 'product-b');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
 const { createIngestAdapter, resolveDriverPath } = require(path.join(PRODUCT_B_DIR, 'ingest.js'));
 const { createModelLayer } = require(path.join(MM_DIR, 'core', 'model.js'));
-const { createIngestionLoop, proposalToRow, slugify } = require(
-  path.join(PRODUCT_B_DIR, 'ingest-loop.js'),
-);
+const { createIngestionLoop, slugify } = require(path.join(PRODUCT_B_DIR, 'ingest-loop.js'));
 
 const DB_NAME = 'mm_b147_eval'; // isolated test db, never anything else
 assert(/^mm_b147_eval$/.test(DB_NAME), 'test db name must match the isolation guard');
@@ -275,15 +273,15 @@ async function runUnprocessed(embedder) {
     const rowsAfter = await store.listRows(USER, {});
     const pagesAfter = await store.listPages(USER, {});
     assert.strictEqual(rowsAfter.length, 1, `replay did not duplicate rows: ${rowsAfter.length}`);
-    assert.strictEqual(pagesAfter.length, 1, `replay did not duplicate pages: ${pagesAfter.length}`);
+    assert.strictEqual(
+      pagesAfter.length,
+      1,
+      `replay did not duplicate pages: ${pagesAfter.length}`,
+    );
     const pageAfter = await store.getPage(USER, { slug: EXPECTED_SLUG });
     // No projection churn: same facts, same fact count (the `updated` stamp
     // legitimately moves on a republish; content must not).
-    assert.deepStrictEqual(
-      pageAfter.facts,
-      pageBefore.facts,
-      'page facts unchanged by the replay',
-    );
+    assert.deepStrictEqual(pageAfter.facts, pageBefore.facts, 'page facts unchanged by the replay');
     assert.strictEqual(pageAfter.fact_count, pageBefore.fact_count, 'fact_count unchanged');
   });
 

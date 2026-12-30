@@ -111,15 +111,13 @@ async function ledgerEntities(store, userId, limit = DEFAULT_ENTITY_LIMIT) {
     // a person identity.
     const scope = r.entity.scope;
     if (scope === 'person' || scope === 'context') continue;
-    const e =
-      by.get(r.entity.slug) ||
-      {
-        slug: r.entity.slug,
-        name: r.entity.name,
-        type: r.entity.type,
-        appliesWhen: r.entity.applies_when,
-        n: 0,
-      };
+    const e = by.get(r.entity.slug) || {
+      slug: r.entity.slug,
+      name: r.entity.name,
+      type: r.entity.type,
+      appliesWhen: r.entity.applies_when,
+      n: 0,
+    };
     e.n++;
     by.set(r.entity.slug, e);
   }

@@ -310,10 +310,7 @@ async function main() {
       .collection('messages')
       .insertMany(Object.values(CONV).flatMap((convId) => richMessages(convId)));
     // MM-143: a distinct conversation whose only agent turn carries Q_AGENT.
-    await client
-      .db(DB_NAME)
-      .collection('messages')
-      .insertMany(mm143Messages(CONV.mm143));
+    await client.db(DB_NAME).collection('messages').insertMany(mm143Messages(CONV.mm143));
   });
 
   test('both-on: combined fires (one call), both sections persist as rows', async () => {

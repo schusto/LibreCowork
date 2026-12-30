@@ -25,8 +25,7 @@ const ts = (mins) => new Date(T0.getTime() + mins * 60000);
 // check (no bare 3+ digit numbers: the original's logShape rejects dates
 // and numbers as incident wording). The fixture keeps the biographical
 // shape but drops the birth year, which the gate correctly flags as a log.
-const LESSON =
-  'Erik is a Swedish-German consultant born in Siegen, educated in Passau.';
+const LESSON = 'Erik is a Swedish-German consultant born in Siegen, educated in Passau.';
 // An exact recurrence of the same lesson from a different conversation.
 const SAME_LESSON = LESSON;
 
@@ -133,10 +132,10 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b158_159', 
     msgCollection: 'messages',
   });
   await adapter.initState();
-  await client.db(DB_NAME).collection('conversations').insertMany([
-    convoDoc('conv-b158-first'),
-    convoDoc('conv-b158-second'),
-  ]);
+  await client
+    .db(DB_NAME)
+    .collection('conversations')
+    .insertMany([convoDoc('conv-b158-first'), convoDoc('conv-b158-second')]);
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b158-first', 1));
   await client.db(DB_NAME).collection('messages').insertMany(filler('conv-b158-second', 5));
   transport = stubTransport();
@@ -148,20 +147,35 @@ test('1: MM-158 — subjectless lesson gets a derived subject', async () => {
   const modelLayer = createModelLayer({ transport, tiers: { extractionModel: 'stub-model' } });
   const loop = createIngestionLoop({ store, modelLayer, ingestAdapter: adapter });
   const summary = await loop.runPass({ userIds: [USER] });
-  console.log('158-DIAG:', JSON.stringify({ proposals: summary.proposals, persisted: summary.persisted, reasons: summary.reasons, errors: summary.errors }));
+  console.log(
+    '158-DIAG:',
+    JSON.stringify({
+      proposals: summary.proposals,
+      persisted: summary.persisted,
+      reasons: summary.reasons,
+      errors: summary.errors,
+    }),
+  );
   assert.strictEqual(summary.failedRows, 0, `no failed rows: ${JSON.stringify(summary.errors)}`);
   const rows = await store.listRows(USER, {});
-  const live = rows.filter((r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined);
+  const live = rows.filter(
+    (r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined,
+  );
   assert.ok(live.length >= 1, `at least one row appended: ${live.length}`);
   const row = live[0];
   assert.ok(row.entity.subject, `row carries a derived subject: ${JSON.stringify(row.entity)}`);
-  assert.ok(row.entity.subject.length >= 10, `derived subject is meaningful: ${row.entity.subject}`);
+  assert.ok(
+    row.entity.subject.length >= 10,
+    `derived subject is meaningful: ${row.entity.subject}`,
+  );
   assert.ok(row.entity.subject.length <= 60, `derived subject is capped: ${row.entity.subject}`);
 });
 
 test('2: MM-158 — derived subject produces a stable slug (no hash suffix)', async () => {
   const rows = await store.listRows(USER, {});
-  const live = rows.filter((r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined);
+  const live = rows.filter(
+    (r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined,
+  );
   const row = live[0];
   // A stable slug is slugify(subject), no hash suffix. The hash suffix is a
   // 6-char hex tail. Check the slug does NOT end with a hash pattern.
@@ -172,19 +186,32 @@ test('2: MM-158 — derived subject produces a stable slug (no hash suffix)', as
   // MM-158 derived subject is the fallback for entity-less rows. This fixture
   // carries entity_hint.name 'Erik biography', so the slug is its slugified
   // form — NOT the lesson's, NOT the derived subject's.
-  const nameSlug = row.entity.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
-  assert.ok(slug.startsWith(nameSlug.slice(0, 20)), `slug derives from the entity name, not the lesson: ${slug} vs ${nameSlug}`);
+  const nameSlug = row.entity.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  assert.ok(
+    slug.startsWith(nameSlug.slice(0, 20)),
+    `slug derives from the entity name, not the lesson: ${slug} vs ${nameSlug}`,
+  );
   // The derived subject still rides on the row (the gate + review see it).
   assert.ok(row.entity.subject, `derived subject still present: ${JSON.stringify(row.entity)}`);
 });
 
 test('3: MM-159 — exact recurrence from a different conversation lands on the same slug', async () => {
   const rows = await store.listRows(USER, {});
-  const live = rows.filter((r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined);
+  const live = rows.filter(
+    (r) => r.lesson !== undefined && r.lifecycle !== 'tombstone' && r.kind === undefined,
+  );
   // Both conversations emitted the SAME lesson. They should land on the SAME
   // slug (MM-159: exact recurrence slug stability).
   const slugs = new Set(live.map((r) => r.entity.slug));
-  assert.strictEqual(slugs.size, 1, `exact recurrence lands on one slug: ${JSON.stringify([...slugs])}`);
+  assert.strictEqual(
+    slugs.size,
+    1,
+    `exact recurrence lands on one slug: ${JSON.stringify([...slugs])}`,
+  );
   // Both rows should exist (the ledger keeps both; the page merges).
   assert.ok(live.length >= 2, `both rows appended: ${live.length}`);
 });

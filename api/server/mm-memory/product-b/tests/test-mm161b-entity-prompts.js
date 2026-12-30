@@ -38,7 +38,6 @@
 
 const path = require('path');
 const fs = require('fs');
-const assert = require('assert');
 
 const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const { createExtractionTransport } = require(path.join(PRODUCT_B_DIR, 'transport.js'));
@@ -85,7 +84,8 @@ const ENTITY_OUTPUT = JSON.stringify([
     keywords: ['verification', 'runtime'],
     retrospective: [
       {
-        lesson: 'When attempting a fix, execute the change and read the output before claiming success.',
+        lesson:
+          'When attempting a fix, execute the change and read the output before claiming success.',
         quote: 'please always verify the build before you claim it is fixed',
       },
       {
@@ -115,7 +115,12 @@ test('A1: memory-extraction.txt is the entity extractor (grouping, reuse, persis
 test('A2: personal-learning.txt is the full person extractor (subject rules, reuse verbatim, persistence, asymmetric conservatism)', () => {
   const txt = fs.readFileSync(path.join(PRODUCT_B_DIR, 'prompts', 'personal-learning.txt'), 'utf8');
   ok(/subject/i.test(txt), 'subject field');
-  ok(/reuse an existing subject/i.test(txt) || /copy it exactly/i.test(txt) || /character for character/i.test(txt), 'reuse-existing-subject rule');
+  ok(
+    /reuse an existing subject/i.test(txt) ||
+      /copy it exactly/i.test(txt) ||
+      /character for character/i.test(txt),
+    'reuse-existing-subject rule',
+  );
   ok(/persistence test/i.test(txt), 'persistence test');
   ok(/verbatim/i.test(txt), 'verbatim quote rule');
   ok(/asymmetric|conservatism/i.test(txt), 'asymmetric conservatism');
@@ -128,10 +133,17 @@ test('A2: personal-learning.txt is the full person extractor (subject rules, reu
 
 test('B1: entity-shaped item flattens to one proposal per retrospective lesson with entity_hint', async () => {
   const { t } = recordingTransport(ENTITY_OUTPUT);
-  const { verdict } = await t.call({ tier: 'extraction', model: 'test-model', input: 'x'.repeat(200) });
+  const { verdict } = await t.call({
+    tier: 'extraction',
+    model: 'test-model',
+    input: 'x'.repeat(200),
+  });
   ok(!verdict.disabled, `not disabled: ${verdict.reason}`);
   const props = verdict.proposals;
-  ok(Array.isArray(props) && props.length === 2, `two lessons flattened, got ${props && props.length}`);
+  ok(
+    Array.isArray(props) && props.length === 2,
+    `two lessons flattened, got ${props && props.length}`,
+  );
   const [p1, p2] = props;
   ok(p1.lesson.startsWith('When attempting a fix'), `lesson text carried: ${p1.lesson}`);
   ok(p1.quote === 'please always verify the build before you claim it is fixed', 'quote carried');
@@ -139,8 +151,14 @@ test('B1: entity-shaped item flattens to one proposal per retrospective lesson w
   ok(p1.entity_hint.name === 'Verify Runtime Structures Before Patching', 'entity name in hint');
   ok(p1.entity_hint.type === 'task-type', 'entity type in hint');
   ok(p1.entity_hint.slug === 'verify-runtime-structures-before-patching', 'entity slug in hint');
-  ok(p1.entity_hint.applies_when === 'You are about to patch code you have not executed.', 'applies_when in hint');
-  ok(Array.isArray(p1.entity_hint.keywords) && p1.entity_hint.keywords.length === 2, 'keywords in hint');
+  ok(
+    p1.entity_hint.applies_when === 'You are about to patch code you have not executed.',
+    'applies_when in hint',
+  );
+  ok(
+    Array.isArray(p1.entity_hint.keywords) && p1.entity_hint.keywords.length === 2,
+    'keywords in hint',
+  );
   // The unquoted second lesson survives (unquoted-lesson ruling).
   ok(p2.lesson.startsWith('When attempting a diagnosis'), 'second lesson carried');
   ok(!p2.quote, 'no quote fabricated');
@@ -149,14 +167,27 @@ test('B1: entity-shaped item flattens to one proposal per retrospective lesson w
 test('B2: the old flat {lesson,...} shape is unchanged (additive)', async () => {
   const flat = JSON.stringify({
     proposals: [
-      { lesson: 'User requires the build to be verified before a fix is claimed.', kind: 'preference', quote: 'q'.repeat(20), scope: 'collaboration' },
+      {
+        lesson: 'User requires the build to be verified before a fix is claimed.',
+        kind: 'preference',
+        quote: 'q'.repeat(20),
+        scope: 'collaboration',
+      },
     ],
   });
   const { t } = recordingTransport(flat);
-  const { verdict } = await t.call({ tier: 'extraction', model: 'test-model', input: 'x'.repeat(200) });
+  const { verdict } = await t.call({
+    tier: 'extraction',
+    model: 'test-model',
+    input: 'x'.repeat(200),
+  });
   ok(!verdict.disabled, 'not disabled');
   ok(verdict.proposals.length === 1, 'one proposal');
-  ok(verdict.proposals[0].lesson === 'User requires the build to be verified before a fix is claimed.', 'lesson unchanged');
+  ok(
+    verdict.proposals[0].lesson ===
+      'User requires the build to be verified before a fix is claimed.',
+    'lesson unchanged',
+  );
   ok(verdict.proposals[0].kind === 'preference', 'kind unchanged');
   ok(!verdict.proposals[0].entity_hint, 'no entity_hint fabricated');
 });
@@ -165,23 +196,42 @@ test('B3: combined envelope — entity-shaped extraction section flattens inside
   const combined = JSON.stringify({
     extraction: JSON.parse(ENTITY_OUTPUT),
     personal: [
-      { statement: 'The user has been a backend engineer for twelve years.', quote: 'q'.repeat(20), subject: 'engineering background', scope: 'person' },
+      {
+        statement: 'The user has been a backend engineer for twelve years.',
+        quote: 'q'.repeat(20),
+        subject: 'engineering background',
+        scope: 'person',
+      },
     ],
   });
   const { t } = recordingTransport(combined);
-  const { verdict } = await t.call({ tier: 'combined', model: 'test-model', input: 'x'.repeat(200) });
+  const { verdict } = await t.call({
+    tier: 'combined',
+    model: 'test-model',
+    input: 'x'.repeat(200),
+  });
   ok(!verdict.disabled, 'not disabled');
   ok(verdict.sections, 'sections present');
   const ex = verdict.sections.extraction;
   ok(ex.proposals.length === 2, `entity items flattened in section, got ${ex.proposals.length}`);
-  ok(ex.proposals[0].entity_hint && ex.proposals[0].entity_hint.slug === 'verify-runtime-structures-before-patching', 'hint in section item');
+  ok(
+    ex.proposals[0].entity_hint &&
+      ex.proposals[0].entity_hint.slug === 'verify-runtime-structures-before-patching',
+    'hint in section item',
+  );
   ok(verdict.sections.personal.proposals.length === 1, 'personal section unchanged');
 });
 
 test('B4: entity item with a non-array or empty retrospective yields no proposals and an honest reason', async () => {
-  const bad = JSON.stringify({ proposals: [{ name: 'X', type: 'task-type', slug: 'x', retrospective: 'not-an-array' }] });
+  const bad = JSON.stringify({
+    proposals: [{ name: 'X', type: 'task-type', slug: 'x', retrospective: 'not-an-array' }],
+  });
   const { t } = recordingTransport(bad);
-  const { verdict } = await t.call({ tier: 'extraction', model: 'test-model', input: 'x'.repeat(200) });
+  const { verdict } = await t.call({
+    tier: 'extraction',
+    model: 'test-model',
+    input: 'x'.repeat(200),
+  });
   ok(!verdict.disabled, 'not disabled (parsed)');
   ok(verdict.proposals.length === 0, 'no proposals from a malformed entity');
   ok(Array.isArray(verdict.reasons) && verdict.reasons.length > 0, 'reason surfaced');
@@ -190,7 +240,10 @@ test('B4: entity item with a non-array or empty retrospective yields no proposal
 // ══ C. system prompt + envelope spec carry the entity shape ═════════════════
 
 test('C1: extraction-prompt.js SYSTEM_PROMPT describes the entity output', () => {
-  ok(/name/i.test(SYSTEM_PROMPT) && /retrospective/i.test(SYSTEM_PROMPT), 'entity shape in SYSTEM_PROMPT');
+  ok(
+    /name/i.test(SYSTEM_PROMPT) && /retrospective/i.test(SYSTEM_PROMPT),
+    'entity shape in SYSTEM_PROMPT',
+  );
   ok(/applies_when/i.test(SYSTEM_PROMPT), 'applies_when in SYSTEM_PROMPT');
   ok(/complete/i.test(SYSTEM_PROMPT), 'MM-149 completeness kept');
   ok(/transliterate/i.test(SYSTEM_PROMPT), 'MM-149 language kept');
@@ -234,7 +287,9 @@ test('D2: combined tier (prebuilt messages) — marker appended at the transport
   const sys = body.messages.find((m) => m.role === 'system');
   ok(/\/no_think\s*$/.test(sys.content), 'prebuilt system message got the marker');
   // Idempotence: a message that ALREADY ends with /no_think is not doubled.
-  const { t: t2, calls: calls2 } = recordingTransport(JSON.stringify({ extraction: [], personal: [] }));
+  const { t: t2, calls: calls2 } = recordingTransport(
+    JSON.stringify({ extraction: [], personal: [] }),
+  );
   await t2.call({
     tier: 'combined',
     model: 'test-model',

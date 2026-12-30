@@ -357,9 +357,10 @@ test('7: MM-153 — same-conv reworded restatement faces the similarity gate (no
   // message carries the replay-reword marker so the stub emits L6 (a
   // reworded restatement of L1, ratio 0.929), and the state pointer is reset
   // so the conversation is re-processed.
-  await client.db(DB_NAME).collection('messages').insertOne(
-    agentMsg('conv-b140-seed', 'Understood (conv-b140-replay-reword).', ts(25)),
-  );
+  await client
+    .db(DB_NAME)
+    .collection('messages')
+    .insertOne(agentMsg('conv-b140-seed', 'Understood (conv-b140-replay-reword).', ts(25)));
   await client
     .db(DB_NAME)
     .collection('mm_ingest_state')
@@ -373,7 +374,11 @@ test('7: MM-153 — same-conv reworded restatement faces the similarity gate (no
   // pong guard must SKIP it (replacing would flip the pair forever). Pre-
   // MM-153 the replay branch appended L6 beside L2 unconditionally.
   const liveL6 = rows.filter((r) => r.lesson === L6 && r.lifecycle !== 'tombstone');
-  assert.strictEqual(liveL6.length, 0, `pingpong guard skipped the replay, live L6: ${liveL6.length}`);
+  assert.strictEqual(
+    liveL6.length,
+    0,
+    `pingpong guard skipped the replay, live L6: ${liveL6.length}`,
+  );
   // The ledger did not grow with a live duplicate: the guard held.
   const liveCount = rows.filter((r) => r.kind === undefined && r.lifecycle !== 'tombstone').length;
   ok(liveCount >= 1, `ledger still holds live facts: ${liveCount}`);
@@ -400,9 +405,10 @@ test('7: MM-153 — same-conv reworded restatement faces the similarity gate (no
   // Stub: conv-b140-mig -> L7 normally; the marker line switches it to L8.
   // The stub keys on transcript markers, so add the L8 marker message now
   // and a second stub branch.
-  await client.db(DB_NAME).collection('messages').insertOne(
-    agentMsg('conv-b140-mig', 'Understood (conv-b140-mig-reword).', ts(35)),
-  );
+  await client
+    .db(DB_NAME)
+    .collection('messages')
+    .insertOne(agentMsg('conv-b140-mig', 'Understood (conv-b140-mig-reword).', ts(35)));
   const stub2 = stubTransport();
   const origCall = stub2.call;
   stub2.call = async (req) => {
@@ -416,7 +422,12 @@ test('7: MM-153 — same-conv reworded restatement faces the similarity gate (no
               lesson: L8,
               kind: 'fact',
               quote: 'please always verify the build before you claim it is fixed',
-              entity_hint: { name: SUBJECT2, type: 'fact', scope: 'collaboration', subject: SUBJECT2 },
+              entity_hint: {
+                name: SUBJECT2,
+                type: 'fact',
+                scope: 'collaboration',
+                subject: SUBJECT2,
+              },
             },
           ],
         },
@@ -432,7 +443,12 @@ test('7: MM-153 — same-conv reworded restatement faces the similarity gate (no
               lesson: L7,
               kind: 'fact',
               quote: 'please always verify the build before you claim it is fixed',
-              entity_hint: { name: SUBJECT2, type: 'fact', scope: 'collaboration', subject: SUBJECT2 },
+              entity_hint: {
+                name: SUBJECT2,
+                type: 'fact',
+                scope: 'collaboration',
+                subject: SUBJECT2,
+              },
             },
           ],
         },
@@ -453,7 +469,11 @@ test('7: MM-153 — same-conv reworded restatement faces the similarity gate (no
   const rows2 = await store.listRows(USER, {});
   const liveL7 = rows2.filter((r) => r.lesson === L7 && r.lifecycle !== 'tombstone');
   const liveL8 = rows2.filter((r) => r.lesson === L8 && r.lifecycle !== 'tombstone');
-  assert.strictEqual(liveL7.length, 0, `old wording L7 tombstoned by the replay gate, live: ${liveL7.length}`);
+  assert.strictEqual(
+    liveL7.length,
+    0,
+    `old wording L7 tombstoned by the replay gate, live: ${liveL7.length}`,
+  );
   assert.strictEqual(liveL8.length, 1, `new wording L8 appended once, got ${liveL8.length}`);
   assert.strictEqual(liveL8[0].conv, 'conv-b140-mig', 'replacement carries the same conv');
 });

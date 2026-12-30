@@ -77,10 +77,7 @@ fs.writeFileSync(
   FIX_ON,
   'memory:\n  mm:\n    embeddings:\n      enabled: true\n      model: fixture-model\n',
 );
-fs.writeFileSync(
-  FIX_OFF,
-  'memory:\n  mm:\n    embeddings:\n      enabled: false\n',
-);
+fs.writeFileSync(FIX_OFF, 'memory:\n  mm:\n    embeddings:\n      enabled: false\n');
 fs.writeFileSync(FIX_NOBLOCK, 'memory:\n  other: thing\n');
 fs.writeFileSync(FIX_GARBAGE, Buffer.from([0x00, 0xff, 0xfe, 0x00, 0x80, 0x81]));
 
@@ -146,8 +143,10 @@ test('unit: yaml missing + env true + model -> source env, warning set', () => {
   eq(r.source, 'env', 'source is env');
   eq(r.config.memory.mm.embeddings.enabled, true, 'env true -> enabled');
   eq(r.config.memory.mm.embeddings.model, 'x', 'MM_EMBED_MODEL passed through');
-  ok(typeof r.deprecationWarning === 'string' && r.deprecationWarning.length > 0,
-    'deprecationWarning non-null on the env path');
+  ok(
+    typeof r.deprecationWarning === 'string' && r.deprecationWarning.length > 0,
+    'deprecationWarning non-null on the env path',
+  );
 });
 
 test('unit: yaml missing + env false -> source env, enabled false, warning still present', () => {
@@ -191,7 +190,10 @@ test('unit: garbage binary file at configPath -> never throws, degrades with war
 
 // ── 2. consumer agreement (isolated db mm_cow91_agreement) ─────────────────
 
-let client, db, s, dbsBefore = [];
+let client,
+  db,
+  s,
+  dbsBefore = [];
 const agreementRows = []; // { consumer, scenario, source, enabled, legBuilt }
 
 function record(consumer, scenario, source, enabled, legBuilt) {
@@ -290,8 +292,10 @@ test('scenario (a) yaml set, enabled: mcp-server buildTools (B) builds the leg v
     });
     const all = (r.stdout || '') + (r.stderr || '');
     ok(r.status === 0, `child exited cleanly: ${all.slice(0, 200)}`);
-    ok(/TOOLS_COUNT=[1-9]/.test(all),
-      `child buildTools returned the tool array: ${all.slice(0, 200)}`);
+    ok(
+      /TOOLS_COUNT=[1-9]/.test(all),
+      `child buildTools returned the tool array: ${all.slice(0, 200)}`,
+    );
     ok(all.includes('SEARCH_PRESENT=true'), 'search tool present');
     ok(
       all.includes('semantic search leg enabled'),
@@ -354,7 +358,11 @@ test('scenario (b) yaml absent + env true: all three fall back to env and build 
   eq(rA.source, 'env', 'A: env governs when yaml missing');
   eq(rB.source, 'env', 'B: env governs when yaml missing');
   eq(rC.source, 'env', 'C: env governs when yaml missing');
-  for (const [label, r] of [['A', rA], ['B', rB], ['C', rC]]) {
+  for (const [label, r] of [
+    ['A', rA],
+    ['B', rB],
+    ['C', rC],
+  ]) {
     ok(r.deprecationWarning, `${label}: deprecation warning present`);
     const leg = embeddingsMod.createSemanticLeg({ db: s.db(), appConfig: r.config });
     ok(leg, `${label}: leg constructed via env fallback`);
@@ -373,7 +381,10 @@ test('scenario (b2) yaml absent + env false: all three resolve disabled, no leg'
   eq(rA.config.memory.mm.embeddings.enabled, false, 'A: disabled');
   eq(rC.source, 'env', 'C: env governs');
   eq(rC.config.memory.mm.embeddings.enabled, false, 'C: disabled');
-  for (const [label, r] of [['A', rA], ['C', rC]]) {
+  for (const [label, r] of [
+    ['A', rA],
+    ['C', rC],
+  ]) {
     const leg = embeddingsMod.createSemanticLeg({ db: s.db(), appConfig: r.config });
     eq(leg, null, `${label}: no leg when disabled (createSemanticLeg -> null)`);
   }
@@ -459,10 +470,7 @@ test('scenario (b4) buildTools real call with yaml absent + no env: default OFF,
       !captured.includes('semantic search leg enabled'),
       `no leg enabled logged on the default-off path; stderr was: ${captured.slice(0, 300)}`,
     );
-    ok(
-      !captured.includes('embeddings config source'),
-      'no config source logged (source none)',
-    );
+    ok(!captured.includes('embeddings config source'), 'no config source logged (source none)');
     record('mcp-server(buildTools)', 'none', 'none', false, false);
   } finally {
     restoreEnv();
@@ -473,12 +481,8 @@ test('AGREEMENT GATE: resolved enabled flag identical across all three consumers
   // THE GATE, printed as a table (consumer, scenario, source, enabled, legBuilt).
   console.log('');
   console.log('AGREEMENT TABLE (COW-91):');
-  console.log(
-    '| consumer                    | scenario      | source | enabled | legBuilt |',
-  );
-  console.log(
-    '|-----------------------------|---------------|--------|---------|----------|',
-  );
+  console.log('| consumer                    | scenario      | source | enabled | legBuilt |');
+  console.log('|-----------------------------|---------------|--------|---------|----------|');
   for (const r of agreementRows) {
     console.log(
       `| ${r.consumer.padEnd(27)} | ${r.scenario.padEnd(13)} | ${r.source.padEnd(6)} | ${String(r.enabled).padEnd(7)} | ${String(r.legBuilt).padEnd(8)} |`,
@@ -494,9 +498,15 @@ test('AGREEMENT GATE: resolved enabled flag identical across all three consumers
   for (const scenario of ['yaml-on', 'env-fallback']) {
     const rows = byScenario[scenario] || [];
     const consumers = new Set(rows.map((r) => r.consumer));
-    ok(consumers.size === 3, `${scenario}: all three consumers exercised, saw: ${[...consumers].join(', ')}`);
+    ok(
+      consumers.size === 3,
+      `${scenario}: all three consumers exercised, saw: ${[...consumers].join(', ')}`,
+    );
     const enabledSet = new Set(rows.map((r) => r.enabled));
-    ok(enabledSet.size === 1, `${scenario}: enabled flag identical across consumers, saw: ${[...enabledSet].join(', ')}`);
+    ok(
+      enabledSet.size === 1,
+      `${scenario}: enabled flag identical across consumers, saw: ${[...enabledSet].join(', ')}`,
+    );
     const legSet = new Set(rows.map((r) => r.legBuilt));
     ok(legSet.size === 1, `${scenario}: legBuilt identical across consumers`);
     eq([...enabledSet][0], true, `${scenario}: enabled true`);

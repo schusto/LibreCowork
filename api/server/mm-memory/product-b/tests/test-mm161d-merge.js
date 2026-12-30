@@ -55,15 +55,9 @@ const assert = require('assert');
 const PRODUCT_B_DIR = path.resolve(__dirname, '..');
 const MM_DIR = path.resolve(PRODUCT_B_DIR, '..');
 const storeMod = require(path.join(PRODUCT_B_DIR, 'store.js'));
-const {
-  mergeEntity,
-  mergePairPages,
-  pageIdentity,
-  mergeDuplicateEntities,
-  IDENTITY_MERGE_COSINE,
-  LESSON_MERGE_COSINE,
-  MAX_KEYWORDS,
-} = require(path.join(PRODUCT_B_DIR, 'merge.js'));
+const { mergeEntity, mergePairPages, pageIdentity, mergeDuplicateEntities, MAX_KEYWORDS } = require(
+  path.join(PRODUCT_B_DIR, 'merge.js'),
+);
 const { aliasMap } = require(path.join(MM_DIR, 'core', 'alias.js'));
 
 const DB_NAME = 'mm_b161d_eval';
@@ -108,14 +102,22 @@ test('1: mergeEntity folds a second conversation — dedup, sources, keywords, s
     sources: 1,
     appliesWhen: 'You are about to patch code you have not executed.',
     keywords: ['verification'],
-    retrospective: ['When attempting a fix, execute the change and read the output before claiming success.'],
+    retrospective: [
+      'When attempting a fix, execute the change and read the output before claiming success.',
+    ],
     quoteOf: {
       'When attempting a fix, execute the change and read the output before claiming success.':
         'please verify the build first (conv-a)',
     },
     dead_ends: [],
     key_files: [],
-    seeAlso: [{ slug: 'check-env-before-recommending', name: 'Check Environment', why: 'same failure mode' }],
+    seeAlso: [
+      {
+        slug: 'check-env-before-recommending',
+        name: 'Check Environment',
+        why: 'same failure mode',
+      },
+    ],
     user_improvements: [],
   };
   const update = {
@@ -135,13 +137,19 @@ test('1: mergeEntity folds a second conversation — dedup, sources, keywords, s
     },
     dead_ends: ['rewriting the config file'],
     key_files: ['api/server/mm-memory/product-b/merge.js'],
-    see_also: [{ slug: 'check-env-before-recommending', name: 'Check Environment', why: 'duplicate reason' }],
+    see_also: [
+      { slug: 'check-env-before-recommending', name: 'Check Environment', why: 'duplicate reason' },
+    ],
     user_improvements: ['Read the terminal output, not the narration.'],
   };
   const merged = mergeEntity(existing, update, '2026-12-21');
 
   // dedup: exact recurrence did NOT double the lesson
-  assert.strictEqual(merged.retrospective.length, 2, `dedup keeps 2 lessons, got ${merged.retrospective.length}`);
+  assert.strictEqual(
+    merged.retrospective.length,
+    2,
+    `dedup keeps 2 lessons, got ${merged.retrospective.length}`,
+  );
   // sources accumulate (the recurrence IS the recurrence count)
   assert.strictEqual(merged.sources, 2, 'sources accumulate');
   // appliesWhen written once: the first conversation's wording stands
@@ -153,23 +161,34 @@ test('1: mergeEntity folds a second conversation — dedup, sources, keywords, s
   assert.strictEqual(merged.attested, true, 'attested flag rides');
   // keywords: cleaned (no comma-joined), deduped case-insensitively, newest last
   ok(merged.keywords.includes('verification'), 'existing keyword kept');
-  ok(merged.keywords.includes('runtime checks'), `comma-joined cleaned, got ${JSON.stringify(merged.keywords)}`);
+  ok(
+    merged.keywords.includes('runtime checks'),
+    `comma-joined cleaned, got ${JSON.stringify(merged.keywords)}`,
+  );
   const vIdx = merged.keywords.findIndex((k) => k.toLowerCase() === 'verification');
   const rIdx = merged.keywords.findIndex((k) => k.toLowerCase() === 'runtime checks');
   ok(vIdx < rIdx, `newest last, got ${JSON.stringify(merged.keywords)}`);
   // quoteOf: existing wins per lesson; the new lesson gains its quote
   assert.strictEqual(
-    merged.quoteOf['When attempting a fix, execute the change and read the output before claiming success.'],
+    merged.quoteOf[
+      'When attempting a fix, execute the change and read the output before claiming success.'
+    ],
     'please verify the build first (conv-a)',
     'existing quote wins',
   );
   assert.strictEqual(
-    merged.quoteOf['When attempting a diagnosis, inspect the live structure before proposing a patch.'],
+    merged.quoteOf[
+      'When attempting a diagnosis, inspect the live structure before proposing a patch.'
+    ],
     'look at the running thing first (conv-b)',
     'new lesson carries its quote',
   );
   // see-also: union by slug, first reason wins, capped
-  assert.strictEqual(merged.seeAlso.length, 1, `see-also deduped by slug, got ${merged.seeAlso.length}`);
+  assert.strictEqual(
+    merged.seeAlso.length,
+    1,
+    `see-also deduped by slug, got ${merged.seeAlso.length}`,
+  );
   // dead ends deduped in
   ok(merged.dead_ends.includes('rewriting the config file'), 'dead end merged');
   // user_improvements normalised to "**date**: text" and prepended (newest first)
@@ -208,9 +227,14 @@ test('2: mergeEntity near-duplicate lessons drop (first wording wins), keyword c
     merged.retrospective[0].includes('executed output before claiming success.'),
     'first wording wins',
   );
-  assert.strictEqual(merged.keywords.length, MAX_KEYWORDS, `keyword cap ${MAX_KEYWORDS}, got ${merged.keywords.length}`);
+  assert.strictEqual(
+    merged.keywords.length,
+    MAX_KEYWORDS,
+    `keyword cap ${MAX_KEYWORDS}, got ${merged.keywords.length}`,
+  );
   assert.ok(
-    merged.keywords[merged.keywords.length - 1] === `kw${String(MAX_KEYWORDS + 3).padStart(2, '0')}`,
+    merged.keywords[merged.keywords.length - 1] ===
+      `kw${String(MAX_KEYWORDS + 3).padStart(2, '0')}`,
     'newest last',
   );
 });
@@ -255,7 +279,9 @@ test('4: pageIdentity — name + applies when, lowercased (the original formula)
 
 // ── 5-12. mergeDuplicateEntities: store-backed ──────────────────────────────
 
-let client, store, dbsBefore = [];
+let client,
+  store,
+  dbsBefore = [];
 
 // A stub embedder: deterministic pseudo-vectors over a fixed vocabulary.
 // The vocabulary covers BOTH identity words (name + applies_when) and lesson
@@ -264,9 +290,24 @@ let client, store, dbsBefore = [];
 // failAt makes the stub throw from call N onward (degradation test).
 function stubEmbedder({ failAt } = {}) {
   const VOCAB = [
-    'verify', 'runtime', 'structures', 'before', 'patching', 'code',
-    'inspect', 'live', 'state', 'diagnosis', 'ledger', 'rows',
-    'attempting', 'fix', 'about', 'executed', 'when', 'first',
+    'verify',
+    'runtime',
+    'structures',
+    'before',
+    'patching',
+    'code',
+    'inspect',
+    'live',
+    'state',
+    'diagnosis',
+    'ledger',
+    'rows',
+    'attempting',
+    'fix',
+    'about',
+    'executed',
+    'when',
+    'first',
   ];
   return {
     enabled: true,
@@ -304,7 +345,6 @@ function seededPage(slug, name, facts, sources, extra) {
 // identity vocabulary; the lessons share most tokens (lesson cosine >= 0.70).
 const DUP_APPLIES = 'You are about to patch code you have not executed.';
 const DUP_LESSON_A = 'When attempting a fix, verify runtime structures before patching code.';
-const DUP_LESSON_B = 'When attempting a fix, verify runtime structures before patching code.';
 
 async function seedUser(userId) {
   // Two duplicate collaboration pages (same identity, near-identical lessons)
@@ -314,36 +354,82 @@ async function seedUser(userId) {
   const rows = [
     // page "verify-runtime-structures-before-patching": 2 sources (2 convs)
     lessonRow(
-      'a1000000000000001', 'conv-dup-1', '2026-12-10',
+      'a1000000000000001',
+      'conv-dup-1',
+      '2026-12-10',
       'verify-runtime-structures-before-patching',
-      'Verify Runtime Structures Before Patching', DUP_LESSON_A,
-      { entity: { name: 'Verify Runtime Structures Before Patching', type: 'task-type', slug: 'verify-runtime-structures-before-patching', scope: 'collaboration', applies_when: DUP_APPLIES } },
+      'Verify Runtime Structures Before Patching',
+      DUP_LESSON_A,
+      {
+        entity: {
+          name: 'Verify Runtime Structures Before Patching',
+          type: 'task-type',
+          slug: 'verify-runtime-structures-before-patching',
+          scope: 'collaboration',
+          applies_when: DUP_APPLIES,
+        },
+      },
     ),
     lessonRow(
-      'a1000000000000002', 'conv-dup-1', '2026-12-10',
+      'a1000000000000002',
+      'conv-dup-1',
+      '2026-12-10',
       'verify-runtime-structures-before-patching',
       'Verify Runtime Structures Before Patching',
       'When attempting a diagnosis, inspect live state before patching code.',
-      { entity: { name: 'Verify Runtime Structures Before Patching', type: 'task-type', slug: 'verify-runtime-structures-before-patching', scope: 'collaboration', applies_when: DUP_APPLIES } },
+      {
+        entity: {
+          name: 'Verify Runtime Structures Before Patching',
+          type: 'task-type',
+          slug: 'verify-runtime-structures-before-patching',
+          scope: 'collaboration',
+          applies_when: DUP_APPLIES,
+        },
+      },
     ),
     lessonRow(
-      'a1000000000000003', 'conv-dup-2', '2026-12-12',
+      'a1000000000000003',
+      'conv-dup-2',
+      '2026-12-12',
       'verify-runtime-structures-before-patching',
-      'Verify Runtime Structures Before Patching', DUP_LESSON_A,
-      { entity: { name: 'Verify Runtime Structures Before Patching', type: 'task-type', slug: 'verify-runtime-structures-before-patching', scope: 'collaboration', applies_when: DUP_APPLIES } },
+      'Verify Runtime Structures Before Patching',
+      DUP_LESSON_A,
+      {
+        entity: {
+          name: 'Verify Runtime Structures Before Patching',
+          type: 'task-type',
+          slug: 'verify-runtime-structures-before-patching',
+          scope: 'collaboration',
+          applies_when: DUP_APPLIES,
+        },
+      },
     ),
     // page "inspect-live-state-before-patching-code": 1 source, NEWER page
     lessonRow(
-      'a1000000000000004', 'conv-dup-3', '2026-12-18',
+      'a1000000000000004',
+      'conv-dup-3',
+      '2026-12-18',
       'inspect-live-state-before-patching-code',
-      'Verify Runtime Structures Before Patching Code', DUP_LESSON_A,
-      { entity: { name: 'Verify Runtime Structures Before Patching Code', type: 'task-type', slug: 'inspect-live-state-before-patching-code', scope: 'collaboration', applies_when: DUP_APPLIES } },
+      'Verify Runtime Structures Before Patching Code',
+      DUP_LESSON_A,
+      {
+        entity: {
+          name: 'Verify Runtime Structures Before Patching Code',
+          type: 'task-type',
+          slug: 'inspect-live-state-before-patching-code',
+          scope: 'collaboration',
+          applies_when: DUP_APPLIES,
+        },
+      },
     ),
     // unrelated page
     lessonRow(
-      'a1000000000000005', 'conv-other', '2026-12-15',
+      'a1000000000000005',
+      'conv-other',
+      '2026-12-15',
       'carry-entity-slug-ledger-rows',
-      'Carry Entity Slug On Ledger Rows', otherLesson,
+      'Carry Entity Slug On Ledger Rows',
+      otherLesson,
     ),
   ];
   for (const r of rows) await store.appendRow(userId, r);
@@ -369,7 +455,12 @@ async function seedUser(userId) {
   );
   await store.upsertPage(
     userId,
-    seededPage('carry-entity-slug-ledger-rows', 'Carry Entity Slug On Ledger Rows', [otherLesson], 1),
+    seededPage(
+      'carry-entity-slug-ledger-rows',
+      'Carry Entity Slug On Ledger Rows',
+      [otherLesson],
+      1,
+    ),
   );
 }
 
@@ -391,20 +482,44 @@ test('5: duplicate pages absorb — more sources wins; absorbed slug becomes an 
   ok(r && Array.isArray(r.merged), `result shape: ${JSON.stringify(r)}`);
   assert.strictEqual(r.merged.length, 1, `exactly one merge: ${JSON.stringify(r.merged)}`);
   const m = r.merged[0];
-  assert.strictEqual(m.absorbed, 'inspect-live-state-before-patching-code', `absorbed side: ${m.absorbed}`);
-  assert.strictEqual(m.survivor, 'verify-runtime-structures-before-patching', `survivor side: ${m.survivor}`);
+  assert.strictEqual(
+    m.absorbed,
+    'inspect-live-state-before-patching-code',
+    `absorbed side: ${m.absorbed}`,
+  );
+  assert.strictEqual(
+    m.survivor,
+    'verify-runtime-structures-before-patching',
+    `survivor side: ${m.survivor}`,
+  );
   assert.strictEqual(m.sources, 3, `sources add up: ${m.sources}`);
 
   // The alias row exists in the ledger (append-only, contract-valid).
   const rows = await store.listRows(USER, {});
   const aliasRows = rows.filter((x) => x.kind === 'alias');
-  assert.strictEqual(aliasRows.length, 1, `one alias row: ${JSON.stringify(aliasRows.map((x) => x.id))}`);
+  assert.strictEqual(
+    aliasRows.length,
+    1,
+    `one alias row: ${JSON.stringify(aliasRows.map((x) => x.id))}`,
+  );
   // core/alias.js doctrine: old/new follow the lexicographic direction so
   // aliasMap's union survivor is stable. The merge entry records whether
   // the resolver's survivor matches the original's rule.
-  assert.strictEqual(aliasRows[0].old, 'verify-runtime-structures-before-patching', 'lex-larger is old (absorbed side)');
-  assert.strictEqual(aliasRows[0].new, 'inspect-live-state-before-patching-code', 'lex-smaller is new (resolver survivor)');
-  assert.strictEqual(m.survivorAligned, false, 'original survivor (more sources) != resolver survivor (lex): flagged');
+  assert.strictEqual(
+    aliasRows[0].old,
+    'verify-runtime-structures-before-patching',
+    'lex-larger is old (absorbed side)',
+  );
+  assert.strictEqual(
+    aliasRows[0].new,
+    'inspect-live-state-before-patching-code',
+    'lex-smaller is new (resolver survivor)',
+  );
+  assert.strictEqual(
+    m.survivorAligned,
+    false,
+    'original survivor (more sources) != resolver survivor (lex): flagged',
+  );
 
   // Reader resolution: both slugs resolve to ONE identity (the resolver's
   // lexicographic survivor). The pair is merged either way.
@@ -414,7 +529,9 @@ test('5: duplicate pages absorb — more sources wins; absorbed slug becomes an 
   assert.ok(ra && ra === rb, `one identity: ${ra} vs ${rb}`);
 
   // The unrelated page is untouched: no alias touches it, no rows changed.
-  const otherRows = rows.filter((x) => x.entity && x.entity.slug === 'carry-entity-slug-ledger-rows');
+  const otherRows = rows.filter(
+    (x) => x.entity && x.entity.slug === 'carry-entity-slug-ledger-rows',
+  );
   assert.strictEqual(otherRows.length, 1, 'unrelated row untouched');
   const otherPage = await store.getPage(USER, { slug: 'carry-entity-slug-ledger-rows' });
   ok(otherPage && otherPage.status === 'active', 'unrelated page untouched');
@@ -439,26 +556,52 @@ test('7: survivor rule — a tie on sources resolves to the OLDER page', async (
   const lesson = 'When attempting a fix, verify runtime structures before patching code.';
   await store.appendRow(
     uid,
-    lessonRow('b1000000000000001', 'conv-tie-new', '2026-12-20', 'aaa-runtime-structures-first',
-      'Verify Runtime Structures First', lesson, {
+    lessonRow(
+      'b1000000000000001',
+      'conv-tie-new',
+      '2026-12-20',
+      'aaa-runtime-structures-first',
+      'Verify Runtime Structures First',
+      lesson,
+      {
         entity: {
-          name: 'Verify Runtime Structures First', type: 'task-type', slug: 'aaa-runtime-structures-first',
-          scope: 'collaboration', applies_when: 'You are about to patch code you have not executed.',
+          name: 'Verify Runtime Structures First',
+          type: 'task-type',
+          slug: 'aaa-runtime-structures-first',
+          scope: 'collaboration',
+          applies_when: 'You are about to patch code you have not executed.',
         },
-      }),
+      },
+    ),
   );
   await store.appendRow(
     uid,
-    lessonRow('b1000000000000002', 'conv-tie-old', '2026-11-01', 'mmm-runtime-structures-first',
-      'Verify Runtime Structures First', lesson, {
+    lessonRow(
+      'b1000000000000002',
+      'conv-tie-old',
+      '2026-11-01',
+      'mmm-runtime-structures-first',
+      'Verify Runtime Structures First',
+      lesson,
+      {
         entity: {
-          name: 'Verify Runtime Structures First', type: 'task-type', slug: 'mmm-runtime-structures-first',
-          scope: 'collaboration', applies_when: 'You are about to patch code you have not executed.',
+          name: 'Verify Runtime Structures First',
+          type: 'task-type',
+          slug: 'mmm-runtime-structures-first',
+          scope: 'collaboration',
+          applies_when: 'You are about to patch code you have not executed.',
         },
-      }),
+      },
+    ),
   );
-  await store.upsertPage(uid, seededPage('aaa-runtime-structures-first', 'Verify Runtime Structures First', [lesson], 1));
-  await store.upsertPage(uid, seededPage('mmm-runtime-structures-first', 'Verify Runtime Structures First', [lesson], 1));
+  await store.upsertPage(
+    uid,
+    seededPage('aaa-runtime-structures-first', 'Verify Runtime Structures First', [lesson], 1),
+  );
+  await store.upsertPage(
+    uid,
+    seededPage('mmm-runtime-structures-first', 'Verify Runtime Structures First', [lesson], 1),
+  );
   const r = await mergeDuplicateEntities({ store, userId: uid, embedder: stubEmbedder() });
   assert.strictEqual(r.merged.length, 1, `one merge: ${JSON.stringify(r.merged)}`);
   assert.strictEqual(
@@ -466,7 +609,11 @@ test('7: survivor rule — a tie on sources resolves to the OLDER page', async (
     'mmm-runtime-structures-first',
     `the older page is the survivor on a tie: ${JSON.stringify(r.merged[0])}`,
   );
-  assert.strictEqual(r.merged[0].absorbed, 'aaa-runtime-structures-first', 'the newer page is absorbed');
+  assert.strictEqual(
+    r.merged[0].absorbed,
+    'aaa-runtime-structures-first',
+    'the newer page is absorbed',
+  );
   assert.strictEqual(r.merged[0].survivorAligned, false, 'lex resolver disagrees: flagged');
 });
 
@@ -475,15 +622,38 @@ test('8: attested pages are skipped in both directions', async () => {
   const lesson = 'When attempting a fix, verify runtime structures before patching code.';
   await store.appendRow(
     uid,
-    lessonRow('c1000000000000001', 'conv-att-1', '2026-12-10', 'attested-dup-one',
-      'Attested Dup One', lesson, { attested: true, attested_from: 'verbatim' }),
+    lessonRow(
+      'c1000000000000001',
+      'conv-att-1',
+      '2026-12-10',
+      'attested-dup-one',
+      'Attested Dup One',
+      lesson,
+      { attested: true, attested_from: 'verbatim' },
+    ),
   );
-  await store.appendRow(uid, lessonRow('c1000000000000002', 'conv-att-2', '2026-12-12', 'plain-dup-two',
-    'Plain Dup Two', lesson));
-  await store.upsertPage(uid, seededPage('attested-dup-one', 'Attested Dup One', [lesson], 1, { attested: true }));
+  await store.appendRow(
+    uid,
+    lessonRow(
+      'c1000000000000002',
+      'conv-att-2',
+      '2026-12-12',
+      'plain-dup-two',
+      'Plain Dup Two',
+      lesson,
+    ),
+  );
+  await store.upsertPage(
+    uid,
+    seededPage('attested-dup-one', 'Attested Dup One', [lesson], 1, { attested: true }),
+  );
   await store.upsertPage(uid, seededPage('plain-dup-two', 'Plain Dup Two', [lesson], 1));
   const r = await mergeDuplicateEntities({ store, userId: uid, embedder: stubEmbedder() });
-  assert.strictEqual(r.merged.length, 0, `attested page never absorbed: ${JSON.stringify(r.merged)}`);
+  assert.strictEqual(
+    r.merged.length,
+    0,
+    `attested page never absorbed: ${JSON.stringify(r.merged)}`,
+  );
 });
 
 test('9: person/context pages are skipped', async () => {
@@ -491,20 +661,54 @@ test('9: person/context pages are skipped', async () => {
   const lesson = 'The colleague prefers short status updates in the evening.';
   await store.appendRow(
     uid,
-    lessonRow('d1000000000000001', 'conv-p-1', '2026-12-10', 'colleague-status-prefs',
-      'Colleague Status Prefs', lesson, {
-        entity: { name: 'Colleague Status Prefs', type: 'preference', slug: 'colleague-status-prefs', scope: 'person' },
-      }),
+    lessonRow(
+      'd1000000000000001',
+      'conv-p-1',
+      '2026-12-10',
+      'colleague-status-prefs',
+      'Colleague Status Prefs',
+      lesson,
+      {
+        entity: {
+          name: 'Colleague Status Prefs',
+          type: 'preference',
+          slug: 'colleague-status-prefs',
+          scope: 'person',
+        },
+      },
+    ),
   );
   await store.appendRow(
     uid,
-    lessonRow('d1000000000000002', 'conv-p-2', '2026-12-12', 'colleague-evening-updates',
-      'Colleague Evening Updates', lesson, {
-        entity: { name: 'Colleague Evening Updates', type: 'preference', slug: 'colleague-evening-updates', scope: 'person' },
-      }),
+    lessonRow(
+      'd1000000000000002',
+      'conv-p-2',
+      '2026-12-12',
+      'colleague-evening-updates',
+      'Colleague Evening Updates',
+      lesson,
+      {
+        entity: {
+          name: 'Colleague Evening Updates',
+          type: 'preference',
+          slug: 'colleague-evening-updates',
+          scope: 'person',
+        },
+      },
+    ),
   );
-  await store.upsertPage(uid, seededPage('colleague-status-prefs', 'Colleague Status Prefs', [lesson], 1, { scope: 'person' }));
-  await store.upsertPage(uid, seededPage('colleague-evening-updates', 'Colleague Evening Updates', [lesson], 1, { scope: 'person' }));
+  await store.upsertPage(
+    uid,
+    seededPage('colleague-status-prefs', 'Colleague Status Prefs', [lesson], 1, {
+      scope: 'person',
+    }),
+  );
+  await store.upsertPage(
+    uid,
+    seededPage('colleague-evening-updates', 'Colleague Evening Updates', [lesson], 1, {
+      scope: 'person',
+    }),
+  );
   const r = await mergeDuplicateEntities({ store, userId: uid, embedder: stubEmbedder() });
   assert.strictEqual(r.merged.length, 0, `person pages never merged: ${JSON.stringify(r.merged)}`);
 });
@@ -512,10 +716,14 @@ test('9: person/context pages are skipped', async () => {
 test('10: no embedder -> visible keyword fallback, never a throw', async () => {
   const uid = `${USER}-fallback`;
   const l1 = 'When attempting a fix, verify runtime structures before patching code.';
-  await store.appendRow(uid, lessonRow('e1000000000000001', 'conv-fb-1', '2026-12-10', 'fb-dup-one',
-    'Fallback Dup One', l1));
-  await store.appendRow(uid, lessonRow('e1000000000000002', 'conv-fb-2', '2026-12-14', 'fb-dup-two',
-    'Fallback Dup One', l1));
+  await store.appendRow(
+    uid,
+    lessonRow('e1000000000000001', 'conv-fb-1', '2026-12-10', 'fb-dup-one', 'Fallback Dup One', l1),
+  );
+  await store.appendRow(
+    uid,
+    lessonRow('e1000000000000002', 'conv-fb-2', '2026-12-14', 'fb-dup-two', 'Fallback Dup One', l1),
+  );
   await store.upsertPage(uid, seededPage('fb-dup-one', 'Fallback Dup One', [l1], 2));
   await store.upsertPage(uid, seededPage('fb-dup-two', 'Fallback Dup One', [l1], 1));
   const r = await mergeDuplicateEntities({ store, userId: uid, embedder: null });
@@ -531,17 +739,38 @@ test('10: no embedder -> visible keyword fallback, never a throw', async () => {
 test('11: throwing embedder -> visible skip with a reason, never a throw', async () => {
   const uid = `${USER}-embedfail`;
   const l1 = 'When attempting a fix, verify runtime structures before patching code.';
-  await store.appendRow(uid, lessonRow('f1000000000000001', 'conv-ef-1', '2026-12-10', 'ef-dup-one',
-    'Embed Fail Dup One', l1));
-  await store.appendRow(uid, lessonRow('f1000000000000002', 'conv-ef-2', '2026-12-14', 'ef-dup-two',
-    'Embed Fail Dup Two', l1));
+  await store.appendRow(
+    uid,
+    lessonRow(
+      'f1000000000000001',
+      'conv-ef-1',
+      '2026-12-10',
+      'ef-dup-one',
+      'Embed Fail Dup One',
+      l1,
+    ),
+  );
+  await store.appendRow(
+    uid,
+    lessonRow(
+      'f1000000000000002',
+      'conv-ef-2',
+      '2026-12-14',
+      'ef-dup-two',
+      'Embed Fail Dup Two',
+      l1,
+    ),
+  );
   await store.upsertPage(uid, seededPage('ef-dup-one', 'Embed Fail Dup One', [l1], 1));
   await store.upsertPage(uid, seededPage('ef-dup-two', 'Embed Fail Dup Two', [l1], 1));
   const embedder = stubEmbedder({ failAt: 0 }); // fails on the first call
   const r = await mergeDuplicateEntities({ store, userId: uid, embedder });
   ok(r && Array.isArray(r.merged), `no throw: ${JSON.stringify(r)}`);
   assert.strictEqual(r.merged.length, 0, 'nothing merged when embedding fails');
-  ok(r.skipped && /embed/i.test(String(r.skipped)), `skip is visible with a reason: ${JSON.stringify(r.skipped)}`);
+  ok(
+    r.skipped && /embed/i.test(String(r.skipped)),
+    `skip is visible with a reason: ${JSON.stringify(r.skipped)}`,
+  );
 });
 
 test('teardown: drop mm_b161d_eval, print db list AFTER, assert unchanged', async () => {

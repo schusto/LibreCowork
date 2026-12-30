@@ -292,10 +292,7 @@ async function main() {
     // wire level. No wrapping, no reordering, no content change beyond it.
     eq(
       body.messages,
-      [
-        { role: 'system', content: `${prebuilt[0].content}\n/no_think` },
-        prebuilt[1],
-      ],
+      [{ role: 'system', content: `${prebuilt[0].content}\n/no_think` }, prebuilt[1]],
       'prebuilt messages must be sent verbatim (+ MM-161 /no_think marker on the system message)',
     );
   });

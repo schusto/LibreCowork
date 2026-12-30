@@ -154,11 +154,12 @@ function printReport(result) {
       `clustersConfirmed=${t.clustersConfirmed} rowsFlippable=${t.rowsFlippable} degraded=${t.degraded}`,
   );
   if (!result.dryRun) {
-    L.push(`applied=${result.applied.length} auditRows=${result.auditRows.length} skipped=${result.skipped.length}`);
+    L.push(
+      `applied=${result.applied.length} auditRows=${result.auditRows.length} skipped=${result.skipped.length}`,
+    );
     for (const a of result.applied)
       L.push(`  CONFIRMED ${a.subject}: members=${a.member_ids.join(',')} audit=${a.audit_id}`);
-    for (const s of result.skipped)
-      L.push(`  skipped ${s.cluster_key || s.row_id}: ${s.why}`);
+    for (const s of result.skipped) L.push(`  skipped ${s.cluster_key || s.row_id}: ${s.why}`);
   }
   L.push('');
   L.push('per-group breakdown (judged / confirmed / flippable rows):');

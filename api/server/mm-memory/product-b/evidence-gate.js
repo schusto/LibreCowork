@@ -60,11 +60,17 @@ function normQuote(s) {
 // provenanceName ("the user") is inlined, per the original's own default.
 const LOG_SHAPED = Object.freeze([
   [/\b\d{4}-\d{2}-\d{2}\b/, 'date'],
-  [/(^|[\s`'"(])[\w./-]+\.(md|js|ts|py|json|yml|yaml|sh|txt|pptx|docx|xlsx|csv|pdf)\b/i, 'file name'],
+  [
+    /(^|[\s`'"(])[\w./-]+\.(md|js|ts|py|json|yml|yaml|sh|txt|pptx|docx|xlsx|csv|pdf)\b/i,
+    'file name',
+  ],
   [/https?:\/\//i, 'URL'],
   [/#\d{2,}\b/, 'issue number'],
   [/\b\d{3,}\b/, 'number'],
-  [/\b(in this (conversation|session|chat)|earlier today|yesterday|last (week|time)|the user said|the user said)\b/i, 'incident wording'],
+  [
+    /\b(in this (conversation|session|chat)|earlier today|yesterday|last (week|time)|the user said|the user said)\b/i,
+    'incident wording',
+  ],
 ]);
 
 /** Name of the first log-shaped feature in `text`, or null. */
@@ -97,13 +103,13 @@ function aboutMemorySystem(text) {
 
 function turnText(t) {
   if (!t || typeof t !== 'object') return '';
-  return typeof t.content === 'string' ? t.content : typeof t.text === 'string' ? t.text : '';
+  if (typeof t.content === 'string') return t.content;
+  if (typeof t.text === 'string') return t.text;
+  return '';
 }
 
 function makeQuoteCheck(turns) {
-  const hay = normQuote(
-    (Array.isArray(turns) ? turns : []).map(turnText).join('\n'),
-  );
+  const hay = normQuote((Array.isArray(turns) ? turns : []).map(turnText).join('\n'));
   return (q) => {
     const n = normQuote(q);
     return n.length >= 15 && n.length <= 200 && hay.includes(n);
@@ -160,7 +166,9 @@ function verifyExtractionEvidence(opts = {}) {
   const quoteMode = opts.quoteMode === 'user' ? 'user' : 'any';
   const ok = quoteMode === 'user' ? makeUserQuoteCheck(turns) : makeQuoteCheck(turns);
   const quoteReason =
-    quoteMode === 'user' ? 'malformed:quote-not-in-user-turns' : 'malformed:quote-not-in-transcript';
+    quoteMode === 'user'
+      ? 'malformed:quote-not-in-user-turns'
+      : 'malformed:quote-not-in-transcript';
   const kept = [];
   const dropped = [];
   for (const p of proposals) {

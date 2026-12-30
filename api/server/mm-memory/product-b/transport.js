@@ -22,7 +22,7 @@ const LINK_JUDGE_FALLBACK_SYSTEM_PROMPT = [
   '{"follow": true|false, "why": "one sentence naming the concrete shared subject"}',
 ].join('\n');
 
-  // ── MM-149: the extraction quality gate (sentence completeness) ──────────
+// ── MM-149: the extraction quality gate (sentence completeness) ──────────
 // The shared normalization path (normalizeItems) is the ONE choke point
 // both the old `proposals` path and the MM-104 combined-section path pass
 // through, so a structural check here covers BOTH ingestion surfaces
@@ -186,7 +186,6 @@ function createExtractionTransport(opts = {}) {
       return null;
     }
   }
-
 
   // MM-98 normalization, extracted verbatim so the old `proposals` path and
   // the new MM-104 section path share ONE implementation (no drift):

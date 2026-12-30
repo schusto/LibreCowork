@@ -58,14 +58,24 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b156_tombst
     sources: 1,
     fact_count: 1,
     updated: '2026-12-01T00:00:00Z',
-    front_matter: { title: 'Erik born in Siegen', scope: 'person', links: [], updated: '2026-12-01T00:00:00Z' },
+    front_matter: {
+      title: 'Erik born in Siegen',
+      scope: 'person',
+      links: [],
+      updated: '2026-12-01T00:00:00Z',
+    },
   });
 
   await store.appendRow(USER, {
     id: 'abcdef0000000000000002',
     conv: 'conv-b',
     date: '2026-12-01',
-    entity: { name: 'Erik born in Siegen (old)', type: 'fact', slug: 'erik-siegen-old', scope: 'person' },
+    entity: {
+      name: 'Erik born in Siegen (old)',
+      type: 'fact',
+      slug: 'erik-siegen-old',
+      scope: 'person',
+    },
     lesson: 'Erik was born in Siegen, Germany. (tombstoned duplicate)',
     lifecycle: 'tombstone',
     attested: false,
@@ -78,39 +88,74 @@ test('connect to live Mongo, record db list BEFORE, drop and seed mm_b156_tombst
     name: 'Erik born in Siegen (old)',
     status: 'tombstone',
     scope: 'person',
-    facts: [{ text: 'Erik was born in Siegen, Germany. (tombstoned duplicate)', lifecycle: 'tombstone' }],
+    facts: [
+      { text: 'Erik was born in Siegen, Germany. (tombstoned duplicate)', lifecycle: 'tombstone' },
+    ],
     see_also: [],
     sources: 1,
     fact_count: 1,
     updated: '2026-12-15T00:00:00Z',
-    front_matter: { title: 'Erik born in Siegen (old)', scope: 'person', links: [], updated: '2026-12-15T00:00:00Z' },
+    front_matter: {
+      title: 'Erik born in Siegen (old)',
+      scope: 'person',
+      links: [],
+      updated: '2026-12-15T00:00:00Z',
+    },
   });
 });
 
 test('1: search_work_graph excludes tombstone pages', async () => {
   const tools = createMcpTools({ store });
-  const result = await tools.search_work_graph({ userId: USER, query: 'Erik born in Siegen', limit: 10 });
+  const result = await tools.search_work_graph({
+    userId: USER,
+    query: 'Erik born in Siegen',
+    limit: 10,
+  });
   const slugs = (result.hits || []).map((h) => h.slug);
   assert.ok(slugs.includes('erik-siegen'), `active page surfaces: ${JSON.stringify(slugs)}`);
-  assert.ok(!slugs.includes('erik-siegen-old'), `tombstone page excluded: ${JSON.stringify(slugs)}`);
+  assert.ok(
+    !slugs.includes('erik-siegen-old'),
+    `tombstone page excluded: ${JSON.stringify(slugs)}`,
+  );
 });
 
 test('2: core hybridSearch backstop excludes tombstone documents', async () => {
   // Build a documents map that includes a tombstone doc (simulating a code
   // path that does not filter at the product layer).
   const documents = {
-    'erik-siegen': { slug: 'erik-siegen', name: 'Erik born in Siegen', summary: 'Erik was born in Siegen, Germany in 1967.', lifecycle: 'confirmed', rowSources: 1 },
-    'erik-siegen-old': { slug: 'erik-siegen-old', name: 'Erik born in Siegen (old)', summary: 'Erik was born in Siegen, Germany. (tombstoned duplicate)', lifecycle: 'tombstone', rowSources: 1 },
+    'erik-siegen': {
+      slug: 'erik-siegen',
+      name: 'Erik born in Siegen',
+      summary: 'Erik was born in Siegen, Germany in 1967.',
+      lifecycle: 'confirmed',
+      rowSources: 1,
+    },
+    'erik-siegen-old': {
+      slug: 'erik-siegen-old',
+      name: 'Erik born in Siegen (old)',
+      summary: 'Erik was born in Siegen, Germany. (tombstoned duplicate)',
+      lifecycle: 'tombstone',
+      rowSources: 1,
+    },
   };
-  const semantic = [{ id: 'erik-siegen', score: 0.9 }, { id: 'erik-siegen-old', score: 0.8 }];
-  const keyword = [{ id: 'erik-siegen', score: 3 }, { id: 'erik-siegen-old', score: 2 }];
+  const semantic = [
+    { id: 'erik-siegen', score: 0.9 },
+    { id: 'erik-siegen-old', score: 0.8 },
+  ];
+  const keyword = [
+    { id: 'erik-siegen', score: 3 },
+    { id: 'erik-siegen-old', score: 2 },
+  ];
   const result = await hybridSearch(
     { query: 'Erik born in Siegen', limit: 10 },
     { documents, vectorSearch: async () => semantic, keywordSearch: async () => keyword },
   );
   const slugs = (result.hits || []).map((h) => h.slug);
   assert.ok(slugs.includes('erik-siegen'), `active page surfaces: ${JSON.stringify(slugs)}`);
-  assert.ok(!slugs.includes('erik-siegen-old'), `tombstone doc excluded by core backstop: ${JSON.stringify(slugs)}`);
+  assert.ok(
+    !slugs.includes('erik-siegen-old'),
+    `tombstone doc excluded by core backstop: ${JSON.stringify(slugs)}`,
+  );
 });
 
 test('3: list_assumptions unaffected (tombstone rows already excluded there)', async () => {
@@ -120,7 +165,10 @@ test('3: list_assumptions unaffected (tombstone rows already excluded there)', a
   // should not appear. The active row is confirmed, also not an assumption.
   // This test verifies the tombstone row does not leak into the queue.
   const texts = result.assumptions.map((a) => a.text);
-  assert.ok(!texts.some((t) => String(t).includes('tombstoned duplicate')), `tombstone row not in review queue`);
+  assert.ok(
+    !texts.some((t) => String(t).includes('tombstoned duplicate')),
+    `tombstone row not in review queue`,
+  );
 });
 
 test('teardown: drop mm_b156_tombstone, print db list AFTER, assert unchanged', async () => {

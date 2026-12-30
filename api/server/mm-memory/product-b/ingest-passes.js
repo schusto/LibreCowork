@@ -124,7 +124,11 @@ const TOPIC_PROMPT = [
   'Reply with exactly one line: the noun phrase.',
 ].join('\n');
 
-const SUB_PASS_PROMPTS = Object.freeze({ distill: DISTILL_PROMPT, baseline: BASELINE_PROMPT, topic: TOPIC_PROMPT });
+const SUB_PASS_PROMPTS = Object.freeze({
+  distill: DISTILL_PROMPT,
+  baseline: BASELINE_PROMPT,
+  topic: TOPIC_PROMPT,
+});
 
 // ── deterministic helpers (pure; exported for tests) ────────────────────────
 
@@ -458,8 +462,13 @@ function createAgentImprovementPass({ promptStore } = {}) {
         const tInput = `${SUB_PASS_PROMPTS.topic}\n\nLESSON: ${c.lesson}`;
         // modelLayer.call returns { verdict, cached, key }; destructure the
         // inner verdict exactly like the baseline call above does.
-        const { verdict: tVerdict } = await modelLayer.call('topic', { input: tInput, userId, promptHash });
-        if (tVerdict && !tVerdict.disabled && !tVerdict.skipped) topic = parseTopicAnswer(verdictText(tVerdict));
+        const { verdict: tVerdict } = await modelLayer.call('topic', {
+          input: tInput,
+          userId,
+          promptHash,
+        });
+        if (tVerdict && !tVerdict.disabled && !tVerdict.skipped)
+          topic = parseTopicAnswer(verdictText(tVerdict));
       } catch (_) {
         /* topic naming is best-effort: a failure keeps the bucket fallback */
       }

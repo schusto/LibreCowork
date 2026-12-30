@@ -71,7 +71,9 @@ function messageText(m) {
 
 // NFC-normalized containment check (the quote gate is NFC-based, MM-107).
 function quoteInTranscript(quote, transcript) {
-  const q = String(quote || '').normalize('NFC').trim();
+  const q = String(quote || '')
+    .normalize('NFC')
+    .trim();
   if (!q) return true; // no quote: nothing to verify
   return transcript.normalize('NFC').includes(q);
 }
@@ -116,16 +118,8 @@ async function main() {
   // One ledger read, reused by every section (same snapshot semantics as the
   // production projection paths: store.listRows(userId, {})).
   const userFilter = USER ? { userId: USER } : {};
-  const rows = await db
-    .collection('mm_ledger')
-    .find(userFilter)
-    .sort({ date: 1, id: 1 })
-    .toArray();
-  const pages = await db
-    .collection('mm_pages')
-    .find(userFilter)
-    .sort({ slug: 1 })
-    .toArray();
+  const rows = await db.collection('mm_ledger').find(userFilter).sort({ date: 1, id: 1 }).toArray();
+  const pages = await db.collection('mm_pages').find(userFilter).sort({ slug: 1 }).toArray();
   const strip = (d) => {
     const o = Object.assign({}, d);
     delete o._id;
@@ -262,66 +256,66 @@ async function main() {
     };
     const allMerges = [];
     for (const userId of userIds) {
-    const assumptionRows = allAssumptionRows.filter((r) => r.userId === userId);
+      const assumptionRows = allAssumptionRows.filter((r) => r.userId === userId);
 
-    const exactGroups = new Map(); // lowercased lesson -> { convs:Set }
-    const subjectGroups = new Map(); // subject key -> { convs:Set, texts:Map }
-    for (const r of assumptionRows) {
-      const text = String(r.lesson).toLowerCase();
-      if (!exactGroups.has(text)) exactGroups.set(text, { convs: new Set(), rows: 0 });
-      const eg = exactGroups.get(text);
-      eg.rows++;
-      if (r.conv) eg.convs.add(r.conv);
+      const exactGroups = new Map(); // lowercased lesson -> { convs:Set }
+      const subjectGroups = new Map(); // subject key -> { convs:Set, texts:Map }
+      for (const r of assumptionRows) {
+        const text = String(r.lesson).toLowerCase();
+        if (!exactGroups.has(text)) exactGroups.set(text, { convs: new Set(), rows: 0 });
+        const eg = exactGroups.get(text);
+        eg.rows++;
+        if (r.conv) eg.convs.add(r.conv);
 
-      const key = subjectKey(r);
-      if (!key) continue; // subjectless rows never merge (conservative)
-      if (!subjectGroups.has(key))
-        subjectGroups.set(key, { convs: new Set(), rows: 0, texts: new Map() });
-      const sg = subjectGroups.get(key);
-      sg.rows++;
-      if (r.conv) sg.convs.add(r.conv);
-      if (!sg.texts.has(text)) sg.texts.set(text, new Set());
-      if (r.conv) sg.texts.get(text).add(r.conv);
-    }
+        const key = subjectKey(r);
+        if (!key) continue; // subjectless rows never merge (conservative)
+        if (!subjectGroups.has(key))
+          subjectGroups.set(key, { convs: new Set(), rows: 0, texts: new Map() });
+        const sg = subjectGroups.get(key);
+        sg.rows++;
+        if (r.conv) sg.convs.add(r.conv);
+        if (!sg.texts.has(text)) sg.texts.set(text, new Set());
+        if (r.conv) sg.texts.get(text).add(r.conv);
+      }
 
-    // Multi-row exact groups (same text seen repeatedly): the current
-    // two-source rule CAN fire on these.
-    const exactMulti = [...exactGroups.values()].filter((g) => g.rows > 1);
-    const exactPromotable = [...exactGroups.values()].filter((g) => g.convs.size >= 2).length;
+      // Multi-row exact groups (same text seen repeatedly): the current
+      // two-source rule CAN fire on these.
+      const exactMulti = [...exactGroups.values()].filter((g) => g.rows > 1);
+      const exactPromotable = [...exactGroups.values()].filter((g) => g.convs.size >= 2).length;
 
-    // Subject-key grouping: merges, and how sources change per merged group.
-    const subjectMulti = [...subjectGroups.values()].filter((g) => g.rows > 1);
-    const merges = subjectMulti
-      .map((g) => ({
-        subject_key: [...subjectGroups.entries()].find(([, v]) => v === g)[0],
-        rows: g.rows,
-        distinct_texts: g.texts.size,
-        distinct_convs: g.convs.size,
-        // sources gained vs the largest single exact-text subgroup
-        conv_gain_vs_largest_text_group:
-          g.convs.size - Math.max(...[...g.texts.values()].map((s) => s.size)),
-      }))
-      .sort((x, y) => y.rows - x.rows);
-    const subjectPromotable = [...subjectGroups.values()].filter((g) => g.convs.size >= 2).length;
+      // Subject-key grouping: merges, and how sources change per merged group.
+      const subjectMulti = [...subjectGroups.values()].filter((g) => g.rows > 1);
+      const merges = subjectMulti
+        .map((g) => ({
+          subject_key: [...subjectGroups.entries()].find(([, v]) => v === g)[0],
+          rows: g.rows,
+          distinct_texts: g.texts.size,
+          distinct_convs: g.convs.size,
+          // sources gained vs the largest single exact-text subgroup
+          conv_gain_vs_largest_text_group:
+            g.convs.size - Math.max(...[...g.texts.values()].map((s) => s.size)),
+        }))
+        .sort((x, y) => y.rows - x.rows);
+      const subjectPromotable = [...subjectGroups.values()].filter((g) => g.convs.size >= 2).length;
 
-    for (const m of merges) allMerges.push({ user: userId, ...m });
-    totals.assumption_rows += assumptionRows.length;
-    totals.exact_text_groups += exactGroups.size;
-    totals.exact_groups_with_multiple_rows += exactMulti.length;
-    totals.exact_groups_ready_two_source += exactPromotable;
-    totals.subject_key_groups += subjectGroups.size;
-    totals.subject_groups_with_multiple_rows += subjectMulti.length;
-    totals.subject_groups_ready_two_source += subjectPromotable;
-    totals.groups_gained_from_merging += exactGroups.size - subjectGroups.size;
-    totals.newly_promotable_groups += subjectPromotable - exactPromotable;
-    perUser[userId] = {
-      assumption_rows: assumptionRows.length,
-      exact_text_groups: exactGroups.size,
-      exact_groups_ready_two_source: exactPromotable,
-      subject_key_groups: subjectGroups.size,
-      subject_groups_ready_two_source: subjectPromotable,
-      newly_promotable_groups: subjectPromotable - exactPromotable,
-    };
+      for (const m of merges) allMerges.push({ user: userId, ...m });
+      totals.assumption_rows += assumptionRows.length;
+      totals.exact_text_groups += exactGroups.size;
+      totals.exact_groups_with_multiple_rows += exactMulti.length;
+      totals.exact_groups_ready_two_source += exactPromotable;
+      totals.subject_key_groups += subjectGroups.size;
+      totals.subject_groups_with_multiple_rows += subjectMulti.length;
+      totals.subject_groups_ready_two_source += subjectPromotable;
+      totals.groups_gained_from_merging += exactGroups.size - subjectGroups.size;
+      totals.newly_promotable_groups += subjectPromotable - exactPromotable;
+      perUser[userId] = {
+        assumption_rows: assumptionRows.length,
+        exact_text_groups: exactGroups.size,
+        exact_groups_ready_two_source: exactPromotable,
+        subject_key_groups: subjectGroups.size,
+        subject_groups_ready_two_source: subjectPromotable,
+        newly_promotable_groups: subjectPromotable - exactPromotable,
+      };
     }
     allMerges.sort((x, y) => y.rows - x.rows);
     report.c_assumption_grouping = {
@@ -409,7 +403,9 @@ function finish(client, report) {
 function printHuman(r) {
   const L = [];
   L.push(`MM-141 Layer 0 audit — ${r.meta.generated}`);
-  L.push(`db=${r.meta.db} librechat=${r.meta.librechat_db} user=${r.meta.user} rows=${r.meta.ledger_rows} pages=${r.meta.pages} subjectKeyParity=${r.meta.subject_key_parity_ok}`);
+  L.push(
+    `db=${r.meta.db} librechat=${r.meta.librechat_db} user=${r.meta.user} rows=${r.meta.ledger_rows} pages=${r.meta.pages} subjectKeyParity=${r.meta.subject_key_parity_ok}`,
+  );
   const a = r.a_dangling_edges;
   L.push('');
   L.push(`(a) DANGLING see_also EDGES`);
@@ -429,8 +425,12 @@ function printHuman(r) {
   L.push('');
   L.push(`(c) ASSUMPTION GROUPING`);
   L.push(`  assumption rows: ${c.assumption_rows}`);
-  L.push(`  exact-text groups: ${c.exact_text_groups} (multi-row: ${c.exact_groups_with_multiple_rows}, two-source-ready: ${c.exact_groups_ready_two_source})`);
-  L.push(`  subject-key groups: ${c.subject_key_groups} (multi-row: ${c.subject_groups_with_multiple_rows}, two-source-ready: ${c.subject_groups_ready_two_source})`);
+  L.push(
+    `  exact-text groups: ${c.exact_text_groups} (multi-row: ${c.exact_groups_with_multiple_rows}, two-source-ready: ${c.exact_groups_ready_two_source})`,
+  );
+  L.push(
+    `  subject-key groups: ${c.subject_key_groups} (multi-row: ${c.subject_groups_with_multiple_rows}, two-source-ready: ${c.subject_groups_ready_two_source})`,
+  );
   L.push(`  groups merged away by subject-key grouping: ${c.groups_gained_from_merging}`);
   L.push(`  NEWLY two-source-ready under subject-key grouping: ${c.newly_promotable_groups}`);
   L.push(`  top merges (capped 50):`);
@@ -441,11 +441,15 @@ function printHuman(r) {
   const d = r.d_quote_verification;
   L.push('');
   L.push(`(d) QUOTE VERIFICATION`);
-  L.push(`  rows with quotes: ${d.rows_with_quotes}; sampled: ${d.sampled}; transcript-unavailable: ${d.transcript_unavailable}`);
+  L.push(
+    `  rows with quotes: ${d.rows_with_quotes}; sampled: ${d.sampled}; transcript-unavailable: ${d.transcript_unavailable}`,
+  );
   if (d.note) L.push(`  NOTE: ${d.note}`);
   L.push(`  quote NOT in transcript (sample, capped 20): ${d.quote_not_in_transcript.length}`);
   for (const m of d.quote_not_in_transcript)
-    L.push(`    row=${m.row_id} conv=${m.conv} slug=${m.slug} lesson="${m.lesson}" quote="${m.quote}"`);
+    L.push(
+      `    row=${m.row_id} conv=${m.conv} slug=${m.slug} lesson="${m.lesson}" quote="${m.quote}"`,
+    );
   console.log(L.join('\n'));
 }
 
