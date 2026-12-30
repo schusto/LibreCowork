@@ -349,6 +349,7 @@ services:
     build:
       context: /Users/erik/proj/cowork/scraper
     container_name: scraper
+    restart: unless-stopped
     environment:
       - JINA_API_KEY=${JINA_API_KEY:-}
     ports:
@@ -361,6 +362,7 @@ services:
   byparr:
     image: ghcr.io/thephaseless/byparr:latest
     container_name: byparr
+    restart: unless-stopped
     environment:
       - LOG_LEVEL=INFO
     networks:
@@ -371,6 +373,7 @@ services:
   crawl4ai:
     image: unclecode/crawl4ai:latest
     container_name: crawl4ai
+    restart: unless-stopped
     shm_size: 1g
     environment:
       - CRAWL4AI_API_TOKEN=local-token
