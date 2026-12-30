@@ -83,11 +83,7 @@ const { _userQuoteOk } = require('./ingest-passes.js');
 // memory MCP feeds the extractor the existing entities/subjects before the
 // call so the model can REUSE what already exists; the port fed it nothing.
 // Read-only over the store; an empty catalogue renders "" (nothing appended).
-const {
-  ledgerEntities,
-  formatEntityContext,
-  subjectCatalogue,
-} = require('./entity-context.js');
+const { ledgerEntities, formatEntityContext, subjectCatalogue } = require('./entity-context.js');
 // MM-161e: the EVIDENCE GATES port (design §2.5/§4.5). The original memory
 // MCP verifies every extracted lesson before it becomes a row (verbatim
 // quote containment, log-shape, work-graph-self, subject_free). The gate
@@ -166,7 +162,11 @@ function normalizeExtractionHint(p) {
   if (
     typeof p.subject === 'string' &&
     p.subject.trim() &&
-    !(p.entity_hint && typeof p.entity_hint === 'object' && typeof p.entity_hint.subject === 'string')
+    !(
+      p.entity_hint &&
+      typeof p.entity_hint === 'object' &&
+      typeof p.entity_hint.subject === 'string'
+    )
   ) {
     return {
       ...p,
@@ -394,8 +394,7 @@ function proposalToRow(proposal, batch, domain) {
   // agent-improvement bucket cannot be corrupted by a model emitting a label
   // as its subject.
   const LABELLED_SUBJECTS = new Set(['concrete', 'general', 'disputed']);
-  let realSubject =
-    subject && !LABELLED_SUBJECTS.has(subject.toLowerCase()) ? subject : '';
+  let realSubject = subject && !LABELLED_SUBJECTS.has(subject.toLowerCase()) ? subject : '';
   // MM-158: DERIVE a subject when the model omits one. The original memory
   // MCP derived subjects from the lesson text; the port left subjectless rows
   // to fragment (1,409 subjectless lesson rows in the live store, each on its
@@ -426,8 +425,7 @@ function proposalToRow(proposal, batch, domain) {
   // exact-slug reuse rule) wins when present: reuse-existing-entity means
   // the page identity is the slug the extractor copied from the existing
   // entity list.
-  const entitySlugRaw =
-    typeof hint.slug === 'string' && hint.slug.trim() ? hint.slug.trim() : '';
+  const entitySlugRaw = typeof hint.slug === 'string' && hint.slug.trim() ? hint.slug.trim() : '';
   const entityName = typeof hint.name === 'string' && hint.name.trim() ? hint.name.trim() : '';
   const stableSlug =
     (entitySlugRaw && slugify60(entitySlugRaw)) ||
@@ -448,9 +446,8 @@ function proposalToRow(proposal, batch, domain) {
   let slug = stableSlug
     ? slugBase.slice(0, 60)
     : `${slugBase}-${rowId(batch && batch.batch_id, lesson).slice(0, 6)}`.slice(0, 60);
-  // The exact-recurrence check needs the store; it is injected below.
-  // For now, store the lesson text for the caller to check.
-  const rowForRecurrence = { lesson, slug };
+  // MM-179 gate-hygiene: the previous `rowForRecurrence` binding here was
+  // dead (no reader anywhere in the module); removed under --max-warnings=0.
   const entity = {
     name,
     // MM-161c: the entity's own type (hint.type, the original's
@@ -1436,7 +1433,7 @@ function createIngestionLoop({
                 proposals: batch.proposals || [],
                 turns: batch.turns,
               });
-              for (const { proposal: pr, reason } of evidence.dropped) {
+              for (const { reason } of evidence.dropped) {
                 summary.reasons.push({ userId: uid, conv: batchCid, reason });
               }
               for (const { proposal: pr } of evidence.kept) {
@@ -1666,13 +1663,12 @@ function createIngestionLoop({
             // Drops are recorded as reasons (cost-meter honesty) with the
             // section stamp, mirroring the personal section's gate reasons.
             const evidence = verifyExtractionEvidence({
-              proposals: (verdict.sections.extraction &&
-                verdict.sections.extraction.proposals) ||
-                [],
+              proposals:
+                (verdict.sections.extraction && verdict.sections.extraction.proposals) || [],
               turns: cleanedTurns,
               quoteMode: 'user',
             });
-            for (const { proposal: rawP, reason } of evidence.dropped) {
+            for (const { reason } of evidence.dropped) {
               summary.reasons.push({
                 userId: uid,
                 conv: cid,
@@ -2197,6 +2193,38 @@ function createIngestionLoop({
       summary.skillPromotion = {
         enabled: false,
         reason: 'pass-disabled (default off; enable via memory.mm.skillPromotion.enabled)',
+      };
+    }
+
+    // MM-179 (Erik ruling on card, 2026-12-27): "This must be part of every
+    // ingestion, rebuild or nightly run." The retrospective auto-confirm
+    // sweep (two-conversation corroboration + charter alignment -> lifecycle
+    // confirmed, attested NEVER touched; owner ruling 2026-12-27 verbatim in
+    // product-b/autoconfirm.js). Runs at the END of the session like the
+    // other auxiliary passes, per-user. DEFAULT ON (the ruling says every
+    // run): opt-out via memory.mm.ingest.passes.autoConfirm=false or the
+    // test `passes` override. Idempotent by construction (a promoted row is
+    // outside the candidate pool; deterministic audit ids dedup replays).
+    // A failure never fails the run: recorded in summary.autoConfirm.
+    const autoConfirmEnabled = () => toggle('autoConfirm');
+    if (users.length && autoConfirmEnabled()) {
+      summary.autoConfirm = [];
+      for (const uid of [...new Set(users)]) {
+        try {
+          const { runAutoConfirmSweep } = require('./autoconfirm.js');
+          const r = await runAutoConfirmSweep(store, uid, { embedder: ensureMmEmbedder() });
+          summary.autoConfirm.push(r);
+          // Republished pages carry fresh `updated` stamps; keep the run's
+          // vector-sweep set blind to them (vectors already written inside
+          // the sweep when an embedder was available).
+        } catch (e) {
+          summary.autoConfirm.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (users.length) {
+      summary.autoConfirm = {
+        enabled: false,
+        reason: 'pass-disabled (default on; disable via memory.mm.ingest.passes.autoConfirm)',
       };
     }
 

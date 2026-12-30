@@ -501,11 +501,18 @@ function createRebuild(deps = {}) {
           const r = await mergeDuplicateEntities({
             store,
             userId: uid,
-            embedder: (passCfg && passCfg.entityMerge && typeof passCfg.entityMerge === 'object'
-              ? passCfg.entityMerge.embedder
-              : null) || null,
+            embedder:
+              (passCfg && passCfg.entityMerge && typeof passCfg.entityMerge === 'object'
+                ? passCfg.entityMerge.embedder
+                : null) || null,
           });
-          summary.entityMerge.push({ userId: uid, mode: r.mode, merged: r.merged, skipped: r.skipped, errors: r.errors });
+          summary.entityMerge.push({
+            userId: uid,
+            mode: r.mode,
+            merged: r.merged,
+            skipped: r.skipped,
+            errors: r.errors,
+          });
         } catch (e) {
           summary.entityMerge.push({ userId: uid, error: e.message });
         }
@@ -522,7 +529,10 @@ function createRebuild(deps = {}) {
     //    directly, so it must republish explicitly or the projections stay
     //    stale after a rebuild. Best-effort: a page that fails to republish
     //    is recorded, never fatal.
-    if (uniqueUsers.length && (linkGrowthEnabled() || aliasMergeEnabled() || entityMergeEnabled())) {
+    if (
+      uniqueUsers.length &&
+      (linkGrowthEnabled() || aliasMergeEnabled() || entityMergeEnabled())
+    ) {
       summary.republished = { ok: 0, failed: [] };
       for (const uid of uniqueUsers) {
         try {
@@ -551,6 +561,34 @@ function createRebuild(deps = {}) {
           };
         }
       }
+    }
+
+    // MM-179 (Erik ruling on card, 2026-12-27): "This must be part of every
+    // ingestion, rebuild or nightly run." Retrospective auto-confirm sweep —
+    // ONE implementation shared with the nightly (product-b/autoconfirm.js),
+    // so the rules cannot drift between paths. Runs AFTER the full republish
+    // (it re-projects its own touched pages); DEFAULT ON like the nightly
+    // (opt-out via passes.autoConfirm=false). A failure never fails the
+    // rebuild: recorded in summary.autoConfirm.
+    const autoConfirmEnabled = () => !passCfg || passCfg.autoConfirm !== false;
+    if (uniqueUsers.length && autoConfirmEnabled()) {
+      summary.autoConfirm = [];
+      for (const uid of uniqueUsers) {
+        try {
+          const { runAutoConfirmSweep } = require('./autoconfirm.js');
+          const r = await runAutoConfirmSweep(store, uid, {
+            embedder:
+              (passCfg && passCfg.entityMerge && typeof passCfg.entityMerge === 'object'
+                ? passCfg.entityMerge.embedder
+                : null) || null,
+          });
+          summary.autoConfirm.push(r);
+        } catch (e) {
+          summary.autoConfirm.push({ userId: uid, error: e.message });
+        }
+      }
+    } else if (uniqueUsers.length) {
+      summary.autoConfirm = { enabled: false, reason: 'pass-disabled (passes.autoConfirm=false)' };
     }
 
     // MM-92: persist THIS rebuild's meter as a timestamped snapshot

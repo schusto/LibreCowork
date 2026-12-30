@@ -1,0 +1,25 @@
+# MM-161g sample-run config: isolated db mm_b161g_sample, the live model
+# endpoint, extraction-only passes. Created for the sample verification;
+# the owner triggers the real rebuild separately.
+endpoints:
+  custom:
+    - name: "mlx-proxy"
+      apiKey: "mlx-proxy"
+      baseURL: "http://host.docker.internal:1235/v1"
+      models:
+        default: ["mlx-community/Qwen4-35B-A3B-oQ4e-mtp"]
+        dropParams: ["stream"]
+memory:
+  mm:
+    enabled: true
+    dbName: "mm_b161g_sample"
+    extractionModel: "mlx-community/Qwen4-35B-A3B-oQ4e-mtp"
+    ingest:
+      passes:
+        extraction: true
+        agentImprovement: false
+        personalLearning: true
+        combined: true
+        linkGrowth: false
+        aliasMerge: false
+        entityMerge: false
